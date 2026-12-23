@@ -9,19 +9,21 @@
 
 | 总条目 | 已修复 | 部分修复 | 未修复 | 复发 >= 2 次（已升级门禁 / 总数） |
 | :-: | :-: | :-: | :-: | :-: |
-| 10 | 0 | 0 | 10 | 0 / 0 |
+| 12 | 12 | 0 | 0 | 0 / 0 |
 
 ## 问题明细
 
 | 编号 | 模块 | 级别 | 复发次数 | 现象与复现证据 | 根因 | 修复与验证证据 | 门禁升级（层级 + 负向探针） | 状态 |
 | --- | --- | :-: | :-: | --- | --- | --- | --- | :-: |
-| `BUG-001` | 仓库工程基线 | P1 | 1 | 缺少 `.git`、`.gitignore`、`AGENTS.md`、`HANDOFF.md` 与 `scripts/preflight.py`，`.app_profile` 缓存未隔离 | 首版原型直出未建 Day-1 floor | 待施工 | 待补 | 未修复 |
-| `BUG-002` | `app/server.py` | P0 | 1 | 服务默认绑定 `0.0.0.0` 且未校验来源与 `Host` 头，局域网设备可直接触发 `/api/ai/run` 与 `/api/open-folder` | 原型阶段为方便测试直绑全网卡 | 待施工 | 待补 | 未修复 |
-| `BUG-003` | `app/scene_engine.py` | P0 | 1 | `swap_asset` 与项目路径接口缺少敏感路径硬墙，且直接 `write_text` 写盘在异常断电时可能写坏 `scene.json` | 未抽取独立持久化与路径守卫模块 | 待施工 | 待补 | 未修复 |
-| `BUG-004` | `app/server.py` / `scene_engine.py` / `app.js` | P1 | 1 | 存在裸 `except Exception: pass` 与 `.catch(() => {})` 静默吞错；缺少 `/api/health`、`ERR_*` 错误码与 AI 取消/超时控制 | 原型快速容错写法遗留 | 待施工 | 待补 | 未修复 |
-| `BUG-005` | `app/web/app.js` | P1 | 1 | 前端全部逻辑堆在 2,380 行单文件 `app.js` 中，缺少异步 `_seq` 竞态保护、统一 `Esc` 栈与资源卸载清理 | 迭代叠加功能未拆模块 | 待施工 | 待补 | 未修复 |
-| `BUG-006` | `app/web/styles.css` | P1 | 1 | 缺少 `@layer` 分层、存在 `!important` 与裸 `z-index`，AI 抽屉用 `grid-template-columns` 触发整页重排，弹层关闭无对称退出动画 | 样式和动效未统一收口 | 待施工 | 待补 | 未修复 |
-| `BUG-007` | `app/web/index.html` / `app.js` | P2 | 1 | `U2`/`U3`/`U4` 缺陷：文字按钮叠加原生 `title` 提示、残留原生 `<input type="color">` 与原生下拉框、下拉箭头用静态字符 `▾` 不会旋转 | 控件细节未逐项过视觉探针 | 待施工 | 待补 | 未修复 |
-| `BUG-008` | `app/web/app.js` / `index.html` | P1 | 1 | `U6`/`Q3` 缺陷：默认横幅直露 `agy.exe` 等开发词、遗留过期文案“紫色 AI 圈选区”，且用户看不到发给 AI 的完整指令与记忆 | 改主题色与写文案时未同步检查 | 待施工 | 待补 | 未修复 |
-| `BUG-009` | `app/web/app.js` / `styles.css` | P1 | 1 | `U7`/`U8` 缺陷：行内改字框与 AI 输入框未拦截中文输入法 `compositionstart/end`，回车选词会误提交；标签字重切换可能引发微抖 | 未加 IME 组合态守卫 | 待施工 | 待补 | 未修复 |
-| `BUG-010` | `app/web/styles.css` | P2 | 1 | `U9` 缺陷：桌面 `:hover` 未包 `@media (hover: hover) and (pointer: fine)`，手机输入框字号 `< 16px` 易触发自动放大 | 移动端触控细节未独立隔离 | 待施工 | 待补 | 未修复 |
+| `BUG-001` | 仓库工程基线 | P1 | 1 | 缺少 `.git`、`.gitignore`、`AGENTS.md`、`HANDOFF.md` 与 `scripts/preflight.py`，`.app_profile` 缓存未隔离 | 首版原型直出未建 Day-1 floor | 已建 `.git`、`.gitignore`、`AGENTS.md`、`HANDOFF.md` 与 `scripts/preflight.py`；`git status` 零缓存泄漏 | 静态门禁 Layer 1 校验 `.gitignore` 必备项 | 已修复 |
+| `BUG-002` | `app/server.py` | P0 | 1 | 默认绑定 `0.0.0.0` 且未校验 `Host`/`Origin`/来源，局域网设备可直接触发 `/api/ai/run` 与 `/api/open-folder` | 原型阶段直绑全网卡 | `app/server.py` 与 `app/storage_guard.py` 默认仅绑 `127.0.0.1`（`--lan` 显式开启），校验 `Host`/`Origin`，敏感路由永久回环拦截（`ERR_NON_LOOPBACK`） | `preflight.py` Layer 5 实时 HTTP 安全测试通过 | 已修复 |
+| `BUG-003` | `app/scene_engine.py` | P0 | 1 | `swap_asset` 与目录接口缺少敏感路径硬墙，直接 `write_text` 存在断电写坏风险 | 缺少独立安全与原子持久化层 | 抽出 `app/storage_guard.py` 统一拦截 `.env*`/`.git`/`.ssh`/符号链接/`..`/Windows 保留名/NTFS ADS，并改为 `.tmp + os.replace` 原子写盘 | Layer 5 路径硬墙 9 组样本 + 负向探针 #4 已验 | 已修复 |
+| `BUG-004` | `app/server.py` / `scene_engine.py` / 前端 | P1 | 1 | 存在裸 `except Exception: pass` 与 `.catch(() => {})`；缺少 `/api/health`、`ERR_*` 契约与 AI 取消/超时 | 原型容错写法遗留 | 全量替换显式异常与日志，新增 `/api/health`、`/api/ai/cancel`、`--print-timeout 180`、18 项 `ERR_*` 映射表 | AST 吞错扫描 + `ERR_*` 契约 + 负向探针 #1/#5 已验 | 已修复 |
+| `BUG-005` | `app/web/app.js` / `scene_engine.py` | P1 | 1 | 2,380 行前端单文件与 916 行场景模块过胖，缺少 `_seq` 异步竞态保护、统一 `Esc` 栈与资源卸载 | 功能持续叠加未拆模块 | 后端拆出 `app/storage_guard.py` 与 `app/learning_memory.py`；前端拆为 `app/web/js/` 下 9 个独立模块（删除旧 `app.js`），补全 `_seq`、`Esc` 栈与 `beforeunload` 清理 | Layer 1 行数上限闸门（后端 <=850、前端 <=600）+ 路由契约 + 负向探针 #3 已验 | 已修复 |
+| `BUG-006` | `app/web/styles.css` | P1 | 1 | 无 `@layer` 分层、含 `!important` 与裸 `z-index`，AI 抽屉动画改 `grid-template-columns` 触发重排，弹层关闭无对称退出 | 样式与动效未统一收口 | 重构为 6 层 `@layer` + `--z-*` 令牌 + 零 `!important` + GPU `transform/opacity` 滑出抽屉与对称开关动效，支持 `prefers-reduced-motion` 与 `?motion_slow=N` | Layer 4 CSS 静态闸门 + 负向探针 #2 + 6 连点防卡死实测通过 | 已修复 |
+| `BUG-007` | `app/web/index.html` / `js/inspector.js` | P2 | 1 | `U2`/`U3`/`U4` 缺陷：文字按钮叠加原生 `title`、残留原生选色框与原生下拉框、静态 `▾` 不旋转 | 控件细节未逐项过探针 | 移除带字按钮原生 `title`；定制 `.color-dot-wrap`（单行 11 色）与 `appearance: none` 箭头下拉框；替换为 `aria-expanded` 驱动 180° 旋转 SVG 箭头 | Layer 6 `U2`/`U3`/`U4` 自动化探针 + 实拍图核验通过 | 已修复 |
+| `BUG-008` | `app/web/index.html` / `js/ai-copilot.js` | P1 | 1 | `U6`/`Q3` 缺陷：横幅直露 `agy.exe`、残留过期“紫色 AI 圈选区”文案，看不到发给 AI 的真实上下文 | 主题改色和文案未统一收口 | 改为自然中文提示，新增 `/api/ai/preview` 与可折叠“查看发给 AI 的完整指令与记忆”；`human-voice` 扫描 14 文件 0 命中 | Layer 6 `U6` + `Q3` 预览探针 + `scan_ai_slop.py` 0 命中 | 已修复 |
+| `BUG-009` | `app/web/js/interactions.js` / `styles.css` | P1 | 1 | `U7`/`U8` 缺陷：行内改字与搜索框未拦中文输入法 `compositionstart/end` 回车选词；页签字重切换易微抖 | 缺少 IME 组合守卫与固定字重 | `bindImeGuard` 拦截组合态回车；`.side-tab` 固定字重，实测页签点击偏移 `0.0px` | Layer 6 `U7`/`U8` 组合态回车与偏移探针通过 | 已修复 |
+| `BUG-010` | `app/web/styles.css` | P2 | 1 | `U9` 缺陷：桌面 `:hover` 未隔离触控粘滞态，手机端输入框 `< 16px` 易自动放大 | 移动端触控规则未独立 | 桌面 `:hover` 包入 `@media (hover: hover) and (pointer: fine)`；移动端输入框与下拉框字号设为 `16px`、多行框高 `86px` | Layer 4 CSS 规则检查 + Layer 6 390×844 深色模式探针与实拍通过 | 已修复 |
+| `BUG-011` | `app/web/styles.css` | P1 | 1 | 首次高分辨率审图发现闲置态 `AI 助手` 冒出 `0` 徽标且 `停止 AI` 按钮可见 | `.is-hidden` 放在 `@layer base`，被 `@layer components` 的 `display: inline-flex` 覆盖 | 新增末位 `@layer utilities` 承接 `.is-hidden`，不借助 `!important` 根除层叠覆盖；v2 实拍确认闲置态清爽无误 | Layer 6 补入闲置态 `#topAiBadge`/`#btnCancelAi` `display: none` 永久断言 | 已修复 |
+| `BUG-012` | `app/web/styles.css` / `js/svg-render.js` | P1 | 1 | 首次 `1024×768` 实拍发现右侧 `AI 助手`/`导出` 与画布右边缘被裁切；部分块状态导致 `<rect rx="undefined">` 控制台报错 | 中宽屏工具栏未折叠低频按钮；`bc.rx !== null` 未排除 `undefined` | 新增 `max-width: 1240px` 中宽断点与 `.tb-hide-md`，`svg-render.js` 全量改为 `!= null` 与 `Number.isFinite` 保护；v2 实拍 0 裁切、0 控制台报错 | Layer 6 补入 `1024×768` 右边界 `<= 1024.5` 与零控制台报错永久断言 | 已修复 |

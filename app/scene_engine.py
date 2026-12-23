@@ -5,22 +5,26 @@ from __future__ import annotations
 import base64
 import copy
 import datetime
-import io
-import json
-import math
+import logging
+import os
 import pathlib
 import re
-import time
+import sys
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
-APP_ROOT = pathlib.Path(__file__).resolve().parent.parent
-MEMORY_DIR = APP_ROOT / "memory"
-MEMORY_DIR.mkdir(parents=True, exist_ok=True)
-USER_PREFS_PATH = MEMORY_DIR / "user_figure_prefs.json"
-PROPOSALS_PATH = MEMORY_DIR / "skill_proposals.json"
+from learning_memory import (
+    extract_edit_trace as _extract_edit_trace,
+    get_relevant_memories as _get_relevant_memories,
+    save_learning_decisions as _save_learning_decisions,
+)
+from storage_guard import atomic_write_json, load_json_checked, validate_safe_path
 
+LOGGER = logging.getLogger("scifigure.scene")
+
+APP_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKILLS_SCRIPTS = pathlib.Path(r"C:\Users\Lenovo\.gemini\config\skills\dachuang-proposal-writer\scripts")
+ALLOWED_ASSET_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"}
 
 
 def _now_iso() -> str:
@@ -37,29 +41,15 @@ def empty_scene(fig_id: str) -> Dict[str, Any]:
         "canvasBgId": "pure_white",
         "aiDirection": "保持原方向",
         "aiSize": "保持原比例",
-        "blocks": {},       # block_id -> override props (dx, dy, scale, rotate, locked, hidden, ...)
-        "addedItems": [],   # user/AI added shapes, textboxes, connectors, images
-        "groups": [],       # [{id, name, memberIds: [...]}]
-        "aiRegions": [],    # [{id, label, rect:{x,y,w,h}}]
-        "geometry": {},     # id -> {x, y, w, h, kind, label, text} synced live from browser SVG getBBox()
-        "aiUndoCount": 0,   # how many times human rolled back an AI edit batch
-        "aiHistory": [],    # [{ts, actor, note, opsCount}]
-        "checkpoints": [],  # snapshot history for AI rollback
+        "blocks": {},
+        "addedItems": [],
+        "groups": [],
+        "aiRegions": [],
+        "geometry": {},
+        "aiUndoCount": 0,
+        "aiHistory": [],
+        "checkpoints": [],
     }
-
-
-def load_json_safe(path: pathlib.Path, default: Any) -> Any:
-    try:
-        if path.exists():
-            return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        pass
-    return copy.deepcopy(default)
-
-
-def save_json_safe(path: pathlib.Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def default_block_state() -> Dict[str, Any]:
@@ -92,7 +82,6 @@ class SceneStore:
         self.reload_project()
 
     def reload_project(self) -> Dict[str, Any]:
-        import sys
         if str(SKILLS_SCRIPTS) not in sys.path:
             sys.path.insert(0, str(SKILLS_SCRIPTS))
         import build_figure_studio as bfs
@@ -110,7 +99,6 @@ class SceneStore:
             max_figs=24,
             slot_manifest_path=manifest_p if manifest_p.exists() else None,
         )
-        # Ensure at least one blank canvas exists if project has no SVGs yet
         if not self.payload.get("figures"):
             self.payload["figures"] = [{
                 "id": "fig_blank_1",
@@ -135,10 +123,10 @@ class SceneStore:
         return self.scenes_dir / f"{safe}_scene.json"
 
     def _load_scene(self, fig_id: str) -> Dict[str, Any]:
-        p = self._scene_path(fig_id)
-        sc = load_json_safe(p, empty_scene(fig_id))
+        sc = load_json_checked(self._scene_path(fig_id), empty_scene(fig_id), LOGGER)
         base = empty_scene(fig_id)
-        base.update(sc)
+        if isinstance(sc, dict):
+            base.update(sc)
         base["figId"] = fig_id
         return base
 
@@ -151,13 +139,14 @@ class SceneStore:
         cur = self.get_scene(fig_id)
         merged = empty_scene(fig_id)
         merged.update(cur)
-        merged.update(new_scene)
+        if isinstance(new_scene, dict):
+            merged.update(new_scene)
         merged["figId"] = fig_id
         if bump_version:
             merged["version"] = int(cur.get("version", 1)) + 1
         merged["updatedAt"] = _now_iso()
         self.scenes[fig_id] = merged
-        save_json_safe(self._scene_path(fig_id), merged)
+        atomic_write_json(self._scene_path(fig_id), merged)
         return merged
 
     def get_figure_meta(self, fig_id: str) -> Optional[Dict[str, Any]]:
@@ -167,7 +156,6 @@ class SceneStore:
         return None
 
     def _find_item(self, fig_id: str, item_id: str) -> Tuple[str, Optional[Dict[str, Any]]]:
-        """Return ('added'|'region'|'block'|'none', item_dict)."""
         sc = self.get_scene(fig_id)
         for it in sc.get("addedItems", []):
             if it.get("id") == item_id:
@@ -198,7 +186,11 @@ class SceneStore:
                 if it.get("addType") == "connector":
                     x0 = min(it.get("x", 0), it.get("x2", 0))
                     y0 = min(it.get("y", 0), it.get("y2", 0))
-                    return {"x": float(x0), "y": float(y0), "w": float(abs(it.get("x2", 0) - it.get("x", 0)) or 4), "h": float(abs(it.get("y2", 0) - it.get("y", 0)) or 4)}
+                    return {
+                        "x": float(x0), "y": float(y0),
+                        "w": float(abs(it.get("x2", 0) - it.get("x", 0)) or 4),
+                        "h": float(abs(it.get("y2", 0) - it.get("y", 0)) or 4),
+                    }
                 return {"x": float(it.get("x", 0)), "y": float(it.get("y", 0)), "w": float(it.get("w", 100)), "h": float(it.get("h", 36))}
         for reg in sc.get("aiRegions", []):
             if reg.get("id") == item_id and reg.get("rect"):
@@ -207,12 +199,60 @@ class SceneStore:
         return None
 
     # ------------------------------------------------------------------
+    # Single-Owner Transparent AI Context Builder (Used by both /api/ai/run and /api/ai/preview)
+    # ------------------------------------------------------------------
+    def build_ai_prompt(
+        self,
+        fig_id: str,
+        instruction: str,
+        selected_ids: List[str],
+        server_url: str,
+    ) -> Dict[str, Any]:
+        fig = self.get_figure_meta(fig_id) or {"id": fig_id, "name": fig_id}
+        tools_py = APP_ROOT / "app" / "studio_tools.py"
+        memories = self.get_relevant_memories()
+        proj_rules = [r.get("summary", "") for r in memories.get("projectRules", [])[-4:] if r.get("summary")]
+        user_prefs = [p.get("summary", "") for p in memories.get("userPreferences", [])[-4:] if p.get("summary")]
+
+        sel_note = (
+            f"当前用户选中的元素 ID：{selected_ids}"
+            if selected_ids
+            else "用户未单独锁定单个元素，针对整图或已圈选区域处理。"
+        )
+        mem_lines: List[str] = []
+        if proj_rules:
+            mem_lines.append("本项目已确认风格规则：\n" + "\n".join(f"- {s}" for s in proj_rules))
+        if user_prefs:
+            mem_lines.append("用户长期偏好：\n" + "\n".join(f"- {s}" for s in user_prefs))
+        mem_block = ("\n\n" + "\n\n".join(mem_lines)) if mem_lines else ""
+
+        prompt = (
+            "你正在通过本地实时画布工具与用户共同编辑科研配图，不要直接改写原始 SVG 源码，也不要改动用户锁定的对象。\n"
+            "1. 第一步先运行命令读取当前画布坐标、锁定状态、自动碰撞诊断与历史记忆：\n"
+            f"   python \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
+            "2. 第二步根据用户要求调用画布工具执行修改（支持批量 JSON apply，含 move、place_near、resize、edit_text、add_text、add_shape、add_connector、align_distribute、format_paint、group、z_order、swap_asset、restyle、delete、clear_ai_task）：\n"
+            f"   python \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops '[...]'\n"
+            "3. 严禁修改 locked=true 的人类锁定对象；改完后再跑一次 inspect 确认无文字重叠，用 2 句简洁中文汇报改了什么。\n\n"
+            f"选中范围：{sel_note}\n"
+            f"用户要求：{instruction or '（尚未填写具体修改内容）'}"
+            f"{mem_block}"
+        )
+        return {
+            "figId": fig_id,
+            "figName": fig.get("name", fig_id),
+            "selectedIds": list(selected_ids),
+            "projectRulesCount": len(proj_rules),
+            "userPreferencesCount": len(user_prefs),
+            "prompt": prompt,
+        }
+
+    # ------------------------------------------------------------------
     # AI Perception: inspect_scene (Exact Geometry + Collision/Alignment Diagnostics)
     # ------------------------------------------------------------------
     def inspect_scene(self, fig_id: str) -> Dict[str, Any]:
         fig = self.get_figure_meta(fig_id)
         if not fig:
-            return {"error": f"Unknown figId: {fig_id}"}
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Unknown figId: {fig_id}"}
         sc = self.get_scene(fig_id)
         vw, vh = float(fig.get("width", 900)), float(fig.get("height", 540))
 
@@ -264,11 +304,9 @@ class SceneStore:
                 "search": bc.get("aiSearch"), "create": bc.get("aiCreate"),
             })
 
-        # Automatic geometric diagnostics for AI
         issues: List[Dict[str, Any]] = []
         for i in range(len(text_boxes)):
             id1, t1, b1 = text_boxes[i]
-            # Check space-separated CJK punctuation issue (e.g. "沿交互 记忆与视觉" or "目标更新生效 且无关服务")
             if re.search(r"[\u4e00-\u9fff]{2,}\s+[\u4e00-\u9fff]{2,}", t1) and len(t1) >= 8:
                 issues.append({"code": "SPACE_PUNCT_ZH", "id": id1, "text": t1, "hint": "Use Chinese '、' or '，' instead of spaces."})
             if b1["x"] < 2 or b1["y"] < 2 or b1["x"] + b1["w"] > vw - 2 or b1["y"] + b1["h"] > vh - 2:
@@ -281,6 +319,7 @@ class SceneStore:
                     issues.append({"code": "TEXT_OVERLAP", "ids": [id1, id2], "texts": [t1[:16], t2[:16]], "overlap": [round(ox, 1), round(oy, 1)]})
 
         return {
+            "ok": True,
             "project": str(self.project_dir),
             "figId": fig_id, "figName": fig.get("name"), "viewBox": fig.get("viewBox"),
             "width": vw, "height": vh, "version": sc.get("version", 1),
@@ -294,11 +333,10 @@ class SceneStore:
         }
 
     # ------------------------------------------------------------------
-    # 12 WPS-Isomorphic Atomic Canvas Operations (Used by AI Tools & MCP!)
+    # 12 WPS-Isomorphic Atomic Canvas Operations
     # ------------------------------------------------------------------
     def apply_ops(self, fig_id: str, ops: List[Dict[str, Any]], actor: str = "ai", note: str = "", force: bool = False) -> Dict[str, Any]:
         sc = self.get_scene(fig_id)
-        # Save rollback checkpoint BEFORE mutating
         snap = copy.deepcopy({k: sc[k] for k in ("paletteId", "canvasBgId", "blocks", "addedItems", "groups", "aiRegions")})
         cps = sc.setdefault("checkpoints", [])
         cps.append({"ts": _now_iso(), "actor": actor, "note": note or f"{actor} 批量修改", "state": snap})
@@ -311,8 +349,9 @@ class SceneStore:
             try:
                 res = self._exec_single_op(fig_id, sc, act, op, force=force)
                 results.append({"index": idx, "op": act, **res})
-            except Exception as exc:
-                results.append({"index": idx, "op": act, "ok": False, "error": str(exc)})
+            except (KeyError, TypeError, ValueError, OSError) as exc:
+                LOGGER.warning("Op %s failed at index %d: %s", act, idx, exc)
+                results.append({"index": idx, "op": act, "ok": False, "code": "ERR_INVALID_OP", "error": str(exc)})
 
         sc.setdefault("aiHistory", []).append({
             "ts": _now_iso(), "actor": actor, "note": note or f"{len(ops)} 项操作", "opsCount": len(ops),
@@ -327,8 +366,7 @@ class SceneStore:
         return bcs[bid]
 
     def _exec_single_op(self, fig_id: str, sc: Dict[str, Any], act: str, op: Dict[str, Any], force: bool) -> Dict[str, Any]:
-        # Guard human-locked items
-        check_ids = []
+        check_ids: List[str] = []
         for k in ("id", "target_id"):
             if op.get(k):
                 check_ids.append(op[k])
@@ -338,7 +376,11 @@ class SceneStore:
         if not force and act not in ("lock", "unlock", "rollback"):
             locked_hits = [cid for cid in check_ids if self._is_locked(sc, cid)]
             if locked_hits:
-                return {"ok": False, "error": f"[LOCKED_BY_HUMAN] Cannot modify human-locked item(s): {locked_hits}"}
+                return {
+                    "ok": False,
+                    "code": "ERR_LOCKED_BY_HUMAN",
+                    "error": f"[LOCKED_BY_HUMAN] Cannot modify human-locked item(s): {locked_hits}",
+                }
 
         if act == "move":
             tid = op["id"]
@@ -356,7 +398,7 @@ class SceneStore:
                 bc["dx"] = round(float(bc.get("dx", 0)) + dx, 1)
                 bc["dy"] = round(float(bc.get("dy", 0)) + dy, 1)
                 return {"ok": True, "id": tid, "dx": bc["dx"], "dy": bc["dy"]}
-            return {"ok": False, "error": f"Item not found: {tid}"}
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Item not found: {tid}"}
 
         if act == "place_near":
             tid, ref_id = op["id"], op["ref_id"]
@@ -364,14 +406,14 @@ class SceneStore:
             gap = float(op.get("gap", 12))
             tb, rb = self._get_bbox(sc, tid), self._get_bbox(sc, ref_id)
             if not tb or not rb:
-                return {"ok": False, "error": f"Missing bbox for {tid} or {ref_id}"}
+                return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Missing bbox for {tid} or {ref_id}"}
             if side == "right":
                 nx, ny = rb["x"] + rb["w"] + gap, rb["y"] + (rb["h"] - tb["h"]) / 2
             elif side == "left":
                 nx, ny = rb["x"] - tb["w"] - gap, rb["y"] + (rb["h"] - tb["h"]) / 2
             elif side == "top":
                 nx, ny = rb["x"] + (rb["w"] - tb["w"]) / 2, rb["y"] - tb["h"] - gap
-            else:  # bottom
+            else:
                 nx, ny = rb["x"] + (rb["w"] - tb["w"]) / 2, rb["y"] + rb["h"] + gap
             return self._exec_single_op(fig_id, sc, "move", {"id": tid, "dx": nx - tb["x"], "dy": ny - tb["y"]}, force)
 
@@ -393,7 +435,7 @@ class SceneStore:
                 if "rotate" in op:
                     bc["rotate"] = float(op["rotate"])
                 return {"ok": True, "id": tid, "scale": bc["scale"]}
-            return {"ok": False, "error": f"Item not found: {tid}"}
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Item not found: {tid}"}
 
         if act == "edit_text":
             tid = op["id"]
@@ -402,7 +444,12 @@ class SceneStore:
                 if "text" in op:
                     it["text"] = str(op["text"])
                     it["label"] = it["text"][:16] or "文本框"
-                for k, dst in [("font_size", "fontSize"), ("font_family", "fontFamily"), ("bold", "bold"), ("italic", "italic"), ("underline", "underline"), ("color", "colorHex"), ("align", "textAlign"), ("white_halo", "whiteHalo"), ("box_fill", "boxFill"), ("box_stroke", "boxStroke"), ("rotate", "rotate")]:
+                for k, dst in [
+                    ("font_size", "fontSize"), ("font_family", "fontFamily"),
+                    ("bold", "bold"), ("italic", "italic"), ("underline", "underline"),
+                    ("color", "colorHex"), ("align", "textAlign"), ("white_halo", "whiteHalo"),
+                    ("box_fill", "boxFill"), ("box_stroke", "boxStroke"), ("rotate", "rotate"),
+                ]:
                     if k in op:
                         it[dst] = op[k]
                 return {"ok": True, "id": tid}
@@ -427,7 +474,7 @@ class SceneStore:
                 if "white_halo" in op:
                     bc["whiteHalo"] = bool(op["white_halo"])
                 return {"ok": True, "id": tid}
-            return {"ok": False, "error": f"Text item not found: {tid}"}
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Text item not found: {tid}"}
 
         if act == "add_text":
             nid = f"add_txt_{uuid.uuid4().hex[:7]}"
@@ -465,8 +512,7 @@ class SceneStore:
             nid = f"add_shp_{uuid.uuid4().hex[:7]}"
             x, y, w, h = float(op.get("x", 160)), float(op.get("y", 140)), float(op.get("w", 140)), float(op.get("h", 70))
             if isinstance(op.get("wrap_ids"), list) and op["wrap_ids"]:
-                bbs = [self._get_bbox(sc, wid) for wid in op["wrap_ids"]]
-                bbs = [b for b in bbs if b]
+                bbs = [b for b in (self._get_bbox(sc, wid) for wid in op["wrap_ids"]) if b]
                 if bbs:
                     pad = float(op.get("padding", 10))
                     x0 = min(b["x"] for b in bbs) - pad
@@ -476,7 +522,8 @@ class SceneStore:
                     x, y, w, h = x0, y0, x1 - x0, y1 - y0
             shape_type = str(op.get("shape", "roundrect"))
             item = {
-                "id": nid, "isAdded": True, "addType": "shape", "kind": "plate" if shape_type in ("rect", "roundrect", "dashed_frame", "corners", "slab25d") else "module",
+                "id": nid, "isAdded": True, "addType": "shape",
+                "kind": "plate" if shape_type in ("rect", "roundrect", "dashed_frame", "corners", "slab25d") else "module",
                 "shapeType": shape_type,
                 "label": str(op.get("label") or f"形状·{shape_type}"),
                 "x": round(x, 1), "y": round(y, 1), "w": round(max(w, 16), 1), "h": round(max(h, 16), 1),
@@ -513,7 +560,7 @@ class SceneStore:
                         y1 = (b1["y"] + b1["h"] + 2) if dy >= 0 else (b1["y"] - 2)
                         x2 = c2x
                         y2 = (b2["y"] - 2) if dy >= 0 else (b2["y"] + b2["h"] + 2)
-            conn_style = str(op.get("style", "elbow"))  # straight | elbow | curved | block_arrow | double_chevron
+            conn_style = str(op.get("style", "elbow"))
             item = {
                 "id": nid, "isAdded": True, "addType": "connector", "kind": "connector",
                 "connStyle": conn_style,
@@ -534,10 +581,9 @@ class SceneStore:
         if act == "align_distribute":
             ids = list(op.get("ids") or [])
             mode = str(op.get("mode", "left"))
-            items = [(iid, self._get_bbox(sc, iid)) for iid in ids]
-            items = [(iid, b) for iid, b in items if b]
+            items = [(iid, b) for iid, b in ((i, self._get_bbox(sc, i)) for i in ids) if b]
             if len(items) < 2:
-                return {"ok": False, "error": "Need >= 2 items with valid bboxes to align/distribute."}
+                return {"ok": False, "code": "ERR_INVALID_OP", "error": "Need >= 2 items with valid bboxes to align/distribute."}
             if mode == "left":
                 ref = min(b["x"] for _, b in items)
                 for iid, b in items:
@@ -564,20 +610,16 @@ class SceneStore:
                     self._exec_single_op(fig_id, sc, "move", {"id": iid, "dx": 0, "dy": ref - (b["y"] + b["h"] / 2)}, force)
             elif mode == "distribute_h" and len(items) >= 3:
                 items.sort(key=lambda pair: pair[1]["x"])
-                x_min = items[0][1]["x"]
-                x_max = items[-1][1]["x"] + items[-1][1]["w"]
-                total_w = sum(b["w"] for _, b in items)
-                gap = (x_max - x_min - total_w) / (len(items) - 1)
+                x_min, x_max = items[0][1]["x"], items[-1][1]["x"] + items[-1][1]["w"]
+                gap = (x_max - x_min - sum(b["w"] for _, b in items)) / (len(items) - 1)
                 cur_x = x_min
                 for iid, b in items:
                     self._exec_single_op(fig_id, sc, "move", {"id": iid, "dx": cur_x - b["x"], "dy": 0}, force)
                     cur_x += b["w"] + gap
             elif mode == "distribute_v" and len(items) >= 3:
                 items.sort(key=lambda pair: pair[1]["y"])
-                y_min = items[0][1]["y"]
-                y_max = items[-1][1]["y"] + items[-1][1]["h"]
-                total_h = sum(b["h"] for _, b in items)
-                gap = (y_max - y_min - total_h) / (len(items) - 1)
+                y_min, y_max = items[0][1]["y"], items[-1][1]["y"] + items[-1][1]["h"]
+                gap = (y_max - y_min - sum(b["h"] for _, b in items)) / (len(items) - 1)
                 cur_y = y_min
                 for iid, b in items:
                     self._exec_single_op(fig_id, sc, "move", {"id": iid, "dx": 0, "dy": cur_y - b["y"]}, force)
@@ -590,7 +632,7 @@ class SceneStore:
             s_kind, s_it = self._find_item(fig_id, src_id)
             s_bc = sc.get("blocks", {}).get(src_id) if s_kind == "block" else s_it
             if not s_bc:
-                return {"ok": False, "error": f"Source has no style: {src_id}"}
+                return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Source has no style: {src_id}"}
             copy_keys = ("colorHex", "strokeHex", "fillOpacity", "rx", "strokeDash", "strokeWidth", "startMarker", "endMarker", "fontFamily", "boldToggle", "italicToggle", "whiteHalo", "styleId")
             for tid in targets:
                 tk, tit = self._find_item(fig_id, tid)
@@ -628,7 +670,7 @@ class SceneStore:
                 bc = self._ensure_bc(sc, tid)
                 bc["zOffset"] = zval if pos in ("front", "back") else int(bc.get("zOffset", 0)) + zval
                 return {"ok": True, "id": tid}
-            return {"ok": False, "error": f"Item not found: {tid}"}
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Item not found: {tid}"}
 
         if act == "swap_asset":
             tid = op["id"]
@@ -639,11 +681,15 @@ class SceneStore:
                 bc["customAssetUri"] = ""
                 return {"ok": True, "id": tid, "assetId": bc["assetId"]}
             if op.get("asset_path"):
-                ap = pathlib.Path(op["asset_path"])
-                if not ap.exists():
-                    return {"ok": False, "error": f"Asset file not found: {ap}"}
+                ok_p, code_p, ap = validate_safe_path(
+                    op["asset_path"],
+                    must_exist=True,
+                    expect_dir=False,
+                    allow_extensions=ALLOWED_ASSET_EXTS,
+                )
+                if not ok_p or ap is None:
+                    return {"ok": False, "code": code_p, "error": f"Blocked or invalid asset path: {op['asset_path']}"}
                 if op.get("key_white", True) and ap.suffix.lower() != ".svg":
-                    import sys
                     if str(SKILLS_SCRIPTS) not in sys.path:
                         sys.path.insert(0, str(SKILLS_SCRIPTS))
                     from splice_figure_components import key_white_to_transparent
@@ -656,7 +702,7 @@ class SceneStore:
                 bc["assetId"] = "file_" + ap.stem
                 bc["assetName"] = str(op.get("asset_name") or ap.stem)
                 return {"ok": True, "id": tid, "assetName": bc["assetName"]}
-            return {"ok": False, "error": "Need asset_id or asset_path"}
+            return {"ok": False, "code": "ERR_INVALID_OP", "error": "Need asset_id or asset_path"}
 
         if act == "restyle":
             tid = op["id"]
@@ -672,7 +718,7 @@ class SceneStore:
                     if k in op:
                         bc[dst] = op[k]
                 return {"ok": True, "id": tid}
-            return {"ok": False, "error": f"Item not found: {tid}"}
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Item not found: {tid}"}
 
         if act == "delete":
             tid = op["id"]
@@ -687,7 +733,7 @@ class SceneStore:
             if kind == "block":
                 self._ensure_bc(sc, tid)["hidden"] = True
                 return {"ok": True, "id": tid}
-            return {"ok": False, "error": f"Item not found: {tid}"}
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Item not found: {tid}"}
 
         if act == "clear_ai_task":
             tid = op["id"]
@@ -701,164 +747,22 @@ class SceneStore:
         if act == "rollback":
             cps = sc.get("checkpoints", [])
             if len(cps) < 2:
-                return {"ok": False, "error": "No prior checkpoint to rollback."}
-            # Current apply_ops pushed one; pop it + restore the one before
+                return {"ok": False, "code": "ERR_NOT_FOUND", "error": "No prior checkpoint to rollback."}
             cps.pop()
             prev = cps.pop()["state"]
             sc.update(prev)
             return {"ok": True, "restored": True}
 
-        return {"ok": False, "error": f"Unsupported op: {act}"}
+        return {"ok": False, "code": "ERR_UNSUPPORTED_OP", "error": f"Unsupported op: {act}"}
 
     # ------------------------------------------------------------------
-    # Collaboration Self-Learning: Edit-Trace Extraction & 3-Tier Memory
+    # Collaboration Self-Learning (Delegated to Single-Owner learning_memory.py)
     # ------------------------------------------------------------------
     def extract_edit_trace(self, fig_id: str) -> Dict[str, Any]:
-        fig = self.get_figure_meta(fig_id) or {}
-        sc = self.get_scene(fig_id)
-        blocks = sc.get("blocks", {})
-
-        halo_n = 0
-        punct_fixes: List[str] = []
-        swaps: List[str] = []
-        moves_n = 0
-        scales_n = 0
-        deletes_n = 0
-        locks_n = 0
-        orig_map = {b["id"]: b for b in fig.get("blocks", [])}
-
-        for bid, bc in blocks.items():
-            if not isinstance(bc, dict):
-                continue
-            ob = orig_map.get(bid, {})
-            if bc.get("whiteHalo"):
-                halo_n += 1
-            if bc.get("textEdit") is not None:
-                old_t = ob.get("origText") or ob.get("label", "")
-                new_t = str(bc["textEdit"])
-                if re.search(r"[\u4e00-\u9fff]\s+[\u4e00-\u9fff]", old_t) and ("、" in new_t or "，" in new_t):
-                    punct_fixes.append(f"{old_t} -> {new_t}")
-            if bc.get("assetName"):
-                swaps.append(f"{ob.get('label', bid)} -> {bc['assetName']}")
-            if bc.get("dx") or bc.get("dy"):
-                moves_n += 1
-            if bc.get("scale") and abs(float(bc["scale"]) - 1.0) > 0.02:
-                scales_n += 1
-            if bc.get("hidden"):
-                deletes_n += 1
-            if bc.get("locked"):
-                locks_n += 1
-
-        added_conns = sum(1 for a in sc.get("addedItems", []) if a.get("addType") == "connector")
-        added_shapes = sum(1 for a in sc.get("addedItems", []) if a.get("addType") == "shape")
-        added_texts = sum(1 for a in sc.get("addedItems", []) if a.get("addType") == "text")
-
-        lessons: List[Dict[str, Any]] = []
-        if halo_n >= 1:
-            lessons.append({
-                "id": "lesson_halo", "category": "视觉避线",
-                "summary": f"本图你手动给 {halo_n} 处文字开启了「白色挡线光晕」，说明跨线文字默认应配白底光晕防连线切字。",
-                "suggestedTier": "skill_proposal" if halo_n >= 2 else "project",
-            })
-        if punct_fixes:
-            lessons.append({
-                "id": "lesson_punct", "category": "中文标点",
-                "summary": f"本图你手动修正了 {len(punct_fixes)} 处空格断词为中文顿号/逗号（如：{punct_fixes[0][:34]}），AI 出图应直接使用「、」「，」。",
-                "suggestedTier": "skill_proposal",
-            })
-        if swaps:
-            lessons.append({
-                "id": "lesson_swaps", "category": "组件偏好",
-                "summary": f"本图你手动替换了 {len(swaps)} 处图形组件（{'; '.join(swaps[:2])}），同项目后续图优先复用选中风格。",
-                "suggestedTier": "project",
-            })
-        if added_conns >= 1:
-            lessons.append({
-                "id": "lesson_conns", "category": "结构联动",
-                "summary": f"本图你额外补画了 {added_conns} 条连线/箭头，说明 AI 初稿存在模块间缺少显式视觉指向的问题。",
-                "suggestedTier": "skill_proposal" if added_conns >= 2 else "project",
-            })
-        if moves_n + scales_n >= 3:
-            lessons.append({
-                "id": "lesson_layout", "category": "版面微调",
-                "summary": f"本图你手动调整了 {moves_n} 处位置与 {scales_n} 处缩放，建议后续 AI 完稿前自动调用对齐与等距分布工具。",
-                "suggestedTier": "user_pref",
-            })
-        if sc.get("paletteId") != "original" or sc.get("canvasBgId") != "pure_white":
-            lessons.append({
-                "id": "lesson_palette", "category": "配色与纸底",
-                "summary": f"本图选用了配色「{sc.get('paletteId')}」与纸底「{sc.get('canvasBgId')}」，可在同课题全篇统一沿用。",
-                "suggestedTier": "project",
-            })
-        if sc.get("aiUndoCount", 0) > 0:
-            lessons.append({
-                "id": "lesson_ai_undo", "category": "AI 协同纠偏",
-                "summary": f"本次协作中你撤销了 AI 操作 {sc['aiUndoCount']} 次，说明 AI 批量改图前应先锁定你已调好的区域并缩小单步幅度。",
-                "suggestedTier": "user_pref",
-            })
-
-        trace = {
-            "timestamp": _now_iso(),
-            "project": self.project_dir.name,
-            "figId": fig_id,
-            "figName": fig.get("name", fig_id),
-            "stats": {
-                "white_halos": halo_n, "punct_fixes": len(punct_fixes), "swaps": len(swaps),
-                "moves": moves_n, "scales": scales_n, "deletes": deletes_n, "locks": locks_n,
-                "added_connectors": added_conns, "added_shapes": added_shapes, "added_texts": added_texts,
-                "ai_undo_count": sc.get("aiUndoCount", 0),
-            },
-            "lessons": lessons,
-        }
-        trace_path = self.project_dir / "drafts" / "human_edit_trace.json"
-        existing = load_json_safe(trace_path, {"traces": []})
-        existing.setdefault("traces", []).append(trace)
-        existing["traces"] = existing["traces"][-40:]
-        save_json_safe(trace_path, existing)
-        return trace
+        return _extract_edit_trace(self.project_dir, self.get_figure_meta(fig_id) or {}, self.get_scene(fig_id), fig_id)
 
     def save_learning_decisions(self, fig_id: str, decisions: List[Dict[str, str]]) -> Dict[str, int]:
-        """Route user-confirmed lessons cleanly into Tier 1 (project), Tier 2 (user), or Tier 3 (mother skill)."""
-        counts = {"project": 0, "user_pref": 0, "skill_proposal": 0}
-        proj_mem_path = self.project_dir / "drafts" / "project_style_memory.json"
-        proj_mem = load_json_safe(proj_mem_path, {"project": self.project_dir.name, "rules": []})
-        user_mem = load_json_safe(USER_PREFS_PATH, {"preferences": []})
-        proposals = load_json_safe(PROPOSALS_PATH, {"proposals": []})
-
-        for d in decisions:
-            tier = d.get("tier", "skip")
-            summary = (d.get("summary") or "").strip()
-            cat = (d.get("category") or "通用").strip()
-            if not summary or tier == "skip":
-                continue
-            entry = {"ts": _now_iso(), "project": self.project_dir.name, "figId": fig_id, "category": cat, "summary": summary}
-            if tier == "project":
-                if not any(r.get("summary") == summary for r in proj_mem["rules"]):
-                    proj_mem["rules"].append(entry)
-                    counts["project"] += 1
-            elif tier == "user_pref":
-                if not any(r.get("summary") == summary for r in user_mem["preferences"]):
-                    user_mem["preferences"].append(entry)
-                    counts["user_pref"] += 1
-            elif tier == "skill_proposal":
-                if not any(r.get("summary") == summary for r in proposals["proposals"]):
-                    proposals["proposals"].append({**entry, "status": "pending_mother_review"})
-                    counts["skill_proposal"] += 1
-
-        if counts["project"]:
-            save_json_safe(proj_mem_path, proj_mem)
-        if counts["user_pref"]:
-            save_json_safe(USER_PREFS_PATH, user_mem)
-        if counts["skill_proposal"]:
-            save_json_safe(PROPOSALS_PATH, proposals)
-        return counts
+        return _save_learning_decisions(self.project_dir, fig_id, decisions)
 
     def get_relevant_memories(self) -> Dict[str, Any]:
-        proj_mem = load_json_safe(self.project_dir / "drafts" / "project_style_memory.json", {"rules": []})
-        user_mem = load_json_safe(USER_PREFS_PATH, {"preferences": []})
-        proposals = load_json_safe(PROPOSALS_PATH, {"proposals": []})
-        return {
-            "projectRules": proj_mem.get("rules", [])[-12:],
-            "userPreferences": user_mem.get("preferences", [])[-12:],
-            "pendingSkillProposals": len([p for p in proposals.get("proposals", []) if p.get("status") == "pending_mother_review"]),
-        }
+        return _get_relevant_memories(self.project_dir)

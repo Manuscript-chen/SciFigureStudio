@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
 <title>科研配图人机协同工作台 · SciFigureStudio</title>
 <link rel="stylesheet" href="/styles.css" />
@@ -13,229 +13,240 @@
   <header class="toolbar">
     <!-- Zone 1: Project, Figure & Undo/Redo -->
     <div class="tb-zone">
-      <button class="tb-btn outlined tb-hide-m" id="btnPickProject" type="button" title="切换项目工程文件夹">
-        <svg viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12z"/></svg>
+      <button class="tb-btn outlined tb-hide-m" id="btnPickProject" type="button" aria-label="切换项目工程文件夹">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12z"/></svg>
         <span class="tb-hide-m" id="projNameLabel">打开工程</span>
       </button>
-      <select class="tb-select" id="figureSelect" title="切换图稿"></select>
-      <span class="tb-sep"></span>
-      <button class="tb-btn tb-icon-only" id="btnUndo" type="button" title="撤销 (Ctrl+Z)" disabled>
-        <svg viewBox="0 0 16 16"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5"/><path d="M6.5 4 4 6.5 6.5 9"/></svg>
+      <select class="tb-select" id="figureSelect" aria-label="切换图稿"></select>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <button class="tb-btn tb-icon-only" id="btnUndo" type="button" title="撤销 (Ctrl+Z)" aria-label="撤销" disabled>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5"/><path d="M6.5 4 4 6.5 6.5 9"/></svg>
       </button>
-      <button class="tb-btn tb-icon-only" id="btnRedo" type="button" title="重做 (Ctrl+Y)" disabled>
-        <svg viewBox="0 0 16 16"><path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h2.5"/><path d="M9.5 4 12 6.5 9.5 9"/></svg>
+      <button class="tb-btn tb-icon-only" id="btnRedo" type="button" title="重做 (Ctrl+Y)" aria-label="重做" disabled>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h2.5"/><path d="M9.5 4 12 6.5 9.5 9"/></svg>
       </button>
     </div>
 
     <!-- Zone 2: WPS Core Creation & Style Tools -->
     <div class="tb-zone">
-      <button class="tb-btn active" data-tool="select" type="button" title="选择、框选、拖拽、缩放、双击改字 (V)">
-        <svg viewBox="0 0 16 16"><path d="M3 2l4.5 11.5 1.8-4.2L13.5 7.5 3 2z"/></svg>
+      <button class="tb-btn active" data-tool="select" type="button" aria-label="选择工具，快捷键 V">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2l4.5 11.5 1.8-4.2L13.5 7.5 3 2z"/></svg>
         <span class="tb-hide-m">选择</span>
       </button>
-      <button class="tb-btn tb-hide-m" id="btnFormatPainter" type="button" title="格式刷：单击刷一次，双击锁定连续刷 (P)">
-        <svg viewBox="0 0 16 16"><path d="M3 2.5h10v3.5H3z"/><path d="M8 6v3.5l-1 1.5v2.5h2V11l-1-1.5"/></svg>
+      <button class="tb-btn tb-hide-m" id="btnFormatPainter" type="button" aria-label="格式刷，单击刷一次，双击锁定连续刷">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10v3.5H3z"/><path d="M8 6v3.5l-1 1.5v2.5h2V11l-1-1.5"/></svg>
         <span class="tb-hide-m">格式刷</span>
       </button>
 
       <!-- Shape Popover -->
       <div class="pop-wrap tb-hide-m">
-        <button class="tb-btn" id="btnShapeTool" data-tool-group="shape" type="button" title="插入科研与流程形状 (R)">
-          <svg viewBox="0 0 16 16"><rect x="2" y="3" width="7.5" height="6.5" rx="1.5"/><circle cx="11.2" cy="10.8" r="3.2"/></svg>
-          <span class="tb-hide-m">形状 ▾</span>
+        <button class="tb-btn" id="btnShapeTool" data-tool-group="shape" type="button" aria-expanded="false" aria-controls="shapeMenu" aria-label="插入形状，快捷键 R">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="7.5" height="6.5" rx="1.5"/><circle cx="11.2" cy="10.8" r="3.2"/></svg>
+          <span class="tb-hide-m">形状</span>
+          <svg class="chev tb-hide-m" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
         </button>
-        <div class="pop-panel" id="shapeMenu" style="width:278px;">
+        <div class="pop-panel pop-shape" id="shapeMenu" role="menu">
           <div class="pop-title">选择要绘制的形状（点击后在画布拖拽）</div>
           <div class="pop-grid-3" id="shapePickerGrid"></div>
         </div>
       </div>
 
-      <button class="tb-btn" data-tool="text" type="button" title="插入文本框或无框标注 (T)">
-        <svg viewBox="0 0 16 16"><path d="M3 3.5h10M8 3.5v9M5.5 12.5h5"/></svg>
+      <button class="tb-btn" data-tool="text" type="button" aria-label="插入文本框，快捷键 T">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10M8 3.5v9M5.5 12.5h5"/></svg>
         <span class="tb-hide-m">文本框</span>
       </button>
 
       <!-- Connector Popover -->
       <div class="pop-wrap">
-        <button class="tb-btn" id="btnConnTool" data-tool-group="connector" type="button" title="插入直线/折线/曲线/块状箭头 (A)">
-          <svg viewBox="0 0 16 16"><path d="M2.5 12.5 13 3.5m0 0H8.5m4.5 0V8"/></svg>
-          <span class="tb-hide-m">箭头 ▾</span>
+        <button class="tb-btn" id="btnConnTool" data-tool-group="connector" type="button" aria-expanded="false" aria-controls="connMenu" aria-label="插入连线与箭头，快捷键 A">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 12.5 13 3.5m0 0H8.5m4.5 0V8"/></svg>
+          <span class="tb-hide-m">箭头</span>
+          <svg class="chev tb-hide-m" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
         </button>
-        <div class="pop-panel" id="connMenu" style="width:248px;">
+        <div class="pop-panel pop-conn" id="connMenu" role="menu">
           <div class="pop-title">选择连线与箭头形态（点击后在画布拖拽）</div>
           <div class="pop-grid-2" id="connPickerGrid"></div>
         </div>
       </div>
 
-      <button class="tb-btn ai-tool tb-hide-m" data-tool="ai_region" type="button" title="圈选区域交给 AI 处理 (M)">
-        <svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke-dasharray="2.5 2"/></svg>
+      <button class="tb-btn ai-tool tb-hide-m" data-tool="ai_region" type="button" aria-label="圈选画布区域交给 AI 处理，快捷键 M">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke-dasharray="2.5 2"/></svg>
         <span>圈给 AI</span>
       </button>
     </div>
 
     <!-- Zone 3: View, In-App AI Copilot & One-Click Publication Export -->
     <div class="tb-zone">
-      <button class="tb-btn tb-hide-m" id="btnSnapToggle" type="button" title="智能对齐吸附红线">红线</button>
-      <button class="tb-btn tb-hide-m" id="btnCompare" type="button" title="按住对比未修改原图">看原图</button>
-      <button class="tb-btn tb-hide-m" id="btnGray" type="button" title="黑白打印预览">黑白</button>
-      <span class="tb-sep tb-hide-m"></span>
-      <button class="tb-btn tb-icon-only tb-hide-m" id="btnZoomOut" type="button" title="缩小">−</button>
-      <span class="tb-zoom tb-hide-m" id="zoomVal">100%</span>
-      <button class="tb-btn tb-icon-only tb-hide-m" id="btnZoomIn" type="button" title="放大">+</button>
-      <button class="tb-btn tb-hide-m" id="btnZoomFit" type="button" title="适配窗口">适配</button>
-      <span class="tb-sep tb-hide-m"></span>
+      <button class="tb-btn tb-hide-m tb-hide-md" id="btnSnapToggle" type="button" aria-pressed="true" aria-label="开关红线智能吸附对齐">红线</button>
+      <button class="tb-btn tb-hide-m tb-hide-md" id="btnCompare" type="button" aria-label="按住对比未修改原图">看原图</button>
+      <button class="tb-btn tb-hide-m tb-hide-md" id="btnGray" type="button" aria-pressed="false" aria-label="切换黑白打印预览">黑白</button>
+      <span class="tb-sep tb-hide-m tb-hide-md" aria-hidden="true"></span>
+      <button class="tb-btn tb-icon-only tb-hide-m tb-hide-md" id="btnZoomOut" type="button" title="缩小画布" aria-label="缩小画布">−</button>
+      <span class="tb-zoom tb-hide-m tb-hide-md" id="zoomVal">100%</span>
+      <button class="tb-btn tb-icon-only tb-hide-m tb-hide-md" id="btnZoomIn" type="button" title="放大画布" aria-label="放大画布">+</button>
+      <button class="tb-btn tb-hide-m tb-hide-md" id="btnZoomFit" type="button" aria-label="画布适配窗口">适配</button>
+      <span class="tb-sep tb-hide-m tb-hide-md" aria-hidden="true"></span>
 
-      <button class="tb-btn ai-pill" id="btnToggleAiDrawer" type="button" title="打开应用内零 API AI 协同助手">
-        <svg viewBox="0 0 16 16"><path d="M8 2l1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4z"/></svg>
+      <button class="tb-btn ai-pill" id="btnToggleAiDrawer" type="button" aria-expanded="false" aria-controls="aiDrawer" aria-label="打开或收起应用内 AI 助手">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4z"/></svg>
         <span class="tb-hide-m">AI 助手</span>
-        <span class="ai-badge" id="topAiBadge" style="display:none;">0</span>
+        <span class="ai-badge is-hidden" id="topAiBadge">0</span>
       </button>
 
       <div class="pop-wrap">
-        <button class="tb-btn primary" id="btnExportMenu" type="button">
-          <svg viewBox="0 0 16 16"><path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 13h11"/></svg>
-          <span>导出 ▾</span>
+        <button class="tb-btn primary" id="btnExportMenu" type="button" aria-expanded="false" aria-controls="exportMenu">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 13h11"/></svg>
+          <span>导出</span>
+          <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
         </button>
-        <div class="pop-panel right" id="exportMenu" style="width:258px;">
-          <button type="button" class="drop-item" id="miPubPng">
-            <strong>出版级 600 DPI 彩稿 + 灰度稿</strong>
-            <span>直调本地渲染引擎，附带字号/充实度/几何体检</span>
+        <div class="pop-panel right pop-export" id="exportMenu" role="menu">
+          <button type="button" class="drop-item" id="miPubPng" role="menuitem">
+            <strong>出版级 600 DPI 彩稿与灰度稿</strong>
+            <span>调用本地渲染并检查字号、充实度与几何间距</span>
           </button>
-          <button type="button" class="drop-item" id="miPubPptx">
-            <strong>原生可拆改 PPTX（带锚点连接器）</strong>
-            <span>直出 PowerPoint/WPS 文件 + 均衡同义组件库</span>
+          <button type="button" class="drop-item" id="miPubPptx" role="menuitem">
+            <strong>原生可拆改 PPTX（带绑定连接器）</strong>
+            <span>生成可编辑演示文稿，并附同义组件替换页</span>
           </button>
-          <div class="drop-sep"></div>
-          <button type="button" class="drop-item" id="miFastSvg">
+          <div class="drop-sep" role="separator"></div>
+          <button type="button" class="drop-item" id="miFastSvg" role="menuitem">
             <strong>保存纯净真矢量 SVG</strong>
-            <span>保留全部改字/位移/形状/折线箭与换图</span>
+            <span>保留全部改字、位置、形状、折线箭头与换图</span>
           </button>
-          <button type="button" class="drop-item" id="miFastPng">
+          <button type="button" class="drop-item" id="miFastPng" role="menuitem">
             <strong>快速下载 4× 预览 PNG</strong>
-            <span>浏览器端秒存高清大图</span>
+            <span>浏览器端直接保存高清预览图</span>
           </button>
-          <div class="drop-sep"></div>
-          <button type="button" class="drop-item" id="miLearnReview">
-            <strong style="color:var(--ai);">复盘本次修改经验（10 秒学习）</strong>
-            <span>沉淀至本项目记忆 / 个人偏好 / Skill 提案</span>
+          <div class="drop-sep" role="separator"></div>
+          <button type="button" class="drop-item accent-ai" id="miLearnReview" role="menuitem">
+            <strong>复盘本次修改经验（10 秒学习）</strong>
+            <span>按需记入本项目规则、个人偏好或 Skill 提案</span>
           </button>
-          <button type="button" class="drop-item danger" id="miResetFig">
+          <button type="button" class="drop-item danger" id="miResetFig" role="menuitem">
             <strong>还原当前图全部修改</strong>
-            <span>清空当前改动恢复初稿（可 Ctrl+Z 找回）</span>
+            <span>清空当前改动恢复初稿，可随时按 Ctrl+Z 找回</span>
           </button>
         </div>
       </div>
     </div>
   </header>
 
-  <!-- ===== 3-Column Workspace: Left WPS Inspector | Center Live Canvas | Right Collapsible AI Copilot ===== -->
+  <!-- ===== Workspace: Left WPS Inspector | Center Live Canvas | GPU Slide-Over AI Drawer ===== -->
   <div class="workspace" id="workspaceGrid">
-    <!-- Left Panel: Properties & Layers -->
-    <aside class="sidebar">
-      <div class="side-tabs">
-        <button class="side-tab active" data-stab="props" type="button">属性</button>
-        <button class="side-tab" data-stab="layers" type="button">图层</button>
+    <aside class="sidebar" aria-label="属性与图层面板">
+      <div class="side-tabs" role="tablist">
+        <button class="side-tab active" data-stab="props" type="button" role="tab" aria-selected="true">属性</button>
+        <button class="side-tab" data-stab="layers" type="button" role="tab" aria-selected="false">图层</button>
       </div>
       <div class="side-body" id="sideBody"></div>
     </aside>
 
-    <!-- Center Live Drafting Stage -->
     <main class="stage" id="canvasStage">
-      <div class="orig-banner" id="origBanner">正在对比未修改原图（松开恢复）</div>
-      <div class="fp-banner" id="fpBanner">格式刷已激活 · 点击目标元素应用样式（Esc 退出）</div>
+      <div class="orig-banner" id="origBanner" role="status" aria-live="polite">正在对比未修改原图（松开恢复）</div>
+      <div class="fp-banner" id="fpBanner" role="status" aria-live="polite">格式刷已激活 · 点击目标元素应用样式（Esc 退出）</div>
       <div class="float-bar" id="floatBar"></div>
       <div class="canvas-pan" id="canvasPan">
         <div class="artboard" id="artboard">
           <svg id="mainSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 540" width="900" height="540"></svg>
         </div>
       </div>
-    </main>
 
-    <!-- Right Collapsible In-App AI Copilot Drawer (Zero Extra API via local agy.exe!) -->
-    <aside class="ai-drawer" id="aiDrawer">
-      <div class="ai-hd">
-        <div class="row">
-          <span class="ai-live-dot" id="aiDot"></span>
-          <strong>应用内 AI 协同助手</strong>
-        </div>
-        <button type="button" class="tb-btn tb-icon-only" id="btnCloseAiDrawer" title="收起 AI 助手">✕</button>
-      </div>
-      <div class="ai-subbar" id="aiSubbar">零额外 API · 复用本机 Antigravity 实时操控当前画布</div>
-      <div class="ai-body" id="aiDrawerBody">
-        <div class="sec">
-          <div class="sec-hd"><span>一键快捷指令</span><span class="sec-sub">AI 直接调用基本工具</span></div>
-          <div class="chip-grid" id="aiQuickChips">
-            <button type="button" class="ai-chip" data-qprompt="检查整图文字并把所有用空格分隔的中文短语改为自然中文顿号或逗号，并给压在虚线上的文字开启白色挡线光晕。">修中文标点与挡线白底</button>
-            <button type="button" class="ai-chip" data-qprompt="检查并对齐我选中的元素（若未选中则检查同排模块），做整齐对齐与等距分布，消除文字重叠。">一键对齐与等距分布</button>
-            <button type="button" class="ai-chip" data-qprompt="给图中缺少显式视觉指向的浮空面板补上清晰的正交折线或曲线连接箭头，颜色与所属分区协调。">补齐折线联动箭头</button>
-            <button type="button" class="ai-chip" data-qprompt="帮我体检当前画布的几何重叠、出界和排版疏密问题，并用基本画布工具直接微调到位。">几何体检与自动微调</button>
-          </div>
-        </div>
-
-        <div class="sec">
-          <div class="sec-hd">
-            <span id="aiTargetHint">针对整图或当前选中项下达指令</span>
-          </div>
-          <textarea class="in-area" id="aiPromptInput" placeholder="直接说人话，例如：把选中三张卡左对齐并等距排开，再拉一条蓝色虚线折线箭头连到右侧主机..."></textarea>
+      <!-- GPU-Composited Slide-Over In-App AI Copilot Drawer (Zero Reflow) -->
+      <aside class="ai-drawer" id="aiDrawer" aria-label="应用内 AI 协同助手" aria-hidden="true">
+        <div class="ai-hd">
           <div class="row">
-            <button type="button" class="tb-btn primary" id="btnRunInAppAi" style="flex:1;justify-content:center;background:var(--ai);border-color:var(--ai);">
-              让 AI 直接动手修改
-            </button>
-            <button type="button" class="btn-sm" id="btnCopyExtAi" title="复制给外部 Antigravity 对话框">复制</button>
+            <span class="ai-live-dot" id="aiDot" aria-hidden="true"></span>
+            <strong>应用内 AI 助手</strong>
           </div>
-          <div class="ai-stream-box" id="aiStreamBox" style="display:none;"></div>
+          <button type="button" class="tb-btn tb-icon-only" id="btnCloseAiDrawer" title="收起 AI 助手" aria-label="收起 AI 助手">✕</button>
         </div>
+        <div class="ai-subbar" id="aiSubbar">本机助手已就绪（无需额外 API）</div>
+        <div class="ai-body" id="aiDrawerBody">
+          <div class="sec">
+            <div class="sec-hd"><span>一键快捷修改</span><span class="sec-sub">直接操作画布</span></div>
+            <div class="chip-grid" id="aiQuickChips">
+              <button type="button" class="ai-chip" data-qprompt="检查整图文字，把用空格隔开的中文短语改为自然中文顿号或逗号，并给压在线条上的文字开启白色挡线光晕。">修中文标点与挡线白底</button>
+              <button type="button" class="ai-chip" data-qprompt="检查并对齐我选中的元素（若未选中则整理同排模块），做整齐对齐和等距分布，消除文字重叠。">一键对齐与等距分布</button>
+              <button type="button" class="ai-chip" data-qprompt="给图中缺少明确指向的模块补上清晰的正交折线或弧线箭头，颜色和所在分区保持协调。">补齐折线联动箭头</button>
+              <button type="button" class="ai-chip" data-qprompt="检查当前画布上的文字重叠、出界和留白疏密问题，并用画布工具直接调到位。">版面体检与自动微调</button>
+            </div>
+          </div>
 
-        <div class="sec">
-          <div class="sec-hd"><span>AI 操作记录</span><button type="button" class="btn-sm" id="btnAiRollback" style="height:24px;font-size:12px;padding:0 8px;">撤回上次 AI 改动</button></div>
-          <div id="aiHistoryList" class="stack-sm"></div>
-        </div>
+          <div class="sec">
+            <div class="sec-hd">
+              <span id="aiTargetHint">针对当前整张图下达指令</span>
+            </div>
+            <textarea class="in-area" id="aiPromptInput" placeholder="用日常话描述想怎么改，例如：把选中三张卡左对齐并等距排开，再拉一条蓝色虚线折线连到右侧主机..."></textarea>
+            <div class="row">
+              <button type="button" class="tb-btn ai-submit" id="btnRunInAppAi">让 AI 直接修改</button>
+              <button type="button" class="btn-sm danger is-hidden" id="btnCancelAi">停止 AI</button>
+              <button type="button" class="btn-sm" id="btnCopyExtAi">复制指令</button>
+            </div>
+            <div class="ai-stream-box is-hidden" id="aiStreamBox" role="log" aria-live="polite"></div>
 
-        <div class="sec">
-          <div class="sec-hd"><span>已记住的协作经验</span><span class="sec-sub" id="memSummaryCount">0 条</span></div>
-          <div id="aiMemoryList" class="stack-sm"></div>
+            <details class="tech-disclosure" id="aiContextDetails">
+              <summary>查看发给 AI 的完整指令与记忆</summary>
+              <div class="tech-disclosure-body">
+                <div class="tech-meta" id="aiTechMeta">连接模式：本机回环安全模式</div>
+                <pre class="context-preview" id="aiContextPreview">展开后加载当前发给 AI 的真实上下文...</pre>
+              </div>
+            </details>
+          </div>
+
+          <div class="sec">
+            <div class="sec-hd">
+              <span>AI 修改记录</span>
+              <button type="button" class="btn-sm btn-xs" id="btnAiRollback">撤回上次 AI 改动</button>
+            </div>
+            <div id="aiHistoryList" class="stack-sm"></div>
+          </div>
+
+          <div class="sec">
+            <div class="sec-hd"><span>已记住的协作习惯</span><span class="sec-sub" id="memSummaryCount">0 条</span></div>
+            <div id="aiMemoryList" class="stack-sm"></div>
+          </div>
         </div>
-      </div>
-    </aside>
+      </aside>
+    </main>
   </div>
 
   <!-- ===== Bottom Status Bar ===== -->
   <footer class="statusbar">
     <div class="sb-group">
       <span id="sbDims">900 × 540</span>
-      <span>|</span>
+      <span aria-hidden="true">|</span>
       <span id="sbHint">空白拖拽框选 · 拖动自动红线吸附 · Ctrl+G 成组 · 双击改字 · Alt+拖复制 · 空格移画布</span>
     </div>
     <div class="sb-group">
-      <button type="button" class="sb-toggle" id="btnCopyLan" title="复制手机局域网预览地址">手机同连</button>
-      <span id="sbLiveStatus" style="color:#047857;font-weight:600;">● 实时协同已连接</span>
+      <button type="button" class="sb-toggle" id="btnCopyLan">手机同连</button>
+      <span class="sb-live" id="sbLiveStatus">● 实时协同已连接</span>
     </div>
   </footer>
 </div>
 
 <!-- 10-Second Learning Micro-Review & Export Result Modal -->
-<div class="modal-mask" id="reviewModal">
+<div class="modal-mask" id="reviewModal" role="dialog" aria-modal="true" aria-labelledby="reviewTitle" aria-hidden="true">
   <div class="modal">
     <div class="modal-hd">
       <strong id="reviewTitle">导出完成 · 10 秒协作经验微复盘</strong>
-      <button class="tb-btn tb-icon-only" id="btnCloseReview" type="button">✕</button>
+      <button class="tb-btn tb-icon-only" id="btnCloseReview" type="button" title="关闭弹窗" aria-label="关闭弹窗">✕</button>
     </div>
     <div class="modal-bd" id="reviewBody"></div>
     <div class="modal-ft">
-      <button type="button" class="btn-sm" id="btnOpenExportDir" style="display:none;">打开导出文件夹</button>
+      <button type="button" class="btn-sm is-hidden" id="btnOpenExportDir">打开导出文件夹</button>
       <div class="tb-zone">
         <button type="button" class="btn-sm" id="btnSkipLearn">暂不记录</button>
-        <button type="button" class="tb-btn primary" id="btnSaveLearn" style="background:var(--ai);border-color:var(--ai);">保存勾选经验</button>
+        <button type="button" class="tb-btn ai-submit" id="btnSaveLearn">保存勾选经验</button>
       </div>
     </div>
   </div>
 </div>
 
-<input type="text" class="inline-editor" id="inlineEditor" />
-<div class="hover-tag" id="hoverTag"></div>
-<div class="toast" id="toast"></div>
-<input id="assetUploadInput" type="file" accept="image/*" style="display:none;" />
+<input type="text" class="inline-editor" id="inlineEditor" aria-label="编辑画布文字" />
+<div class="hover-tag" id="hoverTag" aria-hidden="true"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<input id="assetUploadInput" type="file" accept="image/*" class="sr-only" />
 
-<script src="/app.js"></script>
+<script type="module" src="/js/main.js"></script>
 </body>
 </html>

@@ -2,12 +2,17 @@
 """Local Live-Canvas Collaboration Server + Chromeless Windows Desktop App Launcher
 for SciFigureStudio (科研配图人机协同工作台).
 
-Zero external API keys: invokes your locally installed `agy.exe` (or allows side-by-side
-Antigravity/MCP/CLI access) to operate the exact same live canvas via `studio_tools.py`!"""
+Security defaults:
+- Binds 127.0.0.1 by default (use --lan only when explicitly pairing a phone on local Wi-Fi).
+- Validates Host and Origin headers on every request.
+- Permanently locks local AI execution, folder picker, directory opening, and shutdown to loopback.
+- Returns standardized ERR_* codes and structured JSON on /api/health.
+"""
 from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import pathlib
 import queue
@@ -26,8 +31,28 @@ sys.path.insert(0, str(APP_DIR))
 
 from publisher import export_native_pptx, export_publication_png
 from scene_engine import SceneStore
+from storage_guard import (
+    APP_VERSION,
+    SAFE_JS_NAME_RE,
+    is_loopback_address,
+    is_valid_host_header,
+    is_valid_origin_header,
+    validate_safe_path,
+)
+
+logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
+LOGGER = logging.getLogger("scifigure.server")
 
 DEFAULT_PROJECT = pathlib.Path(r"C:\Users\Lenovo\Desktop\项目\项目计划书\v19_重构工程")
+LOOPBACK_ONLY_PATHS = {
+    "/api/ai/run",
+    "/api/ai/cancel",
+    "/api/ai/preview",
+    "/api/project/pick",
+    "/api/project/open",
+    "/api/open-folder",
+    "/api/shutdown",
+}
 
 
 class EventHub:
@@ -62,14 +87,18 @@ class EventHub:
 
 
 class AppRuntime:
-    def __init__(self, project_dir: pathlib.Path, port: int):
+    def __init__(self, project_dir: pathlib.Path, port: int, lan_mode: bool = False):
         self.port = port
+        self.lan_mode = lan_mode
         self.store = SceneStore(project_dir)
         self.active_fig_id = self.store.payload["figures"][0]["id"]
         self.hub = EventHub()
         self.ai_lock = threading.Lock()
         self.ai_running = False
+        self.ai_cancelled = False
+        self._ai_proc: Optional[subprocess.Popen] = None
         self.ai_conversation_id = ""
+        self.httpd: Optional[ThreadingHTTPServer] = None
         self.agy_bin = shutil.which("agy") or (
             r"C:\Users\Lenovo\AppData\Local\agy\bin\agy.exe"
             if pathlib.Path(r"C:\Users\Lenovo\AppData\Local\agy\bin\agy.exe").exists()
@@ -83,58 +112,87 @@ class AppRuntime:
         self.hub.broadcast("project_changed", {"projectDir": str(self.store.project_dir)})
         return self.bootstrap_data()
 
+    def health_data(self) -> Dict[str, Any]:
+        return {
+            "ok": True,
+            "app": "SciFigureStudio",
+            "version": APP_VERSION,
+            "pid": os.getpid(),
+            "projectDir": str(self.store.project_dir),
+            "agyAvailable": bool(self.agy_bin),
+            "lanMode": self.lan_mode,
+            "aiRunning": self.ai_running,
+        }
+
     def bootstrap_data(self) -> Dict[str, Any]:
         return {
+            "ok": True,
+            "version": APP_VERSION,
             "projectDir": str(self.store.project_dir),
             "activeFigId": self.active_fig_id,
             "serverUrl": f"http://127.0.0.1:{self.port}",
-            "lanUrl": self._lan_url(),
+            "lanMode": self.lan_mode,
+            "lanUrl": self._lan_url() if self.lan_mode else "",
             "agyAvailable": bool(self.agy_bin),
+            "aiRunning": self.ai_running,
             "payload": self.store.payload,
             "scenes": self.store.scenes,
             "memories": self.store.get_relevant_memories(),
         }
 
     def _lan_url(self) -> str:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("8.8.8.8", 80))
-            ip = s.getsockname()[0]
-            s.close()
+            sock.connect(("8.8.8.8", 80))
+            ip = sock.getsockname()[0]
             return f"http://{ip}:{self.port}"
-        except Exception:
+        except OSError as exc:
+            LOGGER.debug("LAN IP probe unavailable (%s); returning loopback URL.", exc)
             return f"http://127.0.0.1:{self.port}"
+        finally:
+            sock.close()
+
+    def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str]) -> Dict[str, Any]:
+        srv_url = f"http://127.0.0.1:{self.port}"
+        ctx = self.store.build_ai_prompt(fig_id, instruction, selected_ids, srv_url)
+        return {"ok": True, **ctx}
+
+    def cancel_in_app_ai(self) -> Dict[str, Any]:
+        with self.ai_lock:
+            proc = self._ai_proc
+            if not self.ai_running or proc is None:
+                return {"ok": True, "cancelled": False}
+            self.ai_cancelled = True
+        try:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        except OSError as exc:
+            LOGGER.warning("AI process termination reported error: %s", exc)
+        self.hub.broadcast("ai_status", {"running": False, "stage": "已停止本次 AI 操作"})
+        return {"ok": True, "cancelled": True}
 
     def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str]) -> Dict[str, Any]:
-        """Run locally installed `agy.exe` (zero extra API!) in a background thread, streaming
-        live status to the app while `agy.exe` manipulates the open canvas via `studio_tools.py`."""
         if not self.agy_bin:
-            return {"ok": False, "error": "本机未找到 agy.exe，请使用右侧“复制指令给外部 AI”或安装 Antigravity CLI。"}
+            return {"ok": False, "code": "ERR_AI_UNAVAILABLE", "error": "Local agy CLI not found."}
         with self.ai_lock:
             if self.ai_running:
-                return {"ok": False, "error": "AI 正在处理上一条指令，请稍候完成。"}
+                return {"ok": False, "code": "ERR_AI_BUSY", "error": "An AI task is already running."}
             self.ai_running = True
+            self.ai_cancelled = False
 
-        def worker():
+        ctx = self.preview_ai_context(fig_id, instruction, selected_ids)
+
+        def worker() -> None:
             try:
-                self.hub.broadcast("ai_status", {"running": True, "stage": "AI 正在查看画布坐标与诊断信息..."})
-                tools_py = APP_DIR / "studio_tools.py"
-                srv_url = f"http://127.0.0.1:{self.port}"
-                sel_note = f"当前用户选中的元素 ID：{selected_ids}" if selected_ids else "用户未单独锁定某个元素，针对整图或已圈选 AI 区域处理。"
-                prompt = (
-                    f"你正在通过本地实时画布工具与用户协同编辑科研配图（无需改动原始 SVG 源码，严禁覆盖用户锁定的对象）。\n"
-                    f"1. 第一步必须先运行命令查看当前画布全部元素坐标、锁定状态、自动碰撞诊断与历史风格记忆：\n"
-                    f"   python \"{tools_py}\" --server {srv_url} inspect --fig {fig_id}\n"
-                    f"2. 第二步根据用户要求，直接调用基本画布工具执行精准修改（支持批量 JSON apply，含 move / place_near / resize / edit_text / add_text / add_shape / add_connector / align_distribute / format_paint / group / z_order / swap_asset / restyle / delete / clear_ai_task）：\n"
-                    f"   python \"{tools_py}\" --server {srv_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops '[...]'\n"
-                    f"3. 严禁修改 locked=true 的人类锁定对象；改完后再跑一次 inspect 确认无重叠后，用 2 句简洁中文汇报改了什么。\n\n"
-                    f"【{sel_note}】\n"
-                    f"【用户要求】：{instruction}"
-                )
+                self.hub.broadcast("ai_status", {"running": True, "stage": "正在读取画布坐标与诊断信息..."})
                 cmd = [
-                    self.agy_bin, "-p", prompt,
+                    self.agy_bin, "-p", ctx["prompt"],
                     "--output-format", "stream-json",
                     "--mode", "accept-edits",
+                    "--print-timeout", "180",
                 ]
                 if self.ai_conversation_id:
                     cmd.extend(["-r", self.ai_conversation_id])
@@ -148,6 +206,9 @@ class AppRuntime:
                     encoding="utf-8",
                     errors="replace",
                 )
+                with self.ai_lock:
+                    self._ai_proc = proc
+
                 final_chunks: List[str] = []
                 assert proc.stdout is not None
                 for raw_line in proc.stdout:
@@ -156,38 +217,46 @@ class AppRuntime:
                         continue
                     try:
                         evt = json.loads(line)
-                        cid = evt.get("conversation_id") or evt.get("conversationId") or ""
-                        if cid:
-                            self.ai_conversation_id = cid
-                        txt = ""
-                        if isinstance(evt.get("text"), str):
-                            txt = evt["text"]
-                        elif isinstance(evt.get("delta"), str):
-                            txt = evt["delta"]
-                        elif isinstance(evt.get("result"), str):
-                            txt = evt["result"]
-                        elif isinstance(evt.get("message"), dict):
-                            content = evt["message"].get("content")
-                            if isinstance(content, str):
-                                txt = content
-                            elif isinstance(content, list):
-                                txt = "".join(c.get("text", "") for c in content if isinstance(c, dict))
-                        if txt:
-                            final_chunks.append(txt)
-                            self.hub.broadcast("ai_stream", {"text": txt[-300:]})
-                    except Exception:
+                    except json.JSONDecodeError:
                         final_chunks.append(line)
                         self.hub.broadcast("ai_stream", {"text": line[:200]})
+                        continue
+                    cid = evt.get("conversation_id") or evt.get("conversationId") or ""
+                    if cid:
+                        self.ai_conversation_id = cid
+                    txt = ""
+                    if isinstance(evt.get("text"), str):
+                        txt = evt["text"]
+                    elif isinstance(evt.get("delta"), str):
+                        txt = evt["delta"]
+                    elif isinstance(evt.get("result"), str):
+                        txt = evt["result"]
+                    elif isinstance(evt.get("message"), dict):
+                        content = evt["message"].get("content")
+                        if isinstance(content, str):
+                            txt = content
+                        elif isinstance(content, list):
+                            txt = "".join(c.get("text", "") for c in content if isinstance(c, dict))
+                    if txt:
+                        final_chunks.append(txt)
+                        self.hub.broadcast("ai_stream", {"text": txt[-300:]})
 
                 err_out = proc.stderr.read().strip() if proc.stderr else ""
                 rc = proc.wait()
-                summary = "\n".join(final_chunks[-6:]).strip() or (err_out if rc != 0 else "AI 已完成画布修改。")
-                self.hub.broadcast("ai_done", {"ok": rc == 0, "reply": summary[:1200], "exitCode": rc})
-            except Exception as exc:
-                self.hub.broadcast("ai_done", {"ok": False, "reply": f"执行失败：{exc}", "exitCode": -1})
+                was_cancelled = self.ai_cancelled
+                if was_cancelled:
+                    self.hub.broadcast("ai_done", {"ok": False, "cancelled": True, "reply": "已按你的要求停止本次 AI 修改。", "exitCode": rc})
+                else:
+                    summary = "\n".join(final_chunks[-6:]).strip() or (err_out if rc != 0 else "已完成画布修改。")
+                    self.hub.broadcast("ai_done", {"ok": rc == 0, "cancelled": False, "reply": summary[:1200], "exitCode": rc})
+            except OSError as exc:
+                LOGGER.error("AI worker subprocess error: %s", exc)
+                self.hub.broadcast("ai_done", {"ok": False, "cancelled": False, "code": "ERR_AI_UNAVAILABLE", "reply": str(exc), "exitCode": -1})
             finally:
                 with self.ai_lock:
+                    self._ai_proc = None
                     self.ai_running = False
+                    self.ai_cancelled = False
                 self.hub.broadcast("ai_status", {"running": False, "stage": ""})
 
         threading.Thread(target=worker, daemon=True).start()
@@ -196,7 +265,7 @@ class AppRuntime:
 
 def make_handler(rt: AppRuntime):
     class Handler(BaseHTTPRequestHandler):
-        def _send_json(self, obj: Any, status: int = 200):
+        def _send_json(self, obj: Any, status: int = 200) -> None:
             data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -205,18 +274,53 @@ def make_handler(rt: AppRuntime):
             self.end_headers()
             self.wfile.write(data)
 
-        def _read_json(self) -> Dict[str, Any]:
-            n = int(self.headers.get("Content-Length", "0") or 0)
+        def _is_true_loopback(self) -> bool:
+            if not is_loopback_address(self.client_address[0]):
+                return False
+            fwd = self.headers.get("X-Forwarded-For", "").strip()
+            if fwd:
+                first_hop = fwd.split(",", 1)[0].strip()
+                if not is_loopback_address(first_hop):
+                    return False
+            return True
+
+        def _check_request_guards(self, path: str, is_post: bool) -> bool:
+            host = self.headers.get("Host", "")
+            if not is_valid_host_header(host, rt.lan_mode):
+                self._send_json({"ok": False, "code": "ERR_INVALID_HOST", "error": "Invalid Host header."}, 403)
+                return False
+            if is_post:
+                origin = self.headers.get("Origin", "")
+                if not is_valid_origin_header(origin, host, rt.lan_mode):
+                    self._send_json({"ok": False, "code": "ERR_INVALID_ORIGIN", "error": "Cross-origin POST blocked."}, 403)
+                    return False
+            if path in LOOPBACK_ONLY_PATHS and not self._is_true_loopback():
+                self._send_json({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "Endpoint restricted to loopback client."}, 403)
+                return False
+            return True
+
+        def _read_json(self) -> Optional[Dict[str, Any]]:
+            try:
+                n = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError:
+                return None
             if n <= 0:
                 return {}
-            return json.loads(self.rfile.read(n).decode("utf-8"))
+            if n > 25 * 1024 * 1024:
+                return None
+            try:
+                raw = self.rfile.read(n).decode("utf-8")
+                obj = json.loads(raw)
+                return obj if isinstance(obj, dict) else None
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                LOGGER.warning("Malformed JSON payload: %s", exc)
+                return None
 
-        def _serve_file(self, rel_name: str, ctype: str):
-            p = WEB_DIR / rel_name
-            if not p.exists():
-                self.send_error(404)
+        def _serve_file(self, target: pathlib.Path, ctype: str) -> None:
+            if not target.exists() or not target.is_file():
+                self._send_json({"ok": False, "code": "ERR_NOT_FOUND", "error": "Asset not found."}, 404)
                 return
-            data = p.read_bytes()
+            data = target.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
@@ -224,17 +328,24 @@ def make_handler(rt: AppRuntime):
             self.end_headers()
             self.wfile.write(data)
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
+            if not self._check_request_guards(path, is_post=False):
+                return
 
             if path in ("/", "/index.html"):
-                return self._serve_file("index.html", "text/html; charset=utf-8")
+                return self._serve_file(WEB_DIR / "index.html", "text/html; charset=utf-8")
             if path == "/styles.css":
-                return self._serve_file("styles.css", "text/css; charset=utf-8")
-            if path == "/app.js":
-                return self._serve_file("app.js", "application/javascript; charset=utf-8")
+                return self._serve_file(WEB_DIR / "styles.css", "text/css; charset=utf-8")
+            if path.startswith("/js/"):
+                name = path[4:]
+                if not SAFE_JS_NAME_RE.match(name):
+                    return self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Invalid module path."}, 400)
+                return self._serve_file(WEB_DIR / "js" / name, "application/javascript; charset=utf-8")
+            if path == "/api/health":
+                return self._send_json(rt.health_data())
             if path == "/api/bootstrap":
                 return self._send_json(rt.bootstrap_data())
             if path == "/api/inspect":
@@ -243,6 +354,11 @@ def make_handler(rt: AppRuntime):
             if path == "/api/trace":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 return self._send_json(rt.store.extract_edit_trace(fid))
+            if path == "/api/ai/preview":
+                fid = (qs.get("fig") or [rt.active_fig_id])[0]
+                inst = (qs.get("instruction") or [""])[0]
+                sel = [x for x in (qs.get("selected") or [""])[0].split(",") if x]
+                return self._send_json(rt.preview_ai_context(fid, inst, sel))
             if path == "/api/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -261,17 +377,22 @@ def make_handler(rt: AppRuntime):
                         except queue.Empty:
                             self.wfile.write(b": ping\n\n")
                             self.wfile.flush()
-                except Exception:
-                    pass
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError) as exc:
+                    LOGGER.debug("SSE client disconnected cleanly: %s", exc)
                 finally:
                     rt.hub.unsubscribe(q)
                 return
-            self.send_error(404)
+            self._send_json({"ok": False, "code": "ERR_NOT_FOUND", "error": f"Unknown route: {path}"}, 404)
 
-        def do_POST(self):
+        def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+            if not self._check_request_guards(path, is_post=True):
+                return
+
             body = self._read_json()
+            if body is None:
+                return self._send_json({"ok": False, "code": "ERR_INVALID_JSON", "error": "Invalid JSON body."}, 400)
 
             if path == "/api/scene":
                 fid = body.get("figId") or rt.active_fig_id
@@ -298,28 +419,36 @@ def make_handler(rt: AppRuntime):
                 })
                 return self._send_json(res)
 
+            if path == "/api/ai/preview":
+                fid = body.get("figId") or rt.active_fig_id
+                inst = str(body.get("instruction") or "").strip()
+                sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
+                return self._send_json(rt.preview_ai_context(fid, inst, sel))
+
             if path == "/api/ai/run":
                 fid = body.get("figId") or rt.active_fig_id
-                inst = (body.get("instruction") or "").strip()
+                inst = str(body.get("instruction") or "").strip()
                 if not inst:
-                    return self._send_json({"ok": False, "error": "请输入要让 AI 修改的内容"}, 400)
-                return self._send_json(rt.run_in_app_ai(fid, inst, body.get("selectedIds") or []))
+                    return self._send_json({"ok": False, "code": "ERR_EMPTY_INSTRUCTION", "error": "Empty AI instruction."}, 400)
+                sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
+                return self._send_json(rt.run_in_app_ai(fid, inst, sel))
+
+            if path == "/api/ai/cancel":
+                return self._send_json(rt.cancel_in_app_ai())
 
             if path == "/api/export/png":
                 fid = body.get("figId") or rt.active_fig_id
                 fig = rt.store.get_figure_meta(fid) or {"name": fid}
-                res = export_publication_png(body.get("svg", ""), rt.store.project_dir, fig.get("name", fid))
-                trace = rt.store.extract_edit_trace(fid)
-                res["trace"] = trace
-                return self._send_json(res)
+                res = export_publication_png(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid))
+                res["trace"] = rt.store.extract_edit_trace(fid)
+                return self._send_json(res, 200 if res.get("ok") else 500)
 
             if path == "/api/export/pptx":
                 fid = body.get("figId") or rt.active_fig_id
                 fig = rt.store.get_figure_meta(fid) or {"name": fid}
-                res = export_native_pptx(body.get("svg", ""), rt.store.project_dir, fig.get("name", fid))
-                trace = rt.store.extract_edit_trace(fid)
-                res["trace"] = trace
-                return self._send_json(res)
+                res = export_native_pptx(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid))
+                res["trace"] = rt.store.extract_edit_trace(fid)
+                return self._send_json(res, 200 if res.get("ok") else 500)
 
             if path == "/api/learn":
                 fid = body.get("figId") or rt.active_fig_id
@@ -333,32 +462,45 @@ def make_handler(rt: AppRuntime):
                     root = tk.Tk()
                     root.withdraw()
                     root.attributes("-topmost", True)
-                    chosen = filedialog.askdirectory(title="选择科研配图项目文件夹（含 editable/）", initialdir=str(rt.store.project_dir.parent))
+                    chosen = filedialog.askdirectory(title="选择科研配图项目文件夹", initialdir=str(rt.store.project_dir.parent))
                     root.destroy()
                     if not chosen:
                         return self._send_json({"ok": False, "cancelled": True})
-                    return self._send_json({"ok": True, **rt.switch_project(pathlib.Path(chosen))})
-                except Exception as exc:
-                    return self._send_json({"ok": False, "error": str(exc)}, 500)
+                    ok_p, code_p, resolved = validate_safe_path(chosen, must_exist=True, expect_dir=True)
+                    if not ok_p or resolved is None:
+                        return self._send_json({"ok": False, "code": code_p, "error": "Selected directory blocked."}, 400)
+                    return self._send_json({"ok": True, **rt.switch_project(resolved)})
+                except (ImportError, OSError, RuntimeError) as exc:
+                    LOGGER.error("Folder picker failed: %s", exc)
+                    return self._send_json({"ok": False, "code": "ERR_PICKER_FAILED", "error": str(exc)}, 500)
 
             if path == "/api/project/open":
-                p = pathlib.Path(body.get("dir", ""))
-                if not p.exists() or not p.is_dir():
-                    return self._send_json({"ok": False, "error": f"目录不存在：{p}"}, 400)
-                return self._send_json({"ok": True, **rt.switch_project(p)})
+                raw_dir = str(body.get("dir", ""))
+                ok_p, code_p, resolved = validate_safe_path(raw_dir, must_exist=True, expect_dir=True)
+                if not ok_p or resolved is None:
+                    return self._send_json({"ok": False, "code": code_p, "error": f"Invalid directory: {raw_dir}"}, 400)
+                return self._send_json({"ok": True, **rt.switch_project(resolved)})
 
             if path == "/api/open-folder":
-                target = pathlib.Path(body.get("path", str(rt.store.project_dir / "editable" / "studio_exports")))
-                if target.is_file():
-                    target = target.parent
-                if target.exists():
-                    os.startfile(str(target))
+                raw_path = str(body.get("path") or (rt.store.project_dir / "editable" / "studio_exports"))
+                ok_p, code_p, resolved = validate_safe_path(raw_path, must_exist=True)
+                if not ok_p or resolved is None:
+                    return self._send_json({"ok": False, "code": code_p, "error": "Target folder blocked or missing."}, 400)
+                target = resolved.parent if resolved.is_file() else resolved
+                os.startfile(str(target))
                 return self._send_json({"ok": True})
 
-            self.send_error(404)
+            if path == "/api/shutdown":
+                rt.cancel_in_app_ai()
+                self._send_json({"ok": True, "shuttingDown": True})
+                if rt.httpd is not None:
+                    threading.Thread(target=rt.httpd.shutdown, daemon=True).start()
+                return
 
-        def log_message(self, fmt, *args):
-            pass
+            self._send_json({"ok": False, "code": "ERR_NOT_FOUND", "error": f"Unknown route: {path}"}, 404)
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            LOGGER.debug(fmt, *args)
 
     return Handler
 
@@ -390,16 +532,22 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="SciFigureStudio Local Live-Canvas Desktop App Server")
     ap.add_argument("--project", default=str(DEFAULT_PROJECT if DEFAULT_PROJECT.exists() else APP_DIR.parent))
     ap.add_argument("--port", type=int, default=8788)
-    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--host", default="", help="Override bind host (defaults to 127.0.0.1 unless --lan is set)")
+    ap.add_argument("--lan", action="store_true", help="Expose read/edit canvas on local Wi-Fi (sensitive endpoints stay loopback-only)")
     ap.add_argument("--no-window", action="store_true", help="Start server only without launching desktop window")
     args = ap.parse_args()
 
-    rt = AppRuntime(pathlib.Path(args.project), args.port)
+    lan_mode = bool(args.lan or args.host == "0.0.0.0")
+    bind_host = args.host or ("0.0.0.0" if lan_mode else "127.0.0.1")
+
+    rt = AppRuntime(pathlib.Path(args.project), args.port, lan_mode=lan_mode)
     ThreadingHTTPServer.allow_reuse_address = True
-    httpd = ThreadingHTTPServer((args.host, args.port), make_handler(rt))
+    httpd = ThreadingHTTPServer((bind_host, args.port), make_handler(rt))
+    rt.httpd = httpd
     local_url = f"http://127.0.0.1:{args.port}"
-    print(f"SciFigureStudio running at {local_url} (LAN: {rt._lan_url()})", flush=True)
-    print(f"Project: {rt.store.project_dir} | agy CLI: {'OK' if rt.agy_bin else 'NOT FOUND'}", flush=True)
+    mode_tag = f"LAN({rt._lan_url()})" if lan_mode else "Loopback-Only"
+    print(f"SciFigureStudio v{APP_VERSION} running at {local_url} [{mode_tag}]", flush=True)
+    print(f"Project: {rt.store.project_dir} | local assistant: {'READY' if rt.agy_bin else 'NOT FOUND'}", flush=True)
 
     if not args.no_window:
         threading.Timer(0.4, lambda: _launch_desktop_window(local_url)).start()
@@ -407,8 +555,9 @@ def main() -> int:
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        pass
+        LOGGER.info("Shutting down on keyboard interrupt.")
     finally:
+        rt.cancel_in_app_ai()
         httpd.server_close()
     return 0
 

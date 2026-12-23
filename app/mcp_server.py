@@ -111,7 +111,8 @@ def main() -> int:
             continue
         try:
             msg = json.loads(line)
-        except Exception:
+        except json.JSONDecodeError as exc:
+            sys.stderr.write(f"[mcp] ignored invalid JSON line: {exc}\n")
             continue
         resp = _handle(msg)
         if resp is not None:
