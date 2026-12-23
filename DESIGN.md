@@ -1,30 +1,42 @@
-# Design System — SciFigureStudio v3.0 (Swiss-Neutral Editorial Studio)
+# Design System — SciFigureStudio v4.0（极简悬浮画布）
 
-## Visual World
+## Visual World & Design Principles
 
-Mode: **Operate** (precision vector creation tool).
-Reference craft bar: **Figma / Apple Keynote / Linear** light studio chrome paired with **Nature / IEEE / CVPR** publication restraint on the canvas.
+Mode: **Operate**（精密科研矢量绘图与人机协同工作台）。
+用户已确认方向：**方向 A · 极简悬浮画布**（浅灰画廊舞台 + 单行 46px 顶栏 + 画布底部居中悬浮工具坞 + 右侧统一属性、同型互换与 AI 分屏工作区 + 可选深色画室外壳切换）。
+
+六条核心设计原则：
+1. **画布是绝对主角**：去掉旧版三层宽功能区与默认灰白棋盘格，工作台默认有效画布占比不低于 68%，纯白纸面与浅冷灰画廊底板自然分离。
+2. **功能只留一处入口**：取消顶栏与右侧栏重复的主题色条；将“按住对比原图”、文字重叠检测与缩放控件放到画布左上常驻浮条；选中元素后在元素上方弹出轻巧上下文微条。
+3. **同型互换独立成位**：空选时给出清晰分类指引，选中后展示大缩略图预览卡片；原图文字互换为文本框或标题样式时，真实叠加底框、圆角、描边与效果。
+4. **AI 共绘分屏不压图**：AI 对话以右侧独立分屏面板展开并自动推让画布，支持一键切换宽屏聚焦对话（顶部保留当前画布实时微缩对照），按图稿本地持久化多会话记录，刷新页面不丢记录。
+5. **所有小窗口按成品精修（`U13`）**：形状与智能图形、文本框与学术标题、矢量图标与顶刊插图库、出版模板库、科研数据图表库（含交互式表格编辑与 CSV 双向同步）以及矢量公式窗，一律消除底部裁切、原生 `<select>` 与浏览器默认蓝勾选框。
+6. **设置页四分组即改即存（`U14`）与手机双端独立**：设置窗采用左侧四分组导航（画布与外观、出版与色盲校验、AI 协作与记忆、手机扫码与快捷键），全自定义开关即改即存，高危还原独立分区且对比度达标；手机端（`390×844`）提供自定义图稿切换、全功能触控入口，所有输入框字号不低于 `16px`。
 
 ## Color Tokens
 
-- `--bg`: `#ECEEF1` (cool-neutral gallery backdrop so white paper figures separate cleanly)
-- `--chrome`: `#FFFFFF` (primary toolbars, inspector, modals)
-- `--panel`: `#FAFAFB` (secondary rail surface, subtle 1-step luminance shift)
-- `--inset`: `#F2F3F5` (segmented control tracks, compact inputs)
-- `--hover`: `#ECEEF2` (quiet neutral hover)
-- `--line`: `rgba(15, 23, 42, 0.08)` (1px etched hairlines)
-- `--line-strong`: `rgba(15, 23, 42, 0.15)` (control outlines & active borders)
-- `--ink`: `#111318` (primary text & active icons, >= 15:1 on white)
-- `--ink-2`: `#424956` (secondary labels & metadata, >= 8.2:1 on white)
-- `--ink-3`: `#565e6d` (muted hints & units, >= 5.8:1 on inset and >= 6.6:1 on white)
-- `--accent`: `#18181B` (charcoal monochrome primary CTA & active tab pill; `#FFFFFF` text >= 17:1)
-- `--accent-hover`: `#2E2E34`
-- `--sel-blue`: `#2563EB` (reserved exclusively for canvas selection bounds, alignment guides, and active color rings)
-- `--ai`: `#0F766E` / `--ai-bg`: `#F0FAF8` / `--ai-bd`: `rgba(15, 118, 110, 0.25)` (quiet teal semantic channel for AI co-working)
+### 浅色画廊（默认）
+- `--bg`: `#ECEEF2`（冷静中性画廊底板，衬出纯白科研图稿）
+- `--chrome`: `#FFFFFF`（顶栏、悬浮坞、侧栏与小窗口表面）
+- `--panel`: `#F8F9FB`（二级列表、分类导航与轻区分底面）
+- `--inset`: `#F1F3F6`（分段轨道、搜索框与轻输入槽）
+- `--hover`: `#E9ECF1`（克制悬停反馈）
+- `--line`: `rgba(15, 23, 42, 0.08)`（1px 刻线分割）
+- `--line-strong`: `rgba(15, 23, 42, 0.16)`（控件描边与活跃边界）
+- `--ink`: `#111318`（主文字与活跃图标，白底对比度 > 15:1）
+- `--ink-2`: `#424956`（次级标签与数值，白底对比度 > 8:1）
+- `--ink-3`: `#596170`（辅助说明与单位，白底对比度 > 6:1）
+- `--accent`: `#18181B`（炭墨主按钮与活跃工具选中态，白字对比度 > 17:1）
+- `--accent-hover`: `#2D2D35`
+- `--sel-blue`: `#2563EB`（仅用于画布选中框、对齐辅助线与活跃色环）
+- `--ai`: `#0F766E` / `--ai-bg`: `#ECFDF9` / `--ai-bd`: `rgba(15, 118, 110, 0.28)`（AI 共绘专属松青语义色）
+- `--danger`: `#B91C1C` / `--danger-bg`: `#FEF2F2` / `--danger-bd`: `rgba(185, 28, 28, 0.26)`（所有红底红字对比度 >= 6.4:1）
 
-## Structural Discipline
+### 深色画室外壳（可选 `[data-theme="dark"]`）
+- 外壳采用深石墨中性面（`--bg: #131519`、`--chrome: #1B1E24`、`--panel: #17191F`、`--inset: #232730`、`--ink: #F3F5F8`、`--ink-2: #B8C0CC`），**图稿纸面始终保持 `#FFFFFF` 出版纯白**，确保科研配色判断零偏色。
 
-- Zero nested box-inside-box cards in the right inspector: sections separate with single `1px` hairlines (`border-bottom: 1px solid var(--line)`).
-- Compact horizontal palette strips (5-color continuous bar + journal name) replace chunky 3-square cards.
-- Every UI icon and library icon comes from real MIT/Apache/CC0 designer vector libraries (Lucide, IBM Carbon, Bioicons) with uniform `1.5px` stroke weight for linear icons.
-- Every template card renders a true WYSIWYG SVG thumbnail directly from its real multi-component definition.
+## CSS Layer & Motion Architecture
+
+- 显式分层：`@layer reset, tokens, base, layout, components, overlays, responsive, utilities;`
+- 样式分文件维护：`styles.css`（层声明与入口）+ `css/tokens.css`、`css/layout.css`、`css/components.css`、`css/modals.css`、`css/mobile.css`。
+- 零 `!important`、零裸数字 `z-index`、零 `grid-template-columns` 重排动画、触控悬停全部收在 `@media (hover: hover) and (pointer: fine)` 内，支持 `prefers-reduced-motion: reduce`。

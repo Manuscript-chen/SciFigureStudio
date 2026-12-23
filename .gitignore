@@ -9,6 +9,9 @@ __pycache__/
 memory/*.json
 .tmp/
 qa_runs/
+ui-sandbox/
+qa_persona_lab/runs/
+qa_persona_lab/sandboxes/
 *.log
 .DS_Store
 Thumbs.db

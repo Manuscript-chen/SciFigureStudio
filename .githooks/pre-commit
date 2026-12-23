@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+PY_BIN="${PYTHON:-python}"
+if [ -x "/c/python+pycharm/python/python.exe" ]; then
+  PY_BIN="/c/python+pycharm/python/python.exe"
+fi
+"$PY_BIN" scripts/preflight.py --fast
