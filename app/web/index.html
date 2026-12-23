@@ -4,7 +4,14 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
+<meta name="theme-color" content="#ffffff" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="科研配图" />
 <title>科研配图工作台 · SciFigureStudio</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" type="image/svg+xml" href="/icon.svg" />
+<link rel="apple-touch-icon" href="/icon-192.png" />
 <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -29,7 +36,7 @@
 
     <!-- Zone 2: Core Drawing Tools (32 Shapes, Text, Vector Formula, Arrows) -->
     <div class="tb-zone">
-      <button class="tb-btn active" data-tool="select" type="button" aria-label="选择工具">
+      <button class="tb-btn active tb-hide-m" data-tool="select" type="button" aria-label="选择工具">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2l4.5 11.5 1.8-4.2L13.5 7.5 3 2z"/></svg>
         <span class="tb-hide-m">选择</span>
       </button>
@@ -38,9 +45,9 @@
         <span class="tb-hide-m">格式刷</span>
       </button>
 
-      <!-- 32 Categorized Shapes Popover -->
-      <div class="pop-wrap tb-hide-m">
-        <button class="tb-btn" id="btnShapeTool" data-tool-group="shape" type="button" aria-expanded="false" aria-controls="shapeMenu" aria-label="插入形状">
+      <!-- 32 Categorized Shapes Popover (trigger hidden on mobile; panel reused by bottom dock) -->
+      <div class="pop-wrap">
+        <button class="tb-btn tb-hide-m" id="btnShapeTool" data-tool-group="shape" type="button" aria-expanded="false" aria-controls="shapeMenu" aria-label="插入形状">
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="7.5" height="6.5" rx="1.5"/><circle cx="11.2" cy="10.8" r="3.2"/></svg>
           <span class="tb-hide-m">形状</span>
           <svg class="chev tb-hide-m" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
@@ -51,7 +58,7 @@
         </div>
       </div>
 
-      <button class="tb-btn" data-tool="text" type="button" aria-label="文本框">
+      <button class="tb-btn tb-hide-m" data-tool="text" type="button" aria-label="文本框">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10M8 3.5v9M5.5 12.5h5"/></svg>
         <span class="tb-hide-m">文字</span>
       </button>
@@ -61,9 +68,9 @@
         <span class="tb-hide-m">公式</span>
       </button>
 
-      <!-- Connector Popover -->
+      <!-- Connector Popover (trigger hidden on mobile; panel reused by bottom dock) -->
       <div class="pop-wrap">
-        <button class="tb-btn" id="btnConnTool" data-tool-group="connector" type="button" aria-expanded="false" aria-controls="connMenu" aria-label="连线与箭头">
+        <button class="tb-btn tb-hide-m" id="btnConnTool" data-tool-group="connector" type="button" aria-expanded="false" aria-controls="connMenu" aria-label="连线与箭头">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 12.5 13 3.5m0 0H8.5m4.5 0V8"/></svg>
           <span class="tb-hide-m">箭头</span>
           <svg class="chev tb-hide-m" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
@@ -88,7 +95,7 @@
       <button class="tb-btn tb-icon-only tb-hide-m tb-hide-md" id="btnZoomOut" type="button" title="缩小" aria-label="缩小">−</button>
       <span class="tb-zoom tb-hide-m tb-hide-md" id="zoomVal">100%</span>
       <button class="tb-btn tb-icon-only tb-hide-m tb-hide-md" id="btnZoomIn" type="button" title="放大" aria-label="放大">+</button>
-      <button class="tb-btn tb-hide-m tb-hide-md" id="btnZoomFit" type="button" aria-label="适配窗口">适配</button>
+      <button class="tb-btn tb-hide-md" id="btnZoomFit" type="button" aria-label="适配窗口">适配</button>
       <span class="tb-sep tb-hide-m tb-hide-md" aria-hidden="true"></span>
 
       <button class="tb-btn ai-pill" id="btnToggleAiDrawer" type="button" aria-expanded="false" aria-controls="aiDrawer" aria-label="AI 助手">
@@ -137,7 +144,18 @@
 
   <!-- ===== Workspace: Left Inspector | Center Canvas | Slide-Over AI Drawer ===== -->
   <div class="workspace" id="workspaceGrid">
-    <aside class="sidebar" aria-label="属性与图层">
+    <aside class="sidebar" id="inspectorSidebar" aria-label="属性与图层">
+      <div class="mobile-sheet-bar" id="mobileSheetBar">
+        <button type="button" class="sheet-toggle-btn" id="btnMobileSheetToggle" aria-expanded="false">
+          <span class="sheet-pill" aria-hidden="true"></span>
+          <span class="sheet-label" id="mobileSelSummary">画布设置 · 上拉属性</span>
+        </button>
+        <div class="sheet-quick-acts">
+          <button type="button" class="btn-sm btn-xs" id="btnMobileLayersPick">叠层选</button>
+          <button type="button" class="btn-sm btn-xs is-hidden" id="btnMobileEditText">改字</button>
+          <button type="button" class="btn-sm btn-xs danger is-hidden" id="btnMobileDelete">删</button>
+        </div>
+      </div>
       <div class="side-tabs" role="tablist">
         <button class="side-tab active" data-stab="props" type="button" role="tab" aria-selected="true">属性</button>
         <button class="side-tab" data-stab="layers" type="button" role="tab" aria-selected="false">图层</button>
@@ -166,6 +184,14 @@
         </div>
         <div class="ai-subbar" id="aiSubbar">本机助手就绪 · 零额外 API</div>
         <div class="ai-body" id="aiDrawerBody">
+          <div class="sec pair-unlock-card is-hidden" id="aiPairCard">
+            <div class="sec-hd"><span>手机配对解锁 AI</span><span class="sec-sub">同 Wi-Fi 安全验证</span></div>
+            <div class="row">
+              <input type="text" class="in-text" id="mobilePinInput" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="输入电脑 6 位配对码" />
+              <button type="button" class="tb-btn ai-submit" id="btnClaimPin">解锁</button>
+            </div>
+          </div>
+
           <div class="sec">
             <div class="sec-hd"><span>瞬时优化</span><span class="sec-sub">0.1 秒直改</span></div>
             <div class="chip-grid">
@@ -238,10 +264,38 @@
           <div class="help-row"><span>V / R / T / F / A</span><b>选择 / 形状 / 文字 / 公式 / 箭头</b></div>
         </div>
       </div>
-      <button type="button" class="sb-toggle" id="btnCopyLan">手机同连</button>
+      <button type="button" class="sb-toggle" id="btnCopyLan">手机扫码配对</button>
       <span class="sb-live" id="sbLiveStatus">● 已连接</span>
     </div>
   </footer>
+
+  <!-- ===== Mobile Bottom Touch Dock (visible on <= 820px) ===== -->
+  <nav class="mobile-dock" id="mobileDock" aria-label="手机绘图工具栏">
+    <button type="button" class="dock-btn active" data-mtool="select">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2l4.5 11.5 1.8-4.2L13.5 7.5 3 2z"/></svg>
+      <span>选择</span>
+    </button>
+    <button type="button" class="dock-btn" id="mBtnShape" data-mtool-group="shape">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="7.5" height="6.5" rx="1.5"/><circle cx="11.2" cy="10.8" r="3.2"/></svg>
+      <span>形状</span>
+    </button>
+    <button type="button" class="dock-btn" data-mtool="text">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10M8 3.5v9M5.5 12.5h5"/></svg>
+      <span>文字</span>
+    </button>
+    <button type="button" class="dock-btn" id="mBtnMath">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 3.5H4.5l4.2 4.5-4.2 4.5h8"/></svg>
+      <span>公式</span>
+    </button>
+    <button type="button" class="dock-btn" id="mBtnConn" data-mtool-group="connector">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 12.5 13 3.5m0 0H8.5m4.5 0V8"/></svg>
+      <span>箭头</span>
+    </button>
+    <button type="button" class="dock-btn" id="mBtnSheet">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7"/></svg>
+      <span>属性</span>
+    </button>
+  </nav>
 </div>
 
 <!-- Offline Pure-Vector LaTeX Math Formula Modal -->
@@ -296,6 +350,24 @@
       <div class="tb-zone">
         <button type="button" class="btn-sm" id="btnSkipLearn">关闭</button>
         <button type="button" class="tb-btn ai-submit" id="btnSaveLearn">保存勾选</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Desktop Mobile QR Pairing Modal -->
+<div class="modal-mask" id="pairModal" role="dialog" aria-modal="true" aria-labelledby="pairModalTitle" aria-hidden="true">
+  <div class="modal modal-pair">
+    <div class="modal-hd">
+      <strong id="pairModalTitle">手机扫码同连（PWA 伴侣版）</strong>
+      <button class="tb-btn tb-icon-only" id="btnClosePair" type="button" title="关闭" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-bd" id="pairModalBody"></div>
+    <div class="modal-ft">
+      <button type="button" class="btn-sm is-hidden" id="btnRotatePair">刷新口令</button>
+      <div class="tb-zone">
+        <button type="button" class="btn-sm is-hidden" id="btnCopyPairUrl">复制链接</button>
+        <button type="button" class="tb-btn primary" id="btnPairDone">关闭</button>
       </div>
     </div>
   </div>

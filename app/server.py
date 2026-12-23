@@ -11,6 +11,7 @@ Security defaults:
 from __future__ import annotations
 
 import argparse
+from http.cookies import CookieError, SimpleCookie
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ WEB_DIR = APP_DIR / "web"
 sys.path.insert(0, str(APP_DIR))
 
 from math_renderer import render_latex_svg, run_fast_local_fix
+from mobile_pairing import MobilePairingManager, render_qr_terminal
 from publisher import export_fast_png_bytes, export_native_pptx, export_publication_png
 from scene_engine import SceneStore
 from storage_guard import (
@@ -45,14 +47,19 @@ logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(mess
 LOGGER = logging.getLogger("scifigure.server")
 
 DEFAULT_PROJECT = pathlib.Path(r"C:\Users\Lenovo\Desktop\项目\项目计划书\v19_重构工程")
-LOOPBACK_ONLY_PATHS = {
-    "/api/ai/run",
-    "/api/ai/cancel",
-    "/api/ai/preview",
+STRICT_LOOPBACK_PATHS = {
     "/api/project/pick",
     "/api/project/open",
     "/api/open-folder",
     "/api/shutdown",
+    "/api/mobile/pairing",
+    "/api/mobile/revoke",
+}
+PAIRED_AI_PATHS = {
+    "/api/ai/run",
+    "/api/ai/cancel",
+    "/api/ai/preview",
+    "/api/ai/quick",
 }
 
 
@@ -94,6 +101,7 @@ class AppRuntime:
         self.store = SceneStore(project_dir)
         self.active_fig_id = self.store.payload["figures"][0]["id"]
         self.hub = EventHub()
+        self.pairing = MobilePairingManager()
         self.ai_lock = threading.Lock()
         self.ai_running = False
         self.ai_cancelled = False
@@ -125,7 +133,7 @@ class AppRuntime:
             "aiRunning": self.ai_running,
         }
 
-    def bootstrap_data(self) -> Dict[str, Any]:
+    def bootstrap_data(self, *, is_loopback: bool = True, is_paired: bool = False) -> Dict[str, Any]:
         return {
             "ok": True,
             "version": APP_VERSION,
@@ -134,6 +142,10 @@ class AppRuntime:
             "serverUrl": f"http://127.0.0.1:{self.port}",
             "lanMode": self.lan_mode,
             "lanUrl": self._lan_url() if self.lan_mode else "",
+            "isLoopback": is_loopback,
+            "mobilePaired": is_paired,
+            "aiAuthorized": is_loopback or (self.lan_mode and is_paired),
+            "pairedCount": self.pairing.paired_count(),
             "agyAvailable": bool(self.agy_bin),
             "aiRunning": self.ai_running,
             "payload": self.store.payload,
@@ -266,14 +278,35 @@ class AppRuntime:
 
 def make_handler(rt: AppRuntime):
     class Handler(BaseHTTPRequestHandler):
-        def _send_json(self, obj: Any, status: int = 200) -> None:
+        def _send_json(self, obj: Any, status: int = 200, extra_headers: Optional[Dict[str, str]] = None) -> None:
             data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            for hk, hv in (extra_headers or {}).items():
+                self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(data)
+
+        def _get_pair_session(self) -> str:
+            hdr_tok = self.headers.get("X-Pair-Session", "").strip()
+            if hdr_tok:
+                return hdr_tok
+            raw_cookie = self.headers.get("Cookie", "")
+            if not raw_cookie:
+                return ""
+            jar = SimpleCookie()
+            try:
+                jar.load(raw_cookie)
+            except CookieError as exc:
+                LOGGER.debug("Malformed Cookie header ignored: %s", exc)
+                return ""
+            morsel = jar.get(MobilePairingManager.COOKIE_NAME)
+            return morsel.value if morsel else ""
+
+        def _has_valid_pair_session(self) -> bool:
+            return rt.lan_mode and rt.pairing.is_valid_session(self._get_pair_session())
 
         def _is_true_loopback(self) -> bool:
             if not is_loopback_address(self.client_address[0]):
@@ -295,8 +328,18 @@ def make_handler(rt: AppRuntime):
                 if not is_valid_origin_header(origin, host, rt.lan_mode):
                     self._send_json({"ok": False, "code": "ERR_INVALID_ORIGIN", "error": "Cross-origin POST blocked."}, 403)
                     return False
-            if path in LOOPBACK_ONLY_PATHS and not self._is_true_loopback():
+            if path in STRICT_LOOPBACK_PATHS and not self._is_true_loopback():
                 self._send_json({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "Endpoint restricted to loopback client."}, 403)
+                return False
+            if path in PAIRED_AI_PATHS and not self._is_true_loopback():
+                if not rt.lan_mode:
+                    self._send_json({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "Endpoint restricted to loopback client."}, 403)
+                    return False
+                if not self._has_valid_pair_session():
+                    self._send_json({"ok": False, "code": "ERR_PAIR_REQUIRED", "error": "Mobile pairing required for AI access."}, 403)
+                    return False
+            if path == "/api/mobile/claim" and not rt.lan_mode and not self._is_true_loopback():
+                self._send_json({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "LAN pairing mode is not enabled."}, 403)
                 return False
             return True
 
@@ -317,7 +360,7 @@ def make_handler(rt: AppRuntime):
                 LOGGER.warning("Malformed JSON payload: %s", exc)
                 return None
 
-        def _serve_file(self, target: pathlib.Path, ctype: str) -> None:
+        def _serve_file(self, target: pathlib.Path, ctype: str, extra_headers: Optional[Dict[str, str]] = None) -> None:
             if not target.exists() or not target.is_file():
                 self._send_json({"ok": False, "code": "ERR_NOT_FOUND", "error": "Asset not found."}, 404)
                 return
@@ -326,6 +369,8 @@ def make_handler(rt: AppRuntime):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            for hk, hv in (extra_headers or {}).items():
+                self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(data)
 
@@ -337,9 +382,38 @@ def make_handler(rt: AppRuntime):
                 return
 
             if path in ("/", "/index.html"):
+                if rt.lan_mode and "pair" in qs:
+                    tok = (qs.get("pair") or [""])[0]
+                    ok_p, _, sid = rt.pairing.claim(
+                        token=tok,
+                        client_ip=self.client_address[0],
+                        user_agent=self.headers.get("User-Agent", ""),
+                    )
+                    self.send_response(302)
+                    if ok_p:
+                        self.send_header(
+                            "Set-Cookie",
+                            f"{MobilePairingManager.COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax",
+                        )
+                        self.send_header("Location", "/?paired=1")
+                    else:
+                        self.send_header("Location", "/?pair_err=1")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
                 return self._serve_file(WEB_DIR / "index.html", "text/html; charset=utf-8")
             if path == "/styles.css":
                 return self._serve_file(WEB_DIR / "styles.css", "text/css; charset=utf-8")
+            if path == "/manifest.webmanifest":
+                return self._serve_file(WEB_DIR / "manifest.webmanifest", "application/manifest+json; charset=utf-8")
+            if path == "/sw.js":
+                return self._serve_file(WEB_DIR / "sw.js", "application/javascript; charset=utf-8", {"Service-Worker-Allowed": "/"})
+            if path == "/icon.svg":
+                return self._serve_file(WEB_DIR / "icon.svg", "image/svg+xml")
+            if path == "/icon-192.png":
+                return self._serve_file(WEB_DIR / "icon-192.png", "image/png")
+            if path == "/icon-512.png":
+                return self._serve_file(WEB_DIR / "icon-512.png", "image/png")
             if path.startswith("/js/"):
                 name = path[4:]
                 if not SAFE_JS_NAME_RE.match(name):
@@ -348,7 +422,15 @@ def make_handler(rt: AppRuntime):
             if path == "/api/health":
                 return self._send_json(rt.health_data())
             if path == "/api/bootstrap":
-                return self._send_json(rt.bootstrap_data())
+                return self._send_json(
+                    rt.bootstrap_data(
+                        is_loopback=self._is_true_loopback(),
+                        is_paired=self._has_valid_pair_session(),
+                    )
+                )
+            if path == "/api/mobile/pairing":
+                lan_url = rt._lan_url() if rt.lan_mode else ""
+                return self._send_json({"ok": True, "lanMode": rt.lan_mode, **rt.pairing.info(lan_url)})
             if path == "/api/inspect":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 return self._send_json(rt.store.inspect_scene(fid))
@@ -486,6 +568,27 @@ def make_handler(rt: AppRuntime):
                 res["trace"] = rt.store.extract_edit_trace(fid)
                 return self._send_json(res, 200 if res.get("ok") else 500)
 
+            if path == "/api/mobile/claim":
+                ok_c, code_c, sid = rt.pairing.claim(
+                    pin=str(body.get("pin", "")),
+                    token=str(body.get("token", "")),
+                    client_ip=self.client_address[0],
+                    user_agent=self.headers.get("User-Agent", ""),
+                )
+                if not ok_c:
+                    return self._send_json({"ok": False, "code": code_c, "error": "Pairing code invalid or locked."}, 403)
+                cookie_hdr = f"{MobilePairingManager.COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
+                return self._send_json(
+                    {"ok": True, "paired": True, "aiAuthorized": True},
+                    200,
+                    {"Set-Cookie": cookie_hdr},
+                )
+
+            if path == "/api/mobile/revoke":
+                rt.pairing.rotate(clear_sessions=True)
+                lan_url = rt._lan_url() if rt.lan_mode else ""
+                return self._send_json({"ok": True, "lanMode": rt.lan_mode, **rt.pairing.info(lan_url)})
+
             if path == "/api/learn":
                 fid = body.get("figId") or rt.active_fig_id
                 counts = rt.store.save_learning_decisions(fid, body.get("decisions") or [])
@@ -584,6 +687,15 @@ def main() -> int:
     mode_tag = f"LAN({rt._lan_url()})" if lan_mode else "Loopback-Only"
     print(f"SciFigureStudio v{APP_VERSION} running at {local_url} [{mode_tag}]", flush=True)
     print(f"Project: {rt.store.project_dir} | local assistant: {'READY' if rt.agy_bin else 'NOT FOUND'}", flush=True)
+    if lan_mode:
+        pinfo = rt.pairing.info(rt._lan_url())
+        pin = pinfo["pairPin"]
+        print(f"Phone URL : {pinfo['lanUrl']}", flush=True)
+        print(f"Pair PIN  : {pin[:3]} {pin[3:]}  (or scan QR below to unlock phone AI)", flush=True)
+        try:
+            print(render_qr_terminal(pinfo["pairUrl"]), flush=True)
+        except (ValueError, UnicodeEncodeError) as exc:
+            LOGGER.debug("Skipping terminal QR print: %s", exc)
 
     if not args.no_window:
         threading.Timer(0.4, lambda: _launch_desktop_window(local_url)).start()

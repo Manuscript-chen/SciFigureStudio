@@ -24,6 +24,8 @@ import { registerInspectorCallbacks, renderSidebar } from "/js/inspector.js";
 import {
   applyCanvasTransform,
   bindElementEvents,
+  cancelActiveMoveDrag,
+  clientToSvg,
   closeInlineTextEditor,
   fitViewport,
   initStageEvents,
@@ -34,6 +36,17 @@ import {
   startCornerResize,
 } from "/js/interactions.js";
 import { closeMathModal, initMathModal, isMathModalOpen, openMathModal } from "/js/math-modal.js";
+import {
+  closePairModal,
+  initMobileUI,
+  isPairModalOpen,
+  openPairModal,
+  registerMobileUiCallbacks,
+  setMobileSheetOpen,
+  updateMobilePairBanner,
+  updateMobileSelectionBar,
+} from "/js/mobile-ui.js";
+import { initTouchGestures, registerTouchCallbacks } from "/js/touch-gestures.js";
 import {
   APP,
   apiGet,
@@ -70,11 +83,17 @@ import {
   ungroupSelected,
 } from "/js/wps-commands.js";
 
-registerHooks({ renderCanvas, renderSidebar, renderAiDrawerMeta });
+function renderSidebarAll() {
+  renderSidebar();
+  updateMobileSelectionBar();
+}
+
+registerHooks({ renderCanvas, renderSidebar: renderSidebarAll, renderAiDrawerMeta });
 registerRenderCallbacks({ bindElementEvents, startCornerResize, startConnectorHandleDrag, applyCanvasTransform, updateFloatBar });
-registerInteractionCallbacks({ renderSidebar, toggleAiDrawer });
+registerInteractionCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer });
 registerInspectorCallbacks({ toggleAiDrawer });
-registerContextMenuCallbacks({ renderSidebar, toggleAiDrawer, openInlineTextEditor });
+registerContextMenuCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer, openInlineTextEditor });
+registerTouchCallbacks({ clientToSvg, applyCanvasTransform, openInlineTextEditor, cancelMoveDrag: cancelActiveMoveDrag });
 
 const POPOVERS = [
   { menuId: "shapeMenu", btnId: "btnShapeTool" },
@@ -124,6 +143,7 @@ function renderShapePicker() {
   gridHost.querySelectorAll("[data-pick-shape]").forEach((b) => b.onclick = () => {
     APP.activeShape = b.dataset.pickShape;
     closeAllPopovers();
+    if (APP.mobileSheetOpen) setMobileSheetOpen(false);
     setTool("shape");
     showToast(`已选“${b.innerText.trim()}”，在画布拖拽绘制`);
   });
@@ -144,10 +164,7 @@ async function bootApp() {
   const projLbl = document.getElementById("projNameLabel");
   if (projLbl) projLbl.textContent = projName.slice(0, 12);
 
-  const subbar = document.getElementById("aiSubbar");
-  if (subbar) {
-    subbar.textContent = data.agyAvailable ? "本机助手就绪 · 零额外 API" : "离线模式 · 可用下方快捷工具或复制指令";
-  }
+  updateMobilePairBanner();
 
   const sel = document.getElementById("figureSelect");
   const figs = APP.payload.figures || [];
@@ -155,11 +172,21 @@ async function bootApp() {
   APP.figId = data.activeFigId || (figs[0]?.id || "");
   sel.value = APP.figId;
   APP.selectedIds = [];
-  renderCanvas(); renderSidebar(); renderAiDrawerMeta(); updateHistoryButtons();
+  renderCanvas(); renderSidebarAll(); renderAiDrawerMeta(); updateHistoryButtons();
   requestAnimationFrame(fitViewport);
 }
 
 registerCopilotCallbacks({ bootApp });
+registerMobileUiCallbacks({
+  togglePopover,
+  closeAllPopovers,
+  renderShapePicker,
+  setTool,
+  openInlineTextEditor,
+  deleteSelected,
+  fitViewport,
+  bootApp,
+});
 
 function initUI() {
   initMotionScale();
@@ -171,6 +198,7 @@ function initUI() {
     APP.activeConn = b.dataset.pickConn;
     document.querySelectorAll("[data-pick-conn]").forEach((x) => x.classList.toggle("active", x === b));
     closeAllPopovers();
+    if (APP.mobileSheetOpen) setMobileSheetOpen(false);
     setTool("connector");
     showToast(`已选“${b.innerText.trim()}”，在画布拖拽绘制`);
   });
@@ -200,7 +228,7 @@ function initUI() {
   document.getElementById("figureSelect").onchange = (e) => {
     APP.figId = e.target.value;
     APP.selectedIds = [];
-    renderCanvas(); renderSidebar(); renderAiDrawerMeta(); updateHistoryButtons();
+    renderCanvas(); renderSidebarAll(); renderAiDrawerMeta(); updateHistoryButtons();
     requestAnimationFrame(fitViewport);
   };
   document.getElementById("btnUndo").onclick = undo;
@@ -227,7 +255,7 @@ function initUI() {
     }
   };
 
-  document.querySelectorAll("[data-stab]").forEach((t) => t.onclick = () => { APP.sideTab = t.dataset.stab; renderSidebar(); });
+  document.querySelectorAll("[data-stab]").forEach((t) => t.onclick = () => { APP.sideTab = t.dataset.stab; renderSidebarAll(); });
   document.getElementById("btnToggleAiDrawer").onclick = () => { closeAllPopovers(); closeContextMenu(); toggleAiDrawer(); };
   document.getElementById("btnCloseAiDrawer").onclick = () => toggleAiDrawer(false);
 
@@ -303,26 +331,21 @@ function initUI() {
     } else showToast(humanError(r));
   };
 
-  document.getElementById("btnCopyLan").onclick = () => {
-    if (APP.boot?.lanMode && APP.boot?.lanUrl) {
-      navigator.clipboard?.writeText(APP.boot.lanUrl).then(() => showToast(`手机访问：${APP.boot.lanUrl}`));
-    } else {
-      showToast("当前为本机安全模式，需手机同连请用“启动局域网手机同连模式.bat”");
-    }
-  };
+  document.getElementById("btnCopyLan").onclick = () => openPairModal();
 
   // Unified Esc Stack + Global WPS Shortcuts
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (isInlineEditorOpen()) { closeInlineTextEditor(false); return; }
       if (isMathModalOpen()) { closeMathModal(); return; }
+      if (isPairModalOpen()) { closePairModal(); return; }
       if (isReviewModalOpen()) { closeLearningReviewModal(); return; }
       if (isContextMenuOpen()) { closeContextMenu(); return; }
       if (closeAllPopovers()) return;
       if (APP.brushMode > 0) { exitFormatPainter(); return; }
       if (APP.tool !== "select") { setTool("select"); return; }
       if (APP.aiDrawerOpen) { toggleAiDrawer(false); return; }
-      if (APP.selectedIds.length) { APP.selectedIds = []; renderCanvas(); renderSidebar(); }
+      if (APP.selectedIds.length) { APP.selectedIds = []; renderCanvas(); renderSidebarAll(); }
       return;
     }
 
@@ -379,6 +402,8 @@ function initUI() {
   });
 
   initStageEvents();
+  initTouchGestures();
+  initMobileUI();
   connectLiveEvents();
   bootApp();
 }

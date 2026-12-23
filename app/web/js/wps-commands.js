@@ -24,8 +24,11 @@ export function setTool(tool) {
   if (tool !== "select") exitFormatPainter();
   APP.tool = tool;
   document.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
+  document.querySelectorAll("[data-mtool]").forEach((b) => b.classList.toggle("active", b.dataset.mtool === tool));
   document.getElementById("btnShapeTool")?.classList.toggle("active", tool === "shape");
   document.getElementById("btnConnTool")?.classList.toggle("active", tool === "connector");
+  document.getElementById("mBtnShape")?.classList.toggle("active", tool === "shape");
+  document.getElementById("mBtnConn")?.classList.toggle("active", tool === "connector");
   const st = document.getElementById("canvasStage");
   st?.classList.toggle("tool-crosshair", ["shape", "connector", "ai_region"].includes(tool));
   st?.classList.toggle("tool-text", tool === "text");

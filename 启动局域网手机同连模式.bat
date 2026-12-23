@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-echo 正在以局域网手机同连模式启动科研配图工作台（AI 操控与目录功能仍仅限本机回环访问）...
+echo 正在启动科研配图工作台（手机伴侣同连模式：手机扫码或输入 6 位配对码即可解锁 AI）...
 python "%~dp0app\server.py" --port 8788 --lan
 pause

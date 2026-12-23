@@ -161,15 +161,16 @@ export function openContextMenu(clientX, clientY, svgPt) {
     if (explodable) {
       html += `<button type="button" class="ctx-item accent" data-act="explode"><span class="ctx-lbl">打散为独立小零件</span></button>`;
     }
+    const touchUi = window.innerWidth <= 820;
     if (APP.selectedIds.length >= 2) {
-      html += `<button type="button" class="ctx-item" data-act="group"><span class="ctx-lbl">成组 (Ctrl+G)</span></button>`;
+      html += `<button type="button" class="ctx-item" data-act="group"><span class="ctx-lbl">${touchUi ? "成组" : "成组 (Ctrl+G)"}</span></button>`;
     }
     if (hasGrp) {
       html += `<button type="button" class="ctx-item" data-act="ungroup"><span class="ctx-lbl">取消组合</span></button>`;
     }
     html += `<button type="button" class="ctx-item" data-act="brush"><span class="ctx-lbl">格式刷吸取样式</span></button>
       <button type="button" class="ctx-item" data-act="lock"><span class="ctx-lbl">${locked ? "解锁对象" : "锁定防误改"}</span></button>
-      <button type="button" class="ctx-item" data-act="dup"><span class="ctx-lbl">复制 (Ctrl+D)</span></button>
+      <button type="button" class="ctx-item" data-act="dup"><span class="ctx-lbl">${touchUi ? "复制一份" : "复制 (Ctrl+D)"}</span></button>
       <div class="drop-sep"></div>
       <button type="button" class="ctx-item danger" data-act="del"><span class="ctx-lbl">删除</span></button>`;
   } else {

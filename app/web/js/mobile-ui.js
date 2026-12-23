@@ -1,0 +1,280 @@
+/* Mobile Companion PWA UI: Bottom Touch Dock, Collapsible Sheet, QR Pairing Modal & 6-Digit PIN Claim */
+
+import { openContextMenu } from "/js/context-menu.js";
+import { openMathModal } from "/js/math-modal.js";
+import { APP, apiGet, apiPost, escAttr, findItem, getCurFig, humanError, showToast } from "/js/state.js";
+
+let _cb = {
+  togglePopover: () => {},
+  closeAllPopovers: () => {},
+  renderShapePicker: () => {},
+  setTool: () => {},
+  openInlineTextEditor: () => {},
+  deleteSelected: () => {},
+  fitViewport: () => {},
+  bootApp: () => {},
+};
+let _pairReturnFocus = null;
+let _lastPairUrl = "";
+
+export function registerMobileUiCallbacks(cbs) {
+  _cb = { ..._cb, ...cbs };
+}
+
+export function isMobileViewport() {
+  return window.innerWidth <= 820;
+}
+
+export function isPairModalOpen() {
+  return Boolean(document.getElementById("pairModal")?.classList.contains("open"));
+}
+
+export function registerPwaSupport() {
+  if ("serviceWorker" in navigator && window.location.protocol.startsWith("http")) {
+    navigator.serviceWorker.register("/sw.js").catch((err) => {
+      console.warn("SW registration skipped:", err);
+    });
+  }
+  window.addEventListener("beforeinstallprompt", (ev) => {
+    ev.preventDefault();
+    APP.mobileInstallPrompt = ev;
+  });
+}
+
+export function setMobileSheetOpen(open) {
+  APP.mobileSheetOpen = Boolean(open);
+  const ws = document.getElementById("workspaceGrid");
+  const toggleBtn = document.getElementById("btnMobileSheetToggle");
+  const dockBtn = document.getElementById("mBtnSheet");
+  ws?.classList.toggle("mobile-sheet-open", APP.mobileSheetOpen);
+  toggleBtn?.setAttribute("aria-expanded", String(APP.mobileSheetOpen));
+  dockBtn?.classList.toggle("active", APP.mobileSheetOpen);
+  updateMobileSelectionBar();
+  if (isMobileViewport()) {
+    setTimeout(() => _cb.fitViewport(), 180);
+  }
+}
+
+export function syncMobileDockTool() {
+  document.querySelectorAll("[data-mtool]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mtool === APP.tool);
+  });
+  document.getElementById("mBtnShape")?.classList.toggle("active", APP.tool === "shape");
+  document.getElementById("mBtnConn")?.classList.toggle("active", APP.tool === "connector");
+}
+
+export function updateMobileSelectionBar() {
+  const sum = document.getElementById("mobileSelSummary");
+  const editBtn = document.getElementById("btnMobileEditText");
+  const delBtn = document.getElementById("btnMobileDelete");
+  if (!sum) return;
+
+  const fig = getCurFig();
+  if (!APP.selectedIds.length) {
+    sum.textContent = APP.mobileSheetOpen ? "画布设置 · 点此收起" : "画布设置 · 上拉属性";
+    editBtn?.classList.add("is-hidden");
+    delBtn?.classList.add("is-hidden");
+    return;
+  }
+
+  if (APP.selectedIds.length === 1) {
+    const it = findItem(APP.selectedIds[0], fig);
+    const title = (it?.label || it?.text || APP.selectedIds[0]).slice(0, 14);
+    sum.textContent = `${title}${APP.mobileSheetOpen ? " · 收起" : " · 调属性"}`;
+    const canEditText = Boolean(it && (it.kind === "text" || it.addType === "formula"));
+    editBtn?.classList.toggle("is-hidden", !canEditText);
+    if (editBtn && it) editBtn.textContent = it.addType === "formula" ? "改公式" : "改字";
+  } else {
+    sum.textContent = `已选 ${APP.selectedIds.length} 项${APP.mobileSheetOpen ? " · 收起" : " · 调属性"}`;
+    editBtn?.classList.add("is-hidden");
+  }
+  delBtn?.classList.remove("is-hidden");
+}
+
+export function updateMobilePairBanner() {
+  const card = document.getElementById("aiPairCard");
+  const subbar = document.getElementById("aiSubbar");
+  const boot = APP.boot;
+  if (!boot) return;
+
+  const needsPin = Boolean(boot.lanMode && !boot.isLoopback && !boot.aiAuthorized);
+  card?.classList.toggle("is-hidden", !needsPin);
+
+  if (subbar) {
+    if (needsPin) {
+      subbar.textContent = "未配对 · 输入电脑 6 位配对码解锁 AI";
+    } else if (!boot.isLoopback && boot.mobilePaired) {
+      subbar.textContent = boot.agyAvailable ? "已配对本机 AI · 零额外 API" : "已配对 · 可用瞬时快修工具";
+    } else {
+      subbar.textContent = boot.agyAvailable ? "本机助手就绪 · 零额外 API" : "离线模式 · 可用下方快捷工具或复制指令";
+    }
+  }
+
+  // Handle redirect status query params (?paired=1 or ?pair_err=1) cleanly once
+  const url = new URL(window.location.href);
+  if (url.searchParams.has("paired")) {
+    showToast("手机已配对本机 AI，可添加到主屏幕全屏使用");
+    url.searchParams.delete("paired");
+    window.history.replaceState({}, "", url.pathname + url.search);
+  } else if (url.searchParams.has("pair_err")) {
+    showToast("二维码已过期，请核对电脑最新二维码或 6 位配对码");
+    url.searchParams.delete("pair_err");
+    window.history.replaceState({}, "", url.pathname + url.search);
+  }
+}
+
+export function closePairModal() {
+  const m = document.getElementById("pairModal");
+  if (!m) return;
+  m.classList.remove("open");
+  m.setAttribute("aria-hidden", "true");
+  if (_pairReturnFocus && typeof _pairReturnFocus.focus === "function") {
+    _pairReturnFocus.focus();
+  }
+  _pairReturnFocus = null;
+}
+
+function renderPairModalBody(data) {
+  const body = document.getElementById("pairModalBody");
+  const rotBtn = document.getElementById("btnRotatePair");
+  const copyBtn = document.getElementById("btnCopyPairUrl");
+  if (!body) return;
+
+  if (!data.lanMode) {
+    _lastPairUrl = "";
+    rotBtn?.classList.add("is-hidden");
+    copyBtn?.classList.add("is-hidden");
+    body.innerHTML = `<div class="pair-off-card">
+      <strong>当前为本机安全模式</strong>
+      <p>为了保护本机安全，默认只允许本机桌面访问。需要手机同连时，请关闭本窗口并双击目录里的 <code>启动局域网手机同连模式.bat</code>。</p>
+      <p>开启后，这里会直接显示扫码二维码和 6 位安全配对码。</p>
+    </div>`;
+    return;
+  }
+
+  _lastPairUrl = data.pairUrl || data.lanUrl || "";
+  rotBtn?.classList.remove("is-hidden");
+  copyBtn?.classList.remove("is-hidden");
+  const pin = String(data.pairPin || "000000");
+  const spacedPin = `${pin.slice(0, 3)} ${pin.slice(3)}`;
+
+  body.innerHTML = `<div class="pair-layout">
+    <div class="pair-qr-box">${data.qrSvg || ""}</div>
+    <div class="pair-info">
+      <div class="pair-pin-label">6 位安全配对码</div>
+      <div class="pair-pin-val">${escAttr(spacedPin)}</div>
+      <div class="pair-url-line">${escAttr(data.lanUrl || "")}</div>
+      <div class="pair-meta">已配对手机：<b>${data.pairedCount || 0}</b> 台 · 仅同 Wi-Fi 生效</div>
+      <div class="pair-tips">手机扫码打开即可全屏改图、双指缩放、长按选层并解锁本机 AI；点浏览器“添加到主屏幕”可像独立 App 一样使用。</div>
+    </div>
+  </div>`;
+}
+
+export async function openPairModal() {
+  const m = document.getElementById("pairModal");
+  if (!m) return;
+  _pairReturnFocus = document.activeElement;
+  const res = await apiGet("/api/mobile/pairing");
+  if (!res.ok) {
+    showToast(humanError(res, "无法读取配对信息"));
+    return;
+  }
+  renderPairModalBody(res);
+  m.classList.add("open");
+  m.setAttribute("aria-hidden", "false");
+}
+
+export function initMobileUI() {
+  registerPwaSupport();
+
+  document.querySelectorAll("[data-mtool]").forEach((b) => {
+    b.onclick = () => {
+      _cb.closeAllPopovers();
+      _cb.setTool(b.dataset.mtool);
+      syncMobileDockTool();
+      if (b.dataset.mtool !== "select" && APP.mobileSheetOpen) setMobileSheetOpen(false);
+    };
+  });
+
+  document.getElementById("mBtnShape")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    _cb.renderShapePicker();
+    _cb.togglePopover("shapeMenu", "btnShapeTool");
+  });
+
+  document.getElementById("mBtnConn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    _cb.togglePopover("connMenu", "btnConnTool");
+  });
+
+  document.getElementById("mBtnMath")?.addEventListener("click", () => {
+    _cb.closeAllPopovers();
+    openMathModal(null);
+  });
+
+  document.getElementById("mBtnSheet")?.addEventListener("click", () => {
+    _cb.closeAllPopovers();
+    setMobileSheetOpen(!APP.mobileSheetOpen);
+  });
+
+  document.getElementById("btnMobileSheetToggle")?.addEventListener("click", () => {
+    setMobileSheetOpen(!APP.mobileSheetOpen);
+  });
+
+  document.getElementById("btnMobileLayersPick")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const fig = getCurFig();
+    const selId = APP.selectedIds[0];
+    const bb = selId ? APP.bboxMap[selId] : null;
+    const svgPt = bb
+      ? { x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }
+      : { x: (fig?.width || 900) / 2, y: (fig?.height || 540) / 2 };
+    openContextMenu(Math.round(window.innerWidth / 2 - 110), 72, svgPt);
+  });
+
+  document.getElementById("btnMobileEditText")?.addEventListener("click", () => {
+    const it = findItem(APP.selectedIds[0]);
+    if (!it) return;
+    if (it.addType === "formula") openMathModal(it);
+    else if (it.kind === "text") _cb.openInlineTextEditor(it);
+  });
+
+  document.getElementById("btnMobileDelete")?.addEventListener("click", () => _cb.deleteSelected());
+
+  // Phone 6-digit PIN unlock inside AI drawer
+  const pinInp = document.getElementById("mobilePinInput");
+  const claimPin = async () => {
+    const pin = (pinInp?.value || "").replace(/\D/g, "");
+    if (pin.length !== 6) { showToast("请输入 6 位数字配对码"); return; }
+    const res = await apiPost("/api/mobile/claim", { pin });
+    if (!res.ok) { showToast(humanError(res, "配对失败")); return; }
+    if (pinInp) pinInp.value = "";
+    if (APP.boot) {
+      APP.boot.mobilePaired = true;
+      APP.boot.aiAuthorized = true;
+    }
+    updateMobilePairBanner();
+    showToast("配对成功，已解锁本机 AI 助手");
+  };
+  document.getElementById("btnClaimPin")?.addEventListener("click", claimPin);
+  pinInp?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") { ev.preventDefault(); claimPin(); }
+  });
+
+  // Desktop QR Pairing Modal events
+  document.getElementById("btnClosePair")?.addEventListener("click", closePairModal);
+  document.getElementById("btnPairDone")?.addEventListener("click", closePairModal);
+  document.getElementById("pairModal")?.addEventListener("click", (e) => {
+    if (e.target.id === "pairModal") closePairModal();
+  });
+  document.getElementById("btnCopyPairUrl")?.addEventListener("click", () => {
+    if (!_lastPairUrl) return;
+    navigator.clipboard?.writeText(_lastPairUrl).then(() => showToast("已复制手机配对链接"));
+  });
+  document.getElementById("btnRotatePair")?.addEventListener("click", async () => {
+    const res = await apiPost("/api/mobile/revoke", {});
+    if (!res.ok) { showToast(humanError(res)); return; }
+    renderPairModalBody(res);
+    showToast("已刷新配对码并断开旧设备");
+  });
+}

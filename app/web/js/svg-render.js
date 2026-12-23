@@ -424,27 +424,34 @@ export function renderSelectionOverlay(ovHost, fig) {
   const ns = "http://www.w3.org/2000/svg";
   const ids = APP.selectedIds.filter((id) => APP.bboxMap[id]);
   if (!ids.length) return;
+  const coarse = window.innerWidth <= 820 || window.matchMedia?.("(pointer: coarse)")?.matches;
 
   if (ids.length === 1) {
     const it = findItem(ids[0], fig);
     if (it && it.addType === "connector") {
       const g = document.createElementNS(ns, "g");
+      const rVis = coarse ? 6.5 : 5.5;
+      const rHit = coarse ? 15 : 8;
       let midDot = "";
       if (it.connStyle === "elbow") {
         const dx = Math.abs(it.x2 - it.x), dy = Math.abs(it.y2 - it.y);
         const mx = dx >= dy ? (it.x + (it.x2 - it.x) * (it.midRatio ?? 0.5)) : (it.x + it.x2) / 2;
         const my = dx >= dy ? (it.y + it.y2) / 2 : (it.y + (it.y2 - it.y) * (it.midRatio ?? 0.5));
-        midDot = `<rect class="conn-handle" data-end="mid" x="${mx - 4.5}" y="${my - 4.5}" width="9" height="9" rx="2" fill="#f59e0b" stroke="#fff" stroke-width="1.5"/>`;
+        midDot = `<circle class="conn-handle" data-end="mid" cx="${mx}" cy="${my}" r="${rHit}" fill="transparent"/>`
+          + `<rect class="conn-handle" data-end="mid" x="${mx - 5}" y="${my - 5}" width="10" height="10" rx="2" fill="#f59e0b" stroke="#fff" stroke-width="1.5"/>`;
       } else if (it.connStyle === "curved") {
         const off = it.curveOffset ?? 36;
         const len = Math.max(Math.hypot(it.x2 - it.x, it.y2 - it.y), 1);
         const cx = (it.x + it.x2) / 2 - ((it.y2 - it.y) / len) * off * 0.5;
         const cy = (it.y + it.y2) / 2 + ((it.x2 - it.x) / len) * off * 0.5;
-        midDot = `<rect class="conn-handle" data-end="mid" x="${cx - 4.5}" y="${cy - 4.5}" width="9" height="9" rx="2" fill="#f59e0b" stroke="#fff" stroke-width="1.5"/>`;
+        midDot = `<circle class="conn-handle" data-end="mid" cx="${cx}" cy="${cy}" r="${rHit}" fill="transparent"/>`
+          + `<rect class="conn-handle" data-end="mid" x="${cx - 5}" y="${cy - 5}" width="10" height="10" rx="2" fill="#f59e0b" stroke="#fff" stroke-width="1.5"/>`;
       }
       g.innerHTML = `${midDot}
-        <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="5.5" fill="#fff" stroke="#2563eb" stroke-width="2"/>
-        <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="5.5" fill="#fff" stroke="#2563eb" stroke-width="2"/>`;
+        <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rHit}" fill="transparent"/>
+        <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rVis}" fill="#fff" stroke="#2563eb" stroke-width="2"/>
+        <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="${rHit}" fill="transparent"/>
+        <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="${rVis}" fill="#fff" stroke="#2563eb" stroke-width="2"/>`;
       ovHost.appendChild(g);
       g.querySelectorAll(".conn-handle").forEach((h) => h.addEventListener("pointerdown", (e) => _startConnectorHandleDrag(e, it, h.dataset.end)));
       return;
@@ -466,12 +473,22 @@ export function renderSelectionOverlay(ovHost, fig) {
   g.innerHTML = `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" fill="none" stroke="${sc}" stroke-width="1.5" ${locked ? 'stroke-dasharray="4 3"' : ""} pointer-events="none"/>`;
 
   if (ids.length === 1 && !locked) {
+    const hVis = coarse ? 11 : 9;
+    const hHit = coarse ? 28 : 14;
     for (const pt of [{ c: "nw", x: rx, y: ry }, { c: "ne", x: rx + rw, y: ry }, { c: "sw", x: rx, y: ry + rh }, { c: "se", x: rx + rw, y: ry + rh }]) {
+      const hit = document.createElementNS(ns, "rect");
+      hit.setAttribute("class", "sel-handle"); hit.setAttribute("data-corner", pt.c);
+      hit.setAttribute("x", (pt.x - hHit / 2).toFixed(1)); hit.setAttribute("y", (pt.y - hHit / 2).toFixed(1));
+      hit.setAttribute("width", String(hHit)); hit.setAttribute("height", String(hHit));
+      hit.setAttribute("fill", "transparent");
+      hit.addEventListener("pointerdown", (e) => _startCornerResize(e, ids[0], pt.c));
+      g.appendChild(hit);
+
       const h = document.createElementNS(ns, "rect");
       h.setAttribute("class", "sel-handle"); h.setAttribute("data-corner", pt.c);
-      h.setAttribute("x", (pt.x - 4.5).toFixed(1)); h.setAttribute("y", (pt.y - 4.5).toFixed(1));
-      h.setAttribute("width", "9"); h.setAttribute("height", "9"); h.setAttribute("rx", "2");
-      h.setAttribute("fill", "#fff"); h.setAttribute("stroke", sc); h.setAttribute("stroke-width", "1.6");
+      h.setAttribute("x", (pt.x - hVis / 2).toFixed(1)); h.setAttribute("y", (pt.y - hVis / 2).toFixed(1));
+      h.setAttribute("width", String(hVis)); h.setAttribute("height", String(hVis)); h.setAttribute("rx", "2.5");
+      h.setAttribute("fill", "#fff"); h.setAttribute("stroke", sc); h.setAttribute("stroke-width", "1.7");
       h.addEventListener("pointerdown", (e) => _startCornerResize(e, ids[0], pt.c));
       g.appendChild(h);
     }

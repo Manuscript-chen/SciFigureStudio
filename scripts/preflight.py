@@ -226,10 +226,33 @@ def _prepare_isolated_fixture(tmp_root: pathlib.Path) -> pathlib.Path:
 
 
 def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.Path | None) -> Tuple[List[str], Dict[str, object]]:
+    from mobile_pairing import MobilePairingManager, render_qr_svg
     from storage_guard import atomic_write_json, is_loopback_address, validate_safe_path
 
     errs: List[str] = []
     metrics: Dict[str, object] = {}
+
+    # Unit tests for MobilePairingManager & ISO QR SVG
+    pm = MobilePairingManager()
+    pinfo = pm.info("http://192.168.1.88:8788")
+    if "<svg" not in pinfo["qrSvg"] or len(pinfo["pairPin"]) != 6:
+        errs.append("MobilePairingManager failed to generate QR SVG or 6-digit PIN")
+    ok_bad, code_bad, _ = pm.claim(pin="000000", client_ip="10.0.0.9")
+    if ok_bad or code_bad != "ERR_PAIR_INVALID":
+        errs.append(f"Pairing accepted invalid PIN: ok={ok_bad}, code={code_bad}")
+    for _ in range(MobilePairingManager.MAX_FAILS):
+        pm.claim(pin="999999", client_ip="10.0.0.9")
+    ok_lock, code_lock, _ = pm.claim(pin=pinfo["pairPin"], client_ip="10.0.0.9")
+    if ok_lock or code_lock != "ERR_PAIR_LOCKED":
+        errs.append(f"Pairing rate-limit failed: ok={ok_lock}, code={code_lock}")
+    ok_good, _, sid = pm.claim(pin=pinfo["pairPin"], client_ip="10.0.0.10")
+    if not ok_good or not pm.is_valid_session(sid):
+        errs.append("Pairing failed to mint valid session for correct PIN")
+    pm.rotate(clear_sessions=True)
+    if pm.is_valid_session(sid):
+        errs.append("Pairing rotate(clear_sessions=True) failed to invalidate old session")
+    if "<rect" not in render_qr_svg("http://192.168.1.88:8788/?pair=TestToken"):
+        errs.append("render_qr_svg returned empty QR markup")
 
     # Unit tests for storage_guard
     bad_paths = [
@@ -321,6 +344,102 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
             st_js, body_js = _http_req(f"{srv_url}/js/..%2Fserver.py")
             if st_js != 400 or body_js.get("code") != "ERR_PATH_BLOCKED":
                 errs.append(f"JS traversal not blocked: {st_js} {body_js}")
+
+            # PWA manifest, service worker & icons
+            st_mf, mf = _http_req(f"{srv_url}/manifest.webmanifest")
+            if st_mf != 200 or mf.get("display") != "standalone" or not mf.get("icons"):
+                errs.append(f"PWA manifest invalid: {st_mf} {mf}")
+            with urllib.request.urlopen(f"{srv_url}/sw.js", timeout=10) as sw_resp:
+                if sw_resp.status != 200 or sw_resp.headers.get("Service-Worker-Allowed") != "/":
+                    errs.append("Service worker missing Service-Worker-Allowed: / header")
+            with urllib.request.urlopen(f"{srv_url}/icon-192.png", timeout=10) as ic_resp:
+                if ic_resp.read(8) != b"\x89PNG\r\n\x1a\n":
+                    errs.append("PWA icon-192.png invalid PNG signature")
+
+            # Live --lan Pairing Security Boundary Check
+            lan_port = _pick_free_port()
+            lan_url = f"http://127.0.0.1:{lan_port}"
+            lan_proc = subprocess.Popen(
+                [sys.executable, str(APP_DIR / "server.py"), "--project", str(iso_proj), "--port", str(lan_port), "--lan", "--no-window"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env,
+            )
+            try:
+                for _ in range(30):
+                    try:
+                        st_lh, _ = _http_req(f"{lan_url}/api/health")
+                        if st_lh == 200:
+                            break
+                    except OSError:
+                        time.sleep(0.15)
+                st_pi, p_data = _http_req(f"{lan_url}/api/mobile/pairing")
+                if st_pi != 200 or not p_data.get("lanMode") or "<svg" not in p_data.get("qrSvg", ""):
+                    errs.append(f"LAN /api/mobile/pairing failed: {st_pi} {p_data}")
+                st_pi_lan, pi_lan_body = _http_req(f"{lan_url}/api/mobile/pairing", headers={"X-Forwarded-For": "192.168.1.99"})
+                if st_pi_lan != 403 or pi_lan_body.get("code") != "ERR_NON_LOOPBACK":
+                    errs.append(f"LAN client was not blocked from /api/mobile/pairing: {st_pi_lan} {pi_lan_body}")
+                st_unp, unp_body = _http_req(
+                    f"{lan_url}/api/ai/quick",
+                    payload={"figId": "", "action": "fix_halo"},
+                    headers={"X-Forwarded-For": "192.168.1.99"},
+                )
+                if st_unp != 403 or unp_body.get("code") != "ERR_PAIR_REQUIRED":
+                    errs.append(f"Unpaired LAN AI call not blocked with ERR_PAIR_REQUIRED: {st_unp} {unp_body}")
+                # Claim with real 6-digit PIN and verify HttpOnly cookie unlocks AI while keeping OS folder loopback-only
+                req_claim = urllib.request.Request(
+                    f"{lan_url}/api/mobile/claim",
+                    data=json.dumps({"pin": p_data.get("pairPin", "")}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Forwarded-For": "192.168.1.99"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_claim, timeout=10) as cr:
+                    set_ck = cr.headers.get("Set-Cookie", "")
+                    if "sfs_pair=" not in set_ck or "HttpOnly" not in set_ck:
+                        errs.append(f"Pairing claim missing HttpOnly cookie: {set_ck}")
+                    cookie_pair = set_ck.split(";", 1)[0]
+                st_ok_ai, ok_ai = _http_req(
+                    f"{lan_url}/api/ai/quick",
+                    payload={"figId": "", "action": "fix_halo"},
+                    headers={"X-Forwarded-For": "192.168.1.99", "Cookie": cookie_pair},
+                )
+                if st_ok_ai != 200 or not ok_ai.get("ok"):
+                    errs.append(f"Paired phone cookie failed to unlock /api/ai/quick: {st_ok_ai} {ok_ai}")
+                st_os, os_body = _http_req(
+                    f"{lan_url}/api/open-folder",
+                    payload={"path": str(iso_proj)},
+                    headers={"X-Forwarded-For": "192.168.1.99", "Cookie": cookie_pair},
+                )
+                if st_os != 403 or os_body.get("code") != "ERR_NON_LOOPBACK":
+                    errs.append(f"Paired phone was not blocked from /api/open-folder: {st_os} {os_body}")
+                st_rev, _ = _http_req(f"{lan_url}/api/mobile/revoke", payload={})
+                if st_rev != 200:
+                    errs.append(f"/api/mobile/revoke failed: {st_rev}")
+                st_after_rev, rev_body = _http_req(
+                    f"{lan_url}/api/ai/quick",
+                    payload={"figId": "", "action": "fix_halo"},
+                    headers={"X-Forwarded-For": "192.168.1.99", "Cookie": cookie_pair},
+                )
+                if st_after_rev != 403 or rev_body.get("code") != "ERR_PAIR_REQUIRED":
+                    errs.append(f"Revoked phone cookie still allowed AI access: {st_after_rev} {rev_body}")
+                if run_browser and screenshots_dir:
+                    from playwright.sync_api import sync_playwright
+                    with sync_playwright() as p_lan:
+                        b_lan = p_lan.chromium.launch(headless=True)
+                        try:
+                            pg_lan = b_lan.new_page(viewport={"width": 1440, "height": 900})
+                            pg_lan.goto(lan_url, wait_until="networkidle")
+                            pg_lan.wait_for_selector("#btnCopyLan", timeout=10000)
+                            pg_lan.click("#btnCopyLan")
+                            pg_lan.wait_for_selector("#pairModal.open .pair-qr-box svg", timeout=5000)
+                            pg_lan.wait_for_timeout(200)
+                            pg_lan.screenshot(path=str(screenshots_dir / "desktop_1440_pair_modal_lan.png"))
+                        finally:
+                            b_lan.close()
+            finally:
+                lan_proc.terminate()
+                try:
+                    lan_proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    lan_proc.kill()
 
             # Bootstrap check (loopback mode must NOT leak private LAN IP)
             st_b, boot = _http_req(f"{srv_url}/api/bootstrap")
@@ -740,8 +859,8 @@ def _run_playwright_probes(
                 page_m.screenshot(path=str(screenshots_dir / "medium_1024.png"))
             ctx_m.close()
 
-            # --- 3. Mobile 390x844 (OS Dark Mode) ---
-            ctx_mob = browser.new_context(viewport={"width": 390, "height": 844}, color_scheme="dark")
+            # --- 3. Mobile 390x844 (PWA Touch Dock, Collapsible Sheet, Shapes, Pinch & Long-Press) ---
+            ctx_mob = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, color_scheme="dark")
             page_mob = ctx_mob.new_page()
             mob_errs: List[str] = []
             page_mob.on("pageerror", lambda e: mob_errs.append(str(e)))
@@ -752,6 +871,26 @@ def _run_playwright_probes(
             if ov_mob > 0:
                 errs.append(f"U1 mobile 390 horizontal overflow: +{ov_mob}px")
 
+            # Verify mobile bottom dock (6 touch-friendly buttons >= 44px tall) & full-height canvas when sheet collapsed
+            dock_chk = page_mob.evaluate("""() => {
+              const dock = document.getElementById('mobileDock');
+              const stage = document.getElementById('canvasStage');
+              const btns = [...dock.querySelectorAll('.dock-btn')];
+              const dr = dock.getBoundingClientRect();
+              const sr = stage.getBoundingClientRect();
+              return {
+                dockVis: getComputedStyle(dock).display !== 'none',
+                btnCount: btns.length,
+                minH: Math.min(...btns.map(b => b.getBoundingClientRect().height)),
+                dockRight: dr.right,
+                stageH: sr.height,
+              };
+            }""")
+            if not dock_chk["dockVis"] or dock_chk["btnCount"] != 6 or dock_chk["minH"] < 44 or dock_chk["dockRight"] > 390.5:
+                errs.append(f"Mobile touch dock failed checks: {dock_chk}")
+            if dock_chk["stageH"] < 460:
+                errs.append(f"Mobile canvas stage too cramped with collapsed sheet: {dock_chk['stageH']}px")
+
             # U9: Mobile editable input font-size >= 16px
             sel_fs = page_mob.evaluate("() => parseFloat(getComputedStyle(document.getElementById('figureSelect')).fontSize)")
             if sel_fs < 16:
@@ -759,6 +898,79 @@ def _run_playwright_probes(
 
             if screenshots_dir:
                 page_mob.screenshot(path=str(screenshots_dir / "mobile_390_dark.png"))
+
+            # Toggle collapsible bottom inspector sheet open & verify
+            page_mob.click("#mBtnSheet")
+            page_mob.wait_for_timeout(200)
+            if page_mob.locator("#workspaceGrid.mobile-sheet-open").count() != 1:
+                errs.append("Mobile bottom sheet did not expand on #mBtnSheet tap")
+            if screenshots_dir:
+                page_mob.screenshot(path=str(screenshots_dir / "mobile_390_sheet_open.png"))
+            page_mob.click("#mBtnSheet")
+            page_mob.wait_for_timeout(200)
+
+            # Mobile 32-shape bottom sheet
+            page_mob.click("#mBtnShape")
+            page_mob.wait_for_timeout(200)
+            shp_m = page_mob.evaluate("""() => {
+              const m = document.getElementById('shapeMenu');
+              const r = m.getBoundingClientRect();
+              return { open: m.classList.contains('open'), left: r.left, right: r.right, tiles: m.querySelectorAll('.pick-tile').length };
+            }""")
+            if not shp_m["open"] or shp_m["right"] > 390.5 or shp_m["tiles"] < 8:
+                errs.append(f"Mobile shape bottom sheet failed: {shp_m}")
+            if screenshots_dir:
+                page_mob.screenshot(path=str(screenshots_dir / "mobile_390_shapes.png"))
+            page_mob.keyboard.press("Escape")
+            page_mob.wait_for_timeout(140)
+
+            # Mobile math formula modal
+            page_mob.click("#mBtnMath")
+            page_mob.wait_for_selector("#mathModal.open", timeout=4000)
+            page_mob.keyboard.press("Escape")
+            page_mob.wait_for_timeout(140)
+
+            # Two-finger pinch-to-zoom verification via synthetic touch PointerEvents
+            pinch_res = page_mob.evaluate("""() => {
+              const stage = document.getElementById('canvasStage');
+              const pan = document.getElementById('canvasPan');
+              const getScale = () => {
+                const m = (pan.style.transform || '').match(/scale\\(([\\d.]+)\\)/);
+                return m ? parseFloat(m[1]) : 1;
+              };
+              const before = getScale();
+              const r = stage.getBoundingClientRect();
+              const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+              stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 101, pointerType: 'touch', isPrimary: true, clientX: cx - 30, clientY: cy, bubbles: true }));
+              stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 102, pointerType: 'touch', isPrimary: false, clientX: cx + 30, clientY: cy, bubbles: true }));
+              window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 101, pointerType: 'touch', isPrimary: true, clientX: cx - 75, clientY: cy, bubbles: true }));
+              window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 102, pointerType: 'touch', isPrimary: false, clientX: cx + 75, clientY: cy, bubbles: true }));
+              const after = getScale();
+              window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 101, pointerType: 'touch', isPrimary: true, clientX: cx - 75, clientY: cy, bubbles: true }));
+              window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 102, pointerType: 'touch', isPrimary: false, clientX: cx + 75, clientY: cy, bubbles: true }));
+              return { before, after };
+            }""")
+            if pinch_res["after"] <= pinch_res["before"] * 1.15:
+                errs.append(f"Mobile two-finger pinch zoom failed: {pinch_res}")
+
+            # Long-press (450ms) touch gesture opens overlap layer context menu
+            page_mob.evaluate("""() => {
+              const stage = document.getElementById('canvasStage');
+              const r = stage.getBoundingClientRect();
+              stage.dispatchEvent(new PointerEvent('pointerdown', {
+                pointerId: 201, pointerType: 'touch', isPrimary: true,
+                clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true,
+              }));
+            }""")
+            page_mob.wait_for_timeout(520)
+            page_mob.evaluate("() => window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 201, pointerType: 'touch', isPrimary: true, bubbles: true }))")
+            page_mob.wait_for_timeout(120)
+            if page_mob.locator("#ctxMenu.open").count() != 1:
+                errs.append("Mobile 450ms long-press did not open #ctxMenu")
+            if screenshots_dir:
+                page_mob.screenshot(path=str(screenshots_dir / "mobile_390_ctx_layers.png"))
+            page_mob.keyboard.press("Escape")
+            page_mob.wait_for_timeout(140)
 
             page_mob.click("#btnToggleAiDrawer")
             page_mob.wait_for_timeout(220)

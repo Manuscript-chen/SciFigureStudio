@@ -9,7 +9,7 @@
 
 | 总条目 | 已修复 | 部分修复 | 未修复 | 复发 >= 2 次（已升级门禁 / 总数） |
 | :-: | :-: | :-: | :-: | :-: |
-| 14 | 14 | 0 | 0 | 0 / 0 |
+| 15 | 15 | 0 | 0 | 0 / 0 |
 
 ## 问题明细
 
@@ -29,3 +29,4 @@
 | `BUG-012` | `app/web/styles.css` / `js/svg-render.js` | P1 | 1 | 首次 `1024×768` 实拍发现右侧 `AI 助手`/`导出` 与画布右边缘被裁切；部分块状态导致 `<rect rx="undefined">` 控制台报错 | 中宽屏工具栏未折叠低频按钮；`bc.rx !== null` 未排除 `undefined` | 新增 `max-width: 1240px` 中宽断点与 `.tb-hide-md`，`svg-render.js` 全量改为 `!= null` 与 `Number.isFinite` 保护；v2 实拍 0 裁切、0 控制台报错 | Layer 6 补入 `1024×768` 右边界 `<= 1024.5` 与零控制台报错永久断言 | 已修复 |
 | `BUG-013` | `app/math_renderer.py` / `js/svg-render.js` | P0 | 1 | 插入矢量数学公式或矢量换图后导 600 DPI PNG 触发 Playwright `locator("svg") strict mode violation` 导出失败 | 嵌套 `<svg>` 被写入主画布内部，导致整图导出定位到 2 个 `<svg>` 节点且内联 `<style>` 污染全局样式 | 架构级消除嵌套 `<svg>`：公式与矢量换图改为纯 `<g transform="...">` 嵌入并剥离全局 `<style>`，主 `<svg>` 统一补 `xmlns:xlink`；真实导出 600 DPI PNG 与原生 PPTX（0 错）均已肉眼核验通过 | Layer 6 补入插入公式+打散零件后再导 600 DPI 与 PPTX 的永久端到端验收 | 已修复 |
 | `BUG-014` | `app/web/styles.css` / `js/context-menu.js` | P2 | 1 | 组内子图层存在单侧色边条；右键选层菜单弹出时背后仍叠显示悬浮快捷条与悬停标签 | 样式沿用左边框标记；打开右键菜单未隐藏浮层 | 子图层改用缩进+浅底色；`openContextMenu` 自动隐藏 `#floatBar` 与 `#hoverTag`，审图干净无叠影 | Impeccable 钩子 0 告警 + `desktop_1440_ctx_menu.png` 实拍核验 | 已修复 |
+| `BUG-015` | `app/web/js/mobile-ui.js` / `context-menu.js` | P2 | 1 | `v1.3.0` 手机伴侣版首次高分辨率审图发现底部属性抽屉展开后顶条仍提示“上拉属性”，且手机长按菜单仍显示桌面快捷键 `(Ctrl+D)` | `setMobileSheetOpen` 切换后未刷新顶条文案；右键菜单未区分窄屏触控文案 | 在 `setMobileSheetOpen` 内同步调用 `updateMobileSelectionBar`，并在 `<= 820px` 精简桌面快捷键后缀 | Layer 6 补齐移动端底栏、可收折抽屉、双指捏合缩放、450ms 长按选层与 `--lan` 配对鉴权永久门禁 | 已修复 |

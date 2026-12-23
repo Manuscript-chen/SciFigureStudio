@@ -3,6 +3,7 @@
 import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { closeContextMenu, openContextMenu, updateFloatBar } from "/js/context-menu.js";
 import { openMathModal } from "/js/math-modal.js";
+import { checkTouchDoubleTap, isMultiTouchActive } from "/js/touch-gestures.js";
 import {
   APP,
   bindImeGuard,
@@ -110,7 +111,8 @@ export function bindElementEvents(g, item) {
   });
 
   g.addEventListener("pointerdown", (e) => {
-    if (APP.compareOrig || APP.spaceDown) return;
+    if (APP.compareOrig || APP.spaceDown || isMultiTouchActive()) return;
+    if (e.pointerType === "touch" && !e.isPrimary) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     closeContextMenu();
 
@@ -119,6 +121,7 @@ export function bindElementEvents(g, item) {
     e.stopPropagation();
     const tag = document.getElementById("hoverTag");
     if (tag) tag.style.display = "none";
+    if (checkTouchDoubleTap(e, item)) return;
 
     // Alt + Click without dragging cycles through overlapping layers underneath cursor!
     if (e.altKey) {
@@ -167,6 +170,12 @@ export function bindElementEvents(g, item) {
   });
 }
 
+let _activeMoveCancel = null;
+
+export function cancelActiveMoveDrag() {
+  if (_activeMoveCancel) _activeMoveCancel();
+}
+
 export function startMoveDrag(e) {
   const fig = getCurFig();
   if (!fig || !APP.selectedIds.length) return;
@@ -188,9 +197,10 @@ export function startMoveDrag(e) {
   document.getElementById("floatBar")?.classList.remove("show");
 
   function onMove(ev) {
+    if (isMultiTouchActive() || APP.dragMode !== "move") return;
     const pt = clientToSvg(ev.clientX, ev.clientY);
     const rdx = pt.x - startSvg.x, rdy = pt.y - startSvg.y;
-    if (!moved && Math.hypot(rdx, rdy) < 2) return;
+    if (!moved && Math.hypot(rdx, rdy) < (ev.pointerType === "touch" ? 5 : 2)) return;
     if (!moved) { pushHistory(); moved = true; }
     const { ddx, ddy } = computeSnap(ids, rdx, rdy);
     for (const s of snap) {
@@ -220,16 +230,24 @@ export function startMoveDrag(e) {
     const selG = document.getElementById("selBoxG");
     if (selG) selG.setAttribute("transform", `translate(${ddx.toFixed(1)},${ddy.toFixed(1)})`);
   }
-  function onUp() {
+  function cleanup(commit) {
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onCancel);
+    _activeMoveCancel = null;
     const gl = document.getElementById("snapGuidesLayer");
     if (gl) gl.innerHTML = "";
-    APP.dragMode = null;
-    if (moved) commitChange(); else updateFloatBar();
+    if (APP.dragMode === "move") APP.dragMode = null;
+    if (commit && moved) commitChange();
+    else if (!commit && moved) renderCanvas();
+    else updateFloatBar();
   }
+  function onUp() { cleanup(true); }
+  function onCancel() { cleanup(false); }
+  _activeMoveCancel = () => cleanup(false);
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onCancel);
 }
 
 export function startCornerResize(e, id, corner) {
@@ -406,6 +424,7 @@ export function initStageEvents() {
 
   stage.addEventListener("pointerdown", (e) => {
     if (e.target.closest(".ai-drawer") || e.target.closest(".float-bar")) return;
+    if (isMultiTouchActive() || (e.pointerType === "touch" && !e.isPrimary)) return;
     closeContextMenu();
     if (e.button === 1 || (APP.spaceDown && e.button === 0)) {
       e.preventDefault();
@@ -427,6 +446,28 @@ export function initStageEvents() {
     if (APP.tool === "select") {
       if (e.target.closest(".svg-atom") || e.target.closest(".sel-handle") || e.target.closest(".conn-handle")) return;
       if (APP.selectedIds.length) { APP.selectedIds = []; renderCanvas(); _renderSidebar(); }
+      // On touch screens, dragging empty canvas pans smoothly instead of drawing a tiny marquee
+      if (e.pointerType === "touch") {
+        const sx = e.clientX, sy = e.clientY, px0 = APP.panX, py0 = APP.panY;
+        const om = (ev) => {
+          if (isMultiTouchActive()) return;
+          if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+          APP.dragMode = "pan";
+          APP.panX = px0 + (ev.clientX - sx);
+          APP.panY = py0 + (ev.clientY - sy);
+          applyCanvasTransform();
+        };
+        const ou = () => {
+          window.removeEventListener("pointermove", om);
+          window.removeEventListener("pointerup", ou);
+          window.removeEventListener("pointercancel", ou);
+          if (APP.dragMode === "pan") APP.dragMode = null;
+        };
+        window.addEventListener("pointermove", om);
+        window.addEventListener("pointerup", ou);
+        window.addEventListener("pointercancel", ou);
+        return;
+      }
       const draft = document.getElementById("draftLayer");
       let curPt = startPt, dragged = false;
       const om = (ev) => {

@@ -39,6 +39,8 @@ export const APP = {
   showOverlaps: false,
   activeShapeGroup: "basic",
   collapsedGroups: {},
+  mobileSheetOpen: false,
+  mobileInstallPrompt: null,
 };
 
 const _seqCounters = {};
