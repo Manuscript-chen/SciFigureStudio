@@ -159,6 +159,8 @@ def run_static_layers() -> List[str]:
     m_to = re.search(r'"--print-timeout"\s*,\s*"([^"]+)"', server_src)
     if not m_to or not re.match(r"^\d+(?:ms|s|m|h)$", m_to.group(1)):
         errs.append("app/server.py --print-timeout must include Go duration unit (e.g. 180s)")
+    if "allow_reuse_address = True" in server_src:
+        errs.append("app/server.py must not set allow_reuse_address = True unconditionally on Windows (causes stale server port hijacking)")
 
     # Layer 4: Multi-file CSS scan (styles.css + every css/*.css individually AND combined)
     css_files = [WEB_DIR / "styles.css"] + (sorted(CSS_DIR.glob("*.css")) if CSS_DIR.exists() else [])

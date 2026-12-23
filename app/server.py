@@ -23,7 +23,10 @@ import socket
 import subprocess
 import sys
 import threading
+import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional
 
@@ -741,6 +744,45 @@ def _launch_desktop_window(url: str) -> None:
         webbrowser.open(url)
 
 
+def _probe_existing_server(port: int) -> Optional[Dict[str, Any]]:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"http://127.0.0.1:{port}/api/health", timeout=1.2) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, dict) and data.get("app") == "SciFigureStudio":
+                return data
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        LOGGER.debug("No existing SciFigureStudio on port %s: %s", port, exc)
+    return None
+
+
+def _replace_stale_server(port: int, lan_mode: bool, no_window: bool) -> bool:
+    """Return True if an up-to-date instance already serves this port; shut down stale versions."""
+    existing = _probe_existing_server(port)
+    if not existing:
+        return False
+    old_ver = str(existing.get("version") or "unknown")
+    old_lan = bool(existing.get("lanMode"))
+    if old_ver == APP_VERSION and old_lan == lan_mode:
+        print(f"SciFigureStudio v{APP_VERSION} already running at http://127.0.0.1:{port}", flush=True)
+        if not no_window:
+            _launch_desktop_window(f"http://127.0.0.1:{port}")
+        return True
+    print(f"Replacing stale SciFigureStudio v{old_ver} (pid {existing.get('pid')}) on port {port} with v{APP_VERSION}...", flush=True)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with opener.open(req, timeout=2.5) as resp:
+            resp.read()
+    except (urllib.error.URLError, OSError) as exc:
+        LOGGER.debug("Shutdown signal returned: %s", exc)
+    for _ in range(25):
+        if _probe_existing_server(port) is None:
+            return False
+        time.sleep(0.16)
+    return False
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="SciFigureStudio Local Live-Canvas Desktop App Server")
     ap.add_argument("--project", default=str(DEFAULT_PROJECT if DEFAULT_PROJECT.exists() else APP_DIR.parent))
@@ -753,8 +795,11 @@ def main() -> int:
     lan_mode = bool(args.lan or args.host == "0.0.0.0")
     bind_host = args.host or ("0.0.0.0" if lan_mode else "127.0.0.1")
 
+    if args.port > 0 and _replace_stale_server(args.port, lan_mode=lan_mode, no_window=args.no_window):
+        return 0
+
     rt = AppRuntime(pathlib.Path(args.project), args.port, lan_mode=lan_mode)
-    ThreadingHTTPServer.allow_reuse_address = True
+    ThreadingHTTPServer.allow_reuse_address = os.name != "nt"
     httpd = ThreadingHTTPServer((bind_host, args.port), make_handler(rt))
     rt.httpd = httpd
     local_url = f"http://127.0.0.1:{args.port}"

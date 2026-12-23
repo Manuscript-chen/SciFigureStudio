@@ -9,7 +9,7 @@
 
 | 总条目 | 已修复 | 部分修复 | 未修复 | 复发 >= 2 次（已升级门禁 / 总数） |
 | :-: | :-: | :-: | :-: | :-: |
-| 42 | 42 | 0 | 0 | 0 / 0 |
+| 43 | 43 | 0 | 0 | 0 / 0 |
 
 ## 问题明细
 
@@ -57,3 +57,4 @@
 | `BUG-040` | `app/web/js/ai-copilot.js` 与 `app/scene_engine.py` | P1 | 1 | AI 共绘旧版悬浮覆盖半幅图且刷新丢失历史；设置窗上下文元信息误显 `元件 0 个 · 记忆 0 条` | 旧抽屉绝对定位且聊天记录仅存内存数组；前后端 `summary`、`projectRules` 与 `mobilePaired` 字段名不一致 | 改为右侧推让式分屏与宽屏聚焦双模式（含顶部实时微缩图），按 `figId` 本地持久化多会话；对齐后端实时元件数、记忆键名与配对态 | Layer 6 校验画布零重叠、刷新后聊天记录保留与 `#aiTechMeta` 非零元件数 | 已修复 |
 | `BUG-041` | `app/web/js/svg-render.js` 与 `inspector-swap.js` | P1 | 1 | 原图 SVG 文字执行同型互换仅改字色未渲染真实底框，改字后旧 `rawBb` 框不住新文字 | 同型互换未写入 `boxFill`/`boxStroke`/`rx`/`effect` 且渲染未在改字后重测 `getBBox()` | 同型互换完整写入框色、圆角、虚线、描边与阴影，渲染阶段改字后重测 `tn.getBBox()` 生成贴合底框与选框 | Layer 6 校验原图文字互换后画布真实生成 `<rect>` 底框 | 已修复 |
 | `BUG-042` | `app/web/js/ui-dropdown.js` 与 `css/layout.css`、`mobile.css` | P1 | 1 | 自定义下拉未转义文件名标签；手机 `390×844` 画布偏右、缺少文本框与设置入口且取色器输入字号 `< 16px` | `innerHTML` 直接拼 `o.label`；CSS Grid 居中大宽缩放容器在窄屏发生右偏移 | `ui-dropdown.js` 补全 HTML 转义；画布舞台改为 Flex 居中，手机端补齐文本框、图标、模板与 4 标签设置，全部输入统一 `16px` | Layer 6 手机 390px 居中与全部输入 `>= 16px` 自动化断言 + 实拍复核 | 已修复 |
+| `BUG-043` | `app/server.py` | P0 | 1 | 升级至 v4.0 后桌面打开 `127.0.0.1:8788` 丢失全部样式（整页退化为无样式纯 HTML 与巨大黑框 SVG） | 后台残留旧版 `v3.1.0` 进程（无 `/css/` 路由）占着 8788 端口，且 Windows 下 `allow_reuse_address = True` 允许重复绑端口却仍把浏览器流量路由给旧进程 | 改为 `allow_reuse_address = os.name != "nt"` 并在启动前探测 `/api/health`，发现旧版本常驻进程时自动发送 `/api/shutdown` 平滑替换再监听 | Layer 3 新增禁止无条件 `allow_reuse_address = True` 静态门禁 | 已修复 |
