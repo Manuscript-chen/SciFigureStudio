@@ -214,7 +214,7 @@ async function runPreview() {
   const latex = inp.value.trim();
   if (!latex) {
     _lastRendered = null;
-    box.innerHTML = `<span class="math-empty">点上方 WPS 公式结构快速拼接，或直接输入 LaTeX</span>`;
+    box.innerHTML = `<span class="math-empty">点上方公式结构快速拼接，或直接输入 LaTeX</span>`;
     if (confirmBtn) confirmBtn.disabled = true;
     return;
   }
@@ -257,7 +257,7 @@ export function openMathModal(existingItem = null) {
   _curColor = (existingItem?.colorHex || "#0F172A").toUpperCase();
   updateMathColorBtn();
   renderStructureBar();
-  if (titleEl) titleEl.textContent = existingItem ? "编辑矢量数学公式（WPS 公式）" : "插入矢量数学公式（WPS 公式）";
+  if (titleEl) titleEl.textContent = existingItem ? "编辑矢量数学公式" : "插入矢量数学公式";
   if (confirmBtn) confirmBtn.textContent = existingItem ? "更新公式" : "插入画布";
 
   modal.classList.add("open");

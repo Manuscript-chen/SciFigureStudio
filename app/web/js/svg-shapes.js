@@ -1,5 +1,7 @@
 /* Pure SVG Geometry Generators for 32 Scientific Shapes, Arrow Markers, Semantic Slot Matcher & White-Key */
 
+import { renderCatalogIconMarkup } from "/js/icon-library.js";
+import { renderExtendedShape } from "/js/shapes-extended.js";
 import { isSciSpecialShape, renderSciSpecialMarkup } from "/js/svg-icons.js";
 import { renderWpsExtendedShape } from "/js/svg-wps-shapes.js";
 import { APP, escAttr, hexRgba } from "/js/state.js";
@@ -74,9 +76,11 @@ export function buildGradientDef(svgRoot, gid, col1, col2, op, angle) {
 }
 
 export function renderShapeMarkup(svgRoot, item) {
-  const { x, y, w, h, shapeType, fillHex, fillHex2, fillMode, gradAngle, fillOpacity, gradient, strokeHex, strokeMode, strokeWidth, strokeDash, rx } = item;
-  const fCol = fillHex || "#2563eb";
-  const sCol = strokeMode === "none" ? "none" : (strokeHex || "#2563eb");
+  const { x, y, shapeType, fillHex, fillHex2, fillMode, gradAngle, fillOpacity, gradient, strokeHex, strokeMode, strokeWidth, strokeDash, rx } = item;
+  const w = item.w ?? item.width ?? 90;
+  const h = item.h ?? item.height ?? 56;
+  const fCol = fillHex || "#1e56c5";
+  const sCol = strokeMode === "none" ? "none" : (strokeHex || "#1e56c5");
   const op = fillOpacity ?? 0.14;
   const dash = strokeDash && strokeDash !== "none" ? `stroke-dasharray="${strokeDash}"` : "";
   const sw = strokeMode === "none" ? 0 : (strokeWidth ?? 1.6);
@@ -88,17 +92,20 @@ export function renderShapeMarkup(svgRoot, item) {
   }
 
   let bodyMarkup = "";
-  if (isSciSpecialShape(shapeType)) {
+  if (shapeType && shapeType.startsWith("ic_")) {
+    bodyMarkup = renderCatalogIconMarkup(shapeType, x, y, w, h, sCol === "none" ? fCol : sCol, sw || 1.9) || "";
+  } else if (isSciSpecialShape(shapeType)) {
     bodyMarkup = renderSciSpecialMarkup(shapeType, x, y, w, h, fCol, op, sCol === "none" ? fCol : sCol, sw || 1.6);
   } else {
-    bodyMarkup = renderWpsExtendedShape(shapeType, x, y, w, h, fillAttr, sCol, sw, dash);
+    bodyMarkup = renderExtendedShape(shapeType, x, y, w, h, fillAttr, sCol, sw, dash, rx)
+      || renderWpsExtendedShape(shapeType, x, y, w, h, fillAttr, sCol, sw, dash);
   }
   if (!bodyMarkup) {
-    bodyMarkup = _renderCoreShapeBody(svgRoot, item, fillAttr, sCol, sw, dash, rx);
+    bodyMarkup = _renderCoreShapeBody(svgRoot, { ...item, w, h }, fillAttr, sCol, sw, dash, rx);
   }
 
-  // WPS-style inner shape text (double-click any shape to edit text directly inside!)
-  const txt = String(item.innerText || "").trim();
+  // Inner shape text (double-click any shape to edit text directly inside!)
+  const txt = String(item.innerText || item.text || "").trim();
   if (txt) {
     const fs = item.fontSize || 12;
     const tCol = item.textColor || "#0f172a";

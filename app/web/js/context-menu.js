@@ -56,6 +56,7 @@ export function updateFloatBar() {
       ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`
       : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.3-2.2"/></svg>`;
     html = `<button class="fb-btn" data-fb="brush" type="button">格式刷</button>
+      <button class="fb-btn" data-fb="swap" type="button">同型互换</button>
       <button class="fb-btn ${locked ? "active" : ""}" data-fb="lock" type="button" aria-label="${locked ? "解锁" : "锁定"}" title="${locked ? "解锁" : "锁定"}">${lockSvg}</button>
       <button class="fb-btn" data-fb="z_up" type="button" aria-label="上移一层">↑</button>
       <button class="fb-btn" data-fb="z_down" type="button" aria-label="下移一层">↓</button>
@@ -88,6 +89,7 @@ export function updateFloatBar() {
       else if (a === "dbl") _openInlineTextEditor(it);
       else if (a === "halo") { pushHistory(); if (it.isAdded) it.whiteHalo = !it.whiteHalo; else getBc(fig.id, it.id).whiteHalo = !getBc(fig.id, it.id).whiteHalo; commitChange(); }
       else if (a === "brush") activateFormatPainter(1);
+      else if (a === "swap") { APP.sideTab = "swap"; _renderSidebar(); }
       else if (a === "ask_ai") { _toggleAiDrawer(true); document.getElementById("aiPromptInput")?.focus(); }
     };
   });

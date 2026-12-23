@@ -47,6 +47,12 @@ VALID_CHART_TYPES = {
     "roc",
     "hist_kde",
     "waveform",
+    "pie",
+    "hbar",
+    "area",
+    "bubble",
+    "waterfall",
+    "funnel",
 }
 
 
@@ -403,6 +409,135 @@ def _draw_waveform(ax: Any, headers: List[str], rows: List[List[str]], colors: L
         ax.legend(frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.4), loc="upper right")
 
 
+def _draw_pie(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
+    labels = [r[0] for r in rows if len(r) >= 2]
+    vals = [max(0.0, _to_float(r[1])) for r in rows if len(r) >= 2]
+    if not vals or sum(vals) <= 0:
+        raise ValueError("饼图需要至少一行正数数据：类别,数值")
+    donut = opts.get("variant") == "donut"
+    wedge_kw = {"width": 0.44, "edgecolor": "#ffffff", "linewidth": 1.4} if donut else {"edgecolor": "#ffffff", "linewidth": 1.4}
+    ax.pie(
+        vals,
+        labels=labels,
+        colors=[colors[i % len(colors)] for i in range(len(vals))],
+        autopct="%1.1f%%",
+        startangle=90,
+        pctdistance=0.76 if donut else 0.65,
+        wedgeprops=wedge_kw,
+        textprops={"fontsize": opts["fontSize"] - 0.8, "color": "#1e293b"},
+    )
+    ax.set_aspect("equal")
+
+
+def _draw_hbar(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
+    labels = [r[0] for r in rows if len(r) >= 2]
+    vals = [_to_float(r[1]) for r in rows if len(r) >= 2]
+    if not vals:
+        raise ValueError("条形图需要两列：名称,数值")
+    ys = np.arange(len(labels))
+    lollipop = opts.get("variant") == "lollipop"
+    if lollipop:
+        ax.hlines(ys, 0, vals, color=colors[0], linewidth=2.2, alpha=0.85)
+        ax.scatter(vals, ys, color=[colors[i % len(colors)] for i in range(len(vals))], s=48, zorder=4, edgecolors="#ffffff", linewidths=0.8)
+    else:
+        ax.barh(ys, vals, height=0.58, color=[colors[i % len(colors)] for i in range(len(vals))], alpha=0.9, edgecolor="#ffffff", linewidth=0.7)
+    for y, v in zip(ys, vals):
+        ax.text(v + max(abs(v) * 0.03, 0.4), y, f"{v:g}", va="center", ha="left", fontsize=opts["fontSize"] - 1.0, color="#334155")
+    ax.set_yticks(ys)
+    ax.set_yticklabels(labels)
+    ax.invert_yaxis()
+    ax.set_xlim(0, max(vals) * 1.18 if max(vals) > 0 else 1)
+
+
+def _draw_area(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
+    xs = [_to_float(r[0]) for r in rows]
+    ncols = min(len(headers) - 1, 5)
+    if ncols < 1:
+        raise ValueError("面积图至少需要两列：X,系列1")
+    series = [np.array([_to_float(r[c + 1]) for r in rows], dtype=float) for c in range(ncols)]
+    if opts.get("variant") == "stacked":
+        ax.stackplot(xs, *series, labels=headers[1:1 + ncols], colors=colors[:ncols], alpha=0.72, edgecolor="#ffffff", linewidth=0.8)
+    else:
+        for i, ys in enumerate(series):
+            c = colors[i % len(colors)]
+            ax.plot(xs, ys, color=c, linewidth=1.8, label=headers[i + 1])
+            ax.fill_between(xs, 0, ys, color=c, alpha=0.22)
+    if opts["showLegend"]:
+        ax.legend(frameon=False, fontsize=opts["fontSize"] - 1.0, loc="upper left")
+
+
+def _draw_bubble(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
+    groups: Dict[str, Tuple[List[float], List[float], List[float]]] = {}
+    has_grp = len(headers) >= 4
+    for r in rows:
+        if len(r) < 3:
+            continue
+        x, y, s = _to_float(r[0]), _to_float(r[1]), max(1.0, _to_float(r[2]))
+        g = r[3] if (has_grp and len(r) >= 4 and r[3]) else "数据"
+        groups.setdefault(g, ([], [], []))
+        groups[g][0].append(x)
+        groups[g][1].append(y)
+        groups[g][2].append(s)
+    all_s = [v for _, _, ss in groups.values() for v in ss]
+    s_max = max(all_s) if all_s else 1.0
+    for idx, (g, (xs, ys, ss)) in enumerate(groups.items()):
+        c = colors[idx % len(colors)]
+        sizes = [32 + (v / s_max) * 260 for v in ss]
+        ax.scatter(xs, ys, s=sizes, color=c, alpha=0.58, edgecolors=c, linewidths=1.3, label=g)
+    if opts["showLegend"] and len(groups) > 1:
+        ax.legend(frameon=False, fontsize=opts["fontSize"] - 1.0, markerscale=0.55)
+
+
+def _draw_waterfall(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
+    labels = [r[0] for r in rows if len(r) >= 2]
+    deltas = [_to_float(r[1]) for r in rows if len(r) >= 2]
+    if len(deltas) < 2:
+        raise ValueError("瀑布图需要至少两行：阶段,变化值")
+    bottoms: List[float] = []
+    heights: List[float] = []
+    bar_cols: List[str] = []
+    running = 0.0
+    for i, d in enumerate(deltas):
+        if i == 0:
+            bottoms.append(0.0)
+            heights.append(d)
+            bar_cols.append(colors[0])
+            running = d
+        elif i == len(deltas) - 1 and ("总" in labels[i] or "合计" in labels[i] or "final" in labels[i].lower()):
+            bottoms.append(0.0)
+            heights.append(running)
+            bar_cols.append(colors[0])
+        else:
+            bottoms.append(running if d >= 0 else running + d)
+            heights.append(abs(d))
+            bar_cols.append(colors[1] if d >= 0 else colors[2 % len(colors)])
+            running += d
+    xs = np.arange(len(labels))
+    ax.bar(xs, heights, bottom=bottoms, width=0.56, color=bar_cols, alpha=0.9, edgecolor="#ffffff", linewidth=0.8)
+    for x, b, h, d in zip(xs, bottoms, heights, deltas):
+        ax.text(x, b + h + max(abs(h) * 0.04, 0.5), f"{d:+g}" if x > 0 else f"{d:g}", ha="center", va="bottom", fontsize=opts["fontSize"] - 1.0, color="#1e293b")
+    ax.set_xticks(xs)
+    ax.set_xticklabels(labels)
+
+
+def _draw_funnel(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
+    labels = [r[0] for r in rows if len(r) >= 2]
+    vals = [max(0.0, _to_float(r[1])) for r in rows if len(r) >= 2]
+    if not vals or max(vals) <= 0:
+        raise ValueError("漏斗图需要两列正数：阶段,数量")
+    vmax = max(vals)
+    n = len(vals)
+    for i, (lbl, v) in enumerate(zip(labels, vals)):
+        w = (v / vmax) * 0.9
+        y = n - 1 - i
+        ax.barh(y, w, left=(1.0 - w) / 2.0, height=0.72, color=colors[i % len(colors)], alpha=0.88, edgecolor="#ffffff", linewidth=1.2)
+        pct = (v / vals[0]) * 100.0 if vals[0] > 0 else 100.0
+        ax.text(0.5, y, f"{lbl}  {v:g} ({pct:.0f}%)", ha="center", va="center", fontsize=opts["fontSize"] - 0.6, fontweight="bold", color="#ffffff" if w > 0.36 else "#1e293b")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(-0.6, n - 0.4)
+    ax.axis("off")
+
+
 def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
     """Render a publication-grade scientific chart into flat vector SVG <g> + preview SVG."""
     chart_type = str(spec.get("chartType") or "scatter").strip().lower()
@@ -433,6 +568,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
         "fontSize": font_size,
         "showLegend": show_legend,
         "showSig": show_sig,
+        "variant": str(spec.get("variant") or "classic").strip().lower(),
     }
 
     try:
@@ -480,10 +616,22 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
                 _draw_hist_kde(ax, headers, rows, colors, opts)
             elif chart_type == "waveform":
                 _draw_waveform(ax, headers, rows, colors, opts)
+            elif chart_type == "pie":
+                _draw_pie(ax, headers, rows, colors, opts)
+            elif chart_type == "hbar":
+                _draw_hbar(ax, headers, rows, colors, opts)
+            elif chart_type == "area":
+                _draw_area(ax, headers, rows, colors, opts)
+            elif chart_type == "bubble":
+                _draw_bubble(ax, headers, rows, colors, opts)
+            elif chart_type == "waterfall":
+                _draw_waterfall(ax, headers, rows, colors, opts)
+            elif chart_type == "funnel":
+                _draw_funnel(ax, headers, rows, colors, opts)
 
-            if chart_type == "radar":
+            if chart_type in ("radar", "pie", "funnel"):
                 if title:
-                    ax.set_title(title, fontsize=font_size + 1.0, fontweight="bold", color="#0f172a", pad=12)
+                    ax.set_title(title, fontsize=font_size + 1.0, fontweight="bold", color="#0f172a", pad=10)
             else:
                 _style_axes(
                     ax, title, xlabel, ylabel,

@@ -1,0 +1,271 @@
+/* First-Class Same-Type Component & Style Swap Panel (Semantic Match, Zero Text/Layout Loss) */
+
+import { CONNECTOR_STYLES, PLATE_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
+import { openChartModal } from "/js/chart-modal.js";
+import { ICON_CATALOG, openIconStudio } from "/js/icon-library.js";
+import { FULL_SHAPE_SECTIONS } from "/js/shapes-extended.js";
+import { APP, commitChange, escAttr, findItem, getBc, getCurFig, pushHistory, showToast } from "/js/state.js";
+import { getSlotCandidates, keyWhiteDataUri } from "/js/svg-shapes.js";
+import { renderWordArtSwatchSvg, TEXTBOX_PRESETS, WORDART_PRESETS } from "/js/textbox-wordart.js";
+
+let _onAskAiSwap = () => {};
+export function registerSwapCallbacks(cbs) {
+  if (cbs.onAskAiSwap) _onAskAiSwap = cbs.onAskAiSwap;
+}
+
+function findShapeSection(shapeType) {
+  for (const sec of FULL_SHAPE_SECTIONS) {
+    if (sec.kind === "shape" && sec.items.some((x) => x.id === shapeType)) return sec;
+  }
+  return FULL_SHAPE_SECTIONS.find((s) => s.id === "basic") || FULL_SHAPE_SECTIONS[1];
+}
+
+function shapeIconHtml(shapeId) {
+  for (const sec of FULL_SHAPE_SECTIONS) {
+    const found = sec.items.find((x) => x.id === shapeId);
+    if (found?.icon) return found.icon;
+  }
+  const cat = SHAPES_CATALOG.find((x) => x.id === shapeId);
+  if (cat?.icon) return cat.icon;
+  return `<svg viewBox="0 0 32 22"><rect x="5" y="4" width="22" height="14" rx="3" fill="#eef4ff" stroke="#1e56c5" stroke-width="1.4"/></svg>`;
+}
+
+export function renderSameTypeSwapTab(body, fig) {
+  if (!APP.selectedIds.length) {
+    body.innerHTML = `
+      <div class="swap-empty-card">
+        <strong>同类型精准互换</strong>
+        <p>在画布上点选任意元素，这里会自动筛选<strong>严格同类型</strong>的可替换候选，一键互换且保留原有文字、尺寸与位置：</p>
+        <ul>
+          <li>点选 <b>3D 硬件/设备图</b>：按语义互换同槽位 3D 或矢量图，支持去白底上传</li>
+          <li>点选 <b>矢量图标</b>：直接互换同分类矢量图标，保持位置与配色</li>
+          <li>点选 <b>形状/箭头/流程框</b>：在同类型形状家族间互换，不丢内部文字</li>
+          <li>点选 <b>文本框/艺术字</b>：一键互换横竖框、标注卡或 12 种艺术字风格</li>
+          <li>点选 <b>数据图表/连线</b>：切换图表样式或连线形态，数据与端点不变</li>
+        </ul>
+      </div>`;
+    return;
+  }
+
+  const id = APP.selectedIds[0];
+  const it = findItem(id, fig);
+  if (!it) return;
+  const bc = (!it.isAdded && !it.isAiRegion) ? getBc(fig.id, id) : null;
+  const lbl = it.label || it.text || id;
+
+  // 1. Catalog Vector Icon -> Same-category icon swap + 200+ Icon Studio swap
+  if (it.isAdded && it.addType === "shape" && String(it.shapeType || "").startsWith("ic_")) {
+    const curIc = ICON_CATALOG.find((x) => x.id === it.shapeType);
+    const sameCat = ICON_CATALOG.filter((x) => x.c === (curIc?.c || "science")).slice(0, 16);
+    const col = it.strokeHex || it.fillHex || "#1e293b";
+    body.innerHTML = `
+      <div class="sec">
+        <div class="sec-hd"><span>同分类矢量图标互换</span><span class="sec-sub">${sameCat.length} 枚</span></div>
+        <div class="swap-ic-grid">${sameCat.map((ic) => `
+          <button type="button" class="swap-ic-tile ${it.shapeType === ic.id ? "active" : ""}" data-swap-ic="${ic.id}">
+            <svg viewBox="0 0 24 24" style="color:${col}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ic.p}</svg>
+            <span>${escAttr(ic.n)}</span>
+          </button>`).join("")}</div>
+        <div class="row">
+          <button type="button" class="btn-sm" id="btnSwapOpenIconLib" style="flex:1;">浏览 200+ 图标库</button>
+          <button type="button" class="btn-sm ai" id="btnSwapAiGen" style="flex:1;">AI 生成同型图标</button>
+        </div>
+      </div>`;
+    body.querySelectorAll("[data-swap-ic]").forEach((b) => {
+      b.onclick = () => {
+        const nic = ICON_CATALOG.find((x) => x.id === b.dataset.swapIc);
+        if (!nic) return;
+        pushHistory();
+        it.shapeType = nic.id; it.label = nic.n;
+        commitChange();
+        showToast(`已互换为“${nic.n}”`);
+      };
+    });
+    document.getElementById("btnSwapOpenIconLib")?.addEventListener("click", () => openIconStudio({ swapTargetId: it.id, category: curIc?.c, tint: col }));
+    document.getElementById("btnSwapAiGen")?.addEventListener("click", () => _onAskAiSwap(`请为选中的图标“${lbl}”生成一个更贴合语义的同类型纯矢量图标，保持原位置与尺寸。`));
+    return;
+  }
+
+  // 2. Added Shape -> Same shape family swap (preserving size, color, gradient, effects, inner text!)
+  if (it.isAdded && it.addType === "shape") {
+    const sec = findShapeSection(it.shapeType);
+    body.innerHTML = `
+      <div class="sec">
+        <div class="sec-hd"><span>同家族形状互换（${escAttr(sec.name)}）</span><span class="sec-sub">保留文字与配色</span></div>
+        <div class="pop-grid-4">${sec.items.slice(0, 24).map((s) => `
+          <button type="button" class="pick-tile ${it.shapeType === s.id ? "active" : ""}" data-swap-sh="${s.id}">
+            ${s.icon || shapeIconHtml(s.id)}
+            <span>${escAttr(s.name)}</span>
+          </button>`).join("")}</div>
+        <button type="button" class="btn-sm ai btn-full" id="btnSwapAiGen">AI 按语义替换同类型图形</button>
+      </div>`;
+    body.querySelectorAll("[data-swap-sh]").forEach((b) => {
+      b.onclick = () => {
+        pushHistory();
+        it.shapeType = b.dataset.swapSh;
+        commitChange();
+        showToast("已完成同类型形状互换（保留原有文字与颜色）");
+      };
+    });
+    document.getElementById("btnSwapAiGen")?.addEventListener("click", () => _onAskAiSwap(`请将当前选中的形状“${lbl}”优化或替换为更贴合语义的同类型矢量组件，保留文字与尺寸。`));
+    return;
+  }
+
+  // 3. Textbox / WordArt -> Swap between 6 Textbox templates & 12 WordArt styles (ZERO text loss!)
+  if (it.kind === "text") {
+    body.innerHTML = `
+      <div class="sec">
+        <div class="sec-hd"><span>文本框样式一键互换</span><span class="sec-sub">不丢原字</span></div>
+        <div class="grid-2">${TEXTBOX_PRESETS.map((p) => `<button type="button" class="btn-sm" data-swap-tb="${p.id}">${escAttr(p.name)}</button>`).join("")}</div>
+      </div>
+      <div class="sec">
+        <div class="sec-hd"><span>艺术字风格互换（12 款）</span></div>
+        <div class="wa-grid">${WORDART_PRESETS.map((w) => `
+          <button type="button" class="wa-card ${it.wordArtId === w.id ? "active" : ""}" data-swap-wa="${w.id}">
+            ${renderWordArtSwatchSvg(w, "side")}
+            <span class="wa-lbl">${w.name}</span>
+          </button>`).join("")}</div>
+      </div>`;
+    body.querySelectorAll("[data-swap-tb]").forEach((b) => {
+      b.onclick = () => {
+        const pr = TEXTBOX_PRESETS.find((p) => p.id === b.dataset.swapTb);
+        if (!pr) return;
+        pushHistory();
+        const c = pr.cfg;
+        if (it.isAdded) {
+          it.vertical = Boolean(c.vertical); it.boxFill = c.boxFill ?? ""; it.boxStroke = c.boxStroke ?? "";
+          it.borderWidth = c.borderWidth ?? 1.2; it.borderDash = c.borderDash || "none";
+          it.rx = c.rx ?? 5; it.padX = c.padX ?? 10; it.padY = c.padY ?? 7; it.effect = c.effect || "none";
+          if (c.colorHex) it.colorHex = c.colorHex;
+          it.wordArtFill2 = ""; it.wordArtId = "";
+        } else if (bc) {
+          bc.boxFill = c.boxFill || ""; bc.boxStroke = c.boxStroke || "";
+          if (c.colorHex) bc.colorHex = c.colorHex;
+        }
+        commitChange();
+        showToast(`已切换为“${pr.name}”`);
+      };
+    });
+    body.querySelectorAll("[data-swap-wa]").forEach((b) => {
+      b.onclick = () => {
+        const wa = WORDART_PRESETS.find((w) => w.id === b.dataset.swapWa);
+        if (!wa) return;
+        pushHistory();
+        if (it.isAdded) {
+          it.isWordArt = true; it.wordArtId = wa.id; it.colorHex = wa.fill; it.wordArtFill2 = wa.fill2 || "";
+          it.textStrokeHex = wa.stroke || ""; it.textStrokeWidth = wa.sw || 0;
+          it.effect = wa.effect || "shadow_soft"; it.bold = true;
+          if ((it.fontSize || 13) < 18) it.fontSize = 22;
+        } else if (bc) {
+          bc.colorHex = wa.fill; bc.boldToggle = true;
+        }
+        commitChange();
+        showToast(`已套用艺术字“${wa.name}”`);
+      };
+    });
+    return;
+  }
+
+  // 4. Connector -> Same-type connector style swap (preserves exact endpoints!)
+  if (it.addType === "connector") {
+    body.innerHTML = `
+      <div class="sec">
+        <div class="sec-hd"><span>连线形态互换</span><span class="sec-sub">端点位置不变</span></div>
+        <div class="pop-grid-2">${CONNECTOR_STYLES.map((c) => `
+          <button type="button" class="pick-tile ${it.connStyle === c.id ? "active" : ""}" data-swap-conn="${c.id}">
+            ${c.icon}<span>${escAttr(c.name)}</span>
+          </button>`).join("")}</div>
+      </div>`;
+    body.querySelectorAll("[data-swap-conn]").forEach((b) => {
+      b.onclick = () => {
+        const c = CONNECTOR_STYLES.find((x) => x.id === b.dataset.swapConn);
+        if (!c) return;
+        pushHistory();
+        it.connStyle = c.id;
+        it.strokeDash = c.dash || "none";
+        it.startMarker = c.startM || "none";
+        it.endMarker = c.endM || "arrow";
+        commitChange();
+        showToast(`已切换为“${c.name}”`);
+      };
+    });
+    return;
+  }
+
+  // 5. Chart -> Re-open Chart Gallery to swap visualization type while keeping data
+  if (it.addType === "chart") {
+    body.innerHTML = `
+      <div class="sec">
+        <div class="sec-hd"><span>图表形态互换</span></div>
+        <p class="sec-sub">保留当前 CSV 数据，一键切到散点、气泡、柱图、折线、面积、箱线、小提琴、饼环、瀑布或漏斗图。</p>
+        <button type="button" class="btn-sm active btn-full" id="btnSwapChart">打开 16 类图表画廊互换</button>
+      </div>`;
+    document.getElementById("btnSwapChart")?.addEventListener("click", () => openChartModal(it));
+    return;
+  }
+
+  // 6. Original 3D Asset / Plate / Module -> Strict Semantic Slot Candidates + Custom Upload + AI Semantic Swap
+  const cands = getSlotCandidates(it);
+  body.innerHTML = `
+    <div class="sec">
+      <div class="sec-hd"><span>同语义槽位素材互换</span><span class="sec-sub">精准匹配 ${cands.length} 项</span></div>
+      ${cands.length ? `<div class="swap-grid">
+        <button type="button" class="swap-card ${!bc?.assetId && !bc?.customAssetUri ? "active" : ""}" data-sw-orig="1">
+          <div class="swap-thumb"><span class="sec-sub">保留原图</span></div>
+          <div class="swap-lbl">原稿素材</div>
+        </button>
+        ${cands.map((c) => `
+          <button type="button" class="swap-card ${bc?.assetId === c.id ? "active" : ""}" data-sw-aid="${escAttr(c.id)}">
+            <div class="swap-thumb">${c.dataUri ? `<img src="${c.dataUri}" alt=""/>` : (c.svg || "")}</div>
+            <div class="swap-lbl">${escAttr(c.name || c.id)}</div>
+          </button>`).join("")}
+      </div>` : `<div class="sec-sub">当前模块暂无本地同槽位候选，可上传本地图片或让 AI 按语义生成</div>`}
+      <div class="row">
+        <button type="button" class="btn-sm" id="btnSwapUpload" style="flex:1;">本地换图（自动去白底）</button>
+        <button type="button" class="btn-sm ai" id="btnSwapAiGen" style="flex:1;">AI 搜/生同型图</button>
+      </div>
+    </div>
+    ${(it.kind === "plate" || it.kind === "module") ? `
+      <div class="sec">
+        <div class="sec-hd"><span>同类型底框风格互换</span></div>
+        <div class="style-grid">${PLATE_STYLES.map((s) => `
+          <button type="button" class="st-card ${(bc?.styleId || "keep") === s.id ? "active" : ""}" data-sw-pst="${s.id}">
+            <div class="st-name">${s.name}</div>
+          </button>`).join("")}</div>
+      </div>` : ""}`;
+
+  body.querySelector("[data-sw-orig]")?.addEventListener("click", () => {
+    if (!bc) return;
+    pushHistory(); bc.assetId = ""; bc.assetName = ""; bc.customAssetUri = ""; commitChange();
+  });
+  body.querySelectorAll("[data-sw-aid]").forEach((el) => {
+    el.onclick = () => {
+      if (!bc) return;
+      const cand = cands.find((x) => x.id === el.dataset.swAid);
+      pushHistory(); bc.assetId = el.dataset.swAid; bc.assetName = cand?.name || ""; bc.customAssetUri = ""; commitChange();
+      showToast(`已精准互换为“${cand?.name || "同型素材"}”`);
+    };
+  });
+  body.querySelectorAll("[data-sw-pst]").forEach((el) => {
+    el.onclick = () => { if (!bc) return; pushHistory(); bc.styleId = el.dataset.swPst; commitChange(); };
+  });
+  document.getElementById("btnSwapUpload")?.addEventListener("click", () => {
+    const inp = document.getElementById("assetUploadInput");
+    if (!inp || !bc) return;
+    inp.onchange = async () => {
+      const f = inp.files?.[0]; inp.value = "";
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const clean = await keyWhiteDataUri(String(reader.result || ""));
+        pushHistory(); bc.customAssetUri = clean; bc.assetId = ""; bc.assetName = f.name; commitChange();
+        showToast("已替换并自动去除白底");
+      };
+      reader.readAsDataURL(f);
+    };
+    inp.click();
+  });
+  document.getElementById("btnSwapAiGen")?.addEventListener("click", () => {
+    _onAskAiSwap(`请为当前选中的“${lbl}”寻找或生成一张语义高度匹配、风格与整图一致的同类型替代图（保留原有文字与位置，避免遮挡）。`);
+  });
+}

@@ -3,6 +3,7 @@
 import { CANVAS_STYLES } from "/js/catalogs.js";
 import { APP, escAttr, findItem, getCurFig, getPal, getScene, hexRgba, isLocked } from "/js/state.js";
 import { buildGradientDef, ensureMarker, getManifestVecSvg, renderConnectorMarkup, renderShapeMarkup } from "/js/svg-shapes.js";
+import { applyEffectAttributes, renderEnhancedTextMarkup } from "/js/textbox-wordart.js";
 
 let _bindElementEvents = () => {};
 let _startCornerResize = () => {};
@@ -328,22 +329,7 @@ export function renderCanvas() {
       if (item.opacity != null) g.setAttribute("opacity", String(item.opacity));
 
       if (item.addType === "text") {
-        const lns = String(item.text || "双击改字").split(/\r?\n/);
-        const fs = item.fontSize || 13;
-        const halo = item.whiteHalo ? `stroke="#ffffff" stroke-width="4.5" stroke-linejoin="round" paint-order="stroke" data-halo="true"` : "";
-        const align = item.textAlign || "middle";
-        const boxPadX = 10, boxPadY = 6;
-        const textX = item.boxFill || item.boxStroke
-          ? (align === "start" ? item.x + boxPadX : (align === "end" ? item.x + (item.w || 130) - boxPadX : item.x + (item.w || 130) / 2))
-          : item.x;
-        const textY = item.boxFill || item.boxStroke ? item.y + boxPadY + fs : item.y;
-        const tspans = lns.length > 1
-          ? lns.map((ln, idx) => `<tspan x="${textX}" dy="${idx === 0 ? 0 : Math.round(fs * 1.35)}">${escAttr(ln)}</tspan>`).join("")
-          : escAttr(lns[0]);
-        const bgRect = (item.boxFill || item.boxStroke)
-          ? `<rect x="${item.x}" y="${item.y}" width="${item.w || 130}" height="${Math.max(item.h || 32, lns.length * fs * 1.35 + boxPadY * 2)}" rx="${item.rx ?? 5}" fill="${item.boxFill || "#ffffff"}" stroke="${item.boxStroke || "none"}" stroke-width="1.3"/>`
-          : "";
-        g.innerHTML = `${bgRect}<text x="${textX}" y="${textY}" font-family="${escAttr(item.fontFamily || "Noto Sans SC, Microsoft YaHei, sans-serif")}" font-size="${fs}" font-weight="${item.bold ? "700" : "400"}" font-style="${item.italic ? "italic" : "normal"}" text-decoration="${item.underline ? "underline" : "none"}" text-anchor="${align}" fill="${item.colorHex || "#0f172a"}" ${halo}>${tspans}</text>`;
+        g.innerHTML = renderEnhancedTextMarkup(item, svg);
       } else if (item.addType === "formula") {
         const ow = Math.max(item.origW || item.w || 100, 1);
         const oh = Math.max(item.origH || item.h || 30, 1);
@@ -380,12 +366,15 @@ export function renderCanvas() {
         g.innerHTML = renderConnectorMarkup(svg, item);
       }
       if (item.rotate && item.addType !== "raw_svg") {
-        const cx = item.x + (item.w || 40) / 2, cy = item.y + (item.h || 20) / 2;
+        const cx = item.x + (item.w || item.width || 40) / 2, cy = item.y + (item.h || item.height || 20) / 2;
         g.setAttribute("transform", `rotate(${item.rotate} ${cx} ${cy})`);
       }
       addedHost.appendChild(g);
       try {
         const bb = g.getBBox();
+        if (item.effect && item.effect !== "none") {
+          applyEffectAttributes(g, item.effect, bb, svg, item.strokeHex || item.fillHex || item.colorHex || "#1e56c5");
+        }
         const dx = item.addType === "raw_svg" ? ((item.x || 0) - (item.origX || 0)) : 0;
         const dy = item.addType === "raw_svg" ? ((item.y || 0) - (item.origY || 0)) : 0;
         const scVal = item.addType === "raw_svg" ? (item.scale || 1) : 1;
@@ -493,9 +482,9 @@ export function renderSelectionOverlay(ovHost, fig) {
       }
       g.innerHTML = `${midDot}
         <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rHit}" fill="transparent"/>
-        <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rVis}" fill="#fff" stroke="#d64522" stroke-width="2"/>
+        <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rVis}" fill="#fff" stroke="#1e56c5" stroke-width="2"/>
         <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="${rHit}" fill="transparent"/>
-        <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="${rVis}" fill="#fff" stroke="#d64522" stroke-width="2"/>`;
+        <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="${rVis}" fill="#fff" stroke="#1e56c5" stroke-width="2"/>`;
       ovHost.appendChild(g);
       g.querySelectorAll(".conn-handle").forEach((h) => h.addEventListener("pointerdown", (e) => _startConnectorHandleDrag(e, it, h.dataset.end)));
       return;
@@ -513,7 +502,7 @@ export function renderSelectionOverlay(ovHost, fig) {
   const g = document.createElementNS(ns, "g");
   g.setAttribute("id", "selBoxG");
   const locked = ids.length === 1 && isLocked(ids[0], fig);
-  const sc = locked ? "#f59e0b" : (ids.length === 1 && findItem(ids[0], fig)?.isAiRegion ? "#0f766e" : "#d64522");
+  const sc = locked ? "#f59e0b" : (ids.length === 1 && findItem(ids[0], fig)?.isAiRegion ? "#0f766e" : "#1e56c5");
   g.innerHTML = `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" fill="none" stroke="${sc}" stroke-width="1.4" ${locked ? 'stroke-dasharray="4 3"' : ""} pointer-events="none"/>`;
 
   if (ids.length === 1 && !locked) {

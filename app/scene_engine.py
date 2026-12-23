@@ -479,18 +479,19 @@ class SceneStore:
 
         if act == "add_text":
             nid = f"add_txt_{uuid.uuid4().hex[:7]}"
+            w, h = float(op.get("w", 140)), float(op.get("h", 30))
             x, y = float(op.get("x", 180)), float(op.get("y", 120))
             if op.get("near_id"):
                 rb = self._get_bbox(sc, op["near_id"])
                 if rb:
                     side = op.get("side", "top")
-                    x = rb["x"] + rb["w"] / 2
-                    y = (rb["y"] - 10) if side == "top" else (rb["y"] + rb["h"] + 16)
+                    x = rb["x"] + rb["w"] / 2 - w / 2
+                    y = (rb["y"] - h - 4) if side == "top" else (rb["y"] + rb["h"] + 4)
             item = {
                 "id": nid, "isAdded": True, "addType": "text", "kind": "text",
                 "label": str(op.get("text", "新文本框"))[:16],
                 "x": round(x, 1), "y": round(y, 1),
-                "w": float(op.get("w", 140)), "h": float(op.get("h", 30)),
+                "w": w, "h": h,
                 "text": str(op.get("text", "新文本框")),
                 "fontFamily": str(op.get("font_family", "Noto Sans SC")),
                 "fontSize": float(op.get("font_size", 12.5)),

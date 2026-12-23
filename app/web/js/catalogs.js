@@ -272,6 +272,8 @@ export const ERROR_MESSAGES = {
   ERR_UNSUPPORTED_OP: "包含当前版本未支持的操作。",
   ERR_MATH_SYNTAX: "公式语法有误，请检查括号或 LaTeX 写法。",
   ERR_CHART_DATA: "图表数据格式有误，请检查表头与逗号/制表符分隔的数值。",
+  ERR_INVALID_TEMPLATE: "模板名称不能为空，且当前画布需包含可保存元素。",
+  ERR_INVALID_ICON: "图标编号无效。",
   ERR_RENDER_TOOL_MISSING: "缺少 600 DPI 渲染脚本，已先保存 SVG。",
   ERR_PPTX_TOOL_MISSING: "缺少 PPTX 转换脚本。",
   ERR_EXPORT_FAILED: "导出未完成，请重试。",

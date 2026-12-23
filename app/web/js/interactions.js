@@ -243,7 +243,7 @@ export function startCornerResize(e, id, corner) {
   const sp = clientToSvg(e.clientX, e.clientY);
   const sDist = Math.max(Math.hypot(sp.x - cx, sp.y - cy), 8);
   const freeBox = it.addType === "shape" || (it.addType === "text" && (it.boxFill || it.boxStroke)) || it.isAiRegion;
-  const orig = it.isAiRegion ? { ...it.rect } : { x: it.x, y: it.y, w: it.w || bb.width, h: it.h || bb.height };
+  const orig = it.isAiRegion ? { ...it.rect } : { x: it.x, y: it.y, w: it.w ?? it.width ?? bb.width, h: it.h ?? it.height ?? bb.height };
   const bc = (!it.isAdded && !it.isAiRegion) ? getBc(fig.id, id) : null;
   const origSc = it.addType === "raw_svg" ? (it.scale || 1) : (bc ? (bc.scale || 1) : 1);
   const origFs = it.fontSize || 13;
@@ -264,6 +264,8 @@ export function startCornerResize(e, id, corner) {
       if (corner.includes("s")) y1 = Math.max(pt.y, y0 + 14);
       target.x = Math.round(x0); target.y = Math.round(y0);
       target.w = Math.round(x1 - x0); target.h = Math.round(y1 - y0);
+      if ("width" in target) target.width = target.w;
+      if ("height" in target) target.height = target.h;
       renderCanvas();
     } else if (it.addType === "formula" || it.addType === "chart") {
       const ratio = Math.max(0.4, Math.min(3.0, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
@@ -276,7 +278,8 @@ export function startCornerResize(e, id, corner) {
       renderCanvas();
     } else if (it.addType === "text") {
       const ratio = Math.max(0.5, Math.min(2.8, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
-      it.fontSize = Math.max(8, Math.min(44, Math.round(origFs * ratio)));
+      it.fontSize = Math.max(8, Math.min(72, Math.round(origFs * ratio)));
+      if (it.w != null || it.width != null) { it.w = Math.round(orig.w * ratio); it.h = Math.round(orig.h * ratio); }
       renderCanvas();
     } else if (bc) {
       const ratio = Math.max(0.35, Math.min(2.5, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
@@ -485,7 +488,7 @@ export function initStageEvents() {
       const nid = `add_txt_${Date.now().toString(36)}`;
       const item = {
         id: nid, isAdded: true, addType: "text", kind: "text", label: "新文本框",
-        x: Math.round(startPt.x), y: Math.round(startPt.y), w: 130, h: 30,
+        x: Math.round(startPt.x - 65), y: Math.round(startPt.y - 15), w: 130, h: 30,
         text: "新标注文字", fontFamily: "Noto Sans SC, Microsoft YaHei, sans-serif",
         fontSize: 13, bold: true, italic: false, underline: false, textAlign: "middle",
         colorHex: "#0f172a", whiteHalo: true, boxFill: "", boxStroke: "", rx: 5, rotate: 0, zOffset: 20, locked: false,

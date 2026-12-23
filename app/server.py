@@ -43,6 +43,7 @@ from storage_guard import (
     is_valid_origin_header,
     validate_safe_path,
 )
+from templates_store import TemplatesStore
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
 LOGGER = logging.getLogger("scifigure.server")
@@ -100,6 +101,7 @@ class AppRuntime:
         self.port = port
         self.lan_mode = lan_mode
         self.store = SceneStore(project_dir)
+        self.templates = TemplatesStore()
         self.active_fig_id = self.store.payload["figures"][0]["id"]
         self.hub = EventHub()
         self.pairing = MobilePairingManager()
@@ -443,6 +445,8 @@ def make_handler(rt: AppRuntime):
             if path == "/api/mobile/pairing":
                 lan_url = rt._lan_url() if rt.lan_mode else ""
                 return self._send_json({"ok": True, "lanMode": rt.lan_mode, **rt.pairing.info(lan_url)})
+            if path == "/api/templates":
+                return self._send_json(rt.templates.list_all())
             if path == "/api/inspect":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 return self._send_json(rt.store.inspect_scene(fid))
@@ -555,6 +559,18 @@ def make_handler(rt: AppRuntime):
 
             if path == "/api/chart/render":
                 res = render_chart_svg(body)
+                return self._send_json(res, 200 if res.get("ok") else 400)
+
+            if path == "/api/templates":
+                res = rt.templates.save_template(body)
+                return self._send_json(res, 200 if res.get("ok") else 400)
+
+            if path == "/api/templates/delete":
+                res = rt.templates.delete_template(str(body.get("id") or ""))
+                return self._send_json(res, 200 if res.get("ok") else 400)
+
+            if path == "/api/icons/favorite":
+                res = rt.templates.toggle_favorite(str(body.get("iconId") or ""))
                 return self._send_json(res, 200 if res.get("ok") else 400)
 
             if path == "/api/export/fast_png":

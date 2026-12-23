@@ -213,7 +213,7 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
       const nid = `exp_txt_${Date.now().toString(36)}_${idx}`;
       sc.addedItems.push({
         id: nid, isAdded: true, addType: "text", kind: "text", label: txt.slice(0, 14),
-        x: Math.round(rx + rw / 2), y: Math.round(ry + rh * 0.82), w: Math.round(rw + 10), h: Math.round(rh + 4),
+        x: Math.round(rx - 4), y: Math.round(ry - 2), w: Math.round(rw + 10), h: Math.round(rh + 4),
         text: txt, fontFamily: ch.getAttribute("font-family") || "Noto Sans SC, Microsoft YaHei, sans-serif",
         fontSize: parseFloat(ch.getAttribute("font-size") || cs.fontSize || "12") || 12,
         bold: parseInt(ch.getAttribute("font-weight") || cs.fontWeight || "400", 10) >= 600,
@@ -345,7 +345,8 @@ export function duplicateSelected(offset = true) {
       const nid = `add_txt_${Date.now().toString(36)}`;
       sc.addedItems.push({
         id: nid, isAdded: true, addType: "text", kind: "text", label: (bc.textEdit || it.label).slice(0, 14),
-        x: Math.round(bb.x + d), y: Math.round(bb.y + bb.height + d), text: bc.textEdit ?? (it.origText || it.label),
+        x: Math.round(bb.x + d), y: Math.round(bb.y + d), w: Math.round((bb.width || 120) + 16), h: Math.round((bb.height || 24) + 8),
+        text: bc.textEdit ?? (it.origText || it.label),
         fontFamily: bc.fontFamily || "Noto Sans SC, Microsoft YaHei, sans-serif", fontSize: 13, bold: Boolean(bc.boldToggle),
         textAlign: "middle", colorHex: bc.colorHex || "#0f172a", whiteHalo: Boolean(bc.whiteHalo), locked: false,
       });

@@ -1,43 +1,55 @@
-/* Right WPS Format Inspector: Independent Fill/Stroke/Dual-Gradient, Document Color Replacer, Text/Chart/3D & Layers */
+/* Right Format & Same-Type Swap Inspector: Full Customizable Textbox/WordArt, Fill/Gradient/Stroke, Effects & Document Colors */
 
-import { CANVAS_STYLES, CONNECTOR_STYLES, DASH_OPTIONS, FONT_FAMILIES, GLOBAL_PALETTES, MARKER_OPTIONS, PLATE_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
-import { insertAutoSubfigBadge, openChartModal } from "/js/chart-modal.js";
+import { CANVAS_STYLES, DASH_OPTIONS, FONT_FAMILIES, GLOBAL_PALETTES, MARKER_OPTIONS } from "/js/catalogs.js";
+import { openChartModal } from "/js/chart-modal.js";
 import { extractDocumentColors, openColorStudio, renderColorChipHtml, replaceDocumentColor } from "/js/color-studio.js";
-import { renderLayersTab } from "/js/inspector-layers.js";
+import { renderSameTypeSwapTab } from "/js/inspector-swap.js";
 import { openMathModal } from "/js/math-modal.js";
 import { APP, bindImeGuard, commitChange, escAttr, findGroupOf, findItem, getBc, getCurFig, getScene, isLocked, pushHistory, showToast } from "/js/state.js";
-import { getSlotCandidates, keyWhiteDataUri } from "/js/svg-shapes.js";
+import { EFFECT_PRESETS } from "/js/textbox-wordart.js";
 import { alignDistributeSelected, canExplodeBlock, deleteSelected, duplicateSelected, explodeSelectedBlock, groupSelected, nudgeZOrder, toggleLockSelected, ungroupSelected } from "/js/wps-commands.js";
 
 const LOCK_SVG = `<svg class="ico-xs" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>`;
 const UNLOCK_SVG = `<svg class="ico-xs" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 4.6-1.3"/></svg>`;
 
-let _toggleAiDrawer = () => {};
+let _toggleAiChat = () => {};
 export function registerInspectorCallbacks(cbs) {
-  if (cbs.toggleAiDrawer) _toggleAiDrawer = cbs.toggleAiDrawer;
+  if (cbs.toggleAiDrawer) _toggleAiChat = cbs.toggleAiDrawer;
 }
 
 function renderZRow() {
   return `<div class="grid-4"><button type="button" class="btn-sm" data-z="front">置顶</button><button type="button" class="btn-sm" data-z="up">上移</button><button type="button" class="btn-sm" data-z="down">下移</button><button type="button" class="btn-sm" data-z="back">置底</button></div>`;
 }
 
+function bindZRow(body) {
+  body.querySelectorAll("[data-z]").forEach((b) => { b.onclick = () => nudgeZOrder(b.dataset.z); });
+}
+
+function renderEffectPicker(curEff = "none") {
+  return `<div class="sec">
+    <div class="sec-hd"><span>图形与文字效果</span></div>
+    <div class="filter-pills">${EFFECT_PRESETS.map((e) => `<button type="button" class="f-pill ${(curEff || "none") === e.id ? "active" : ""}" data-eff="${e.id}">${e.name}</button>`).join("")}</div>
+  </div>`;
+}
+
 export function renderSidebar() {
+  const tabId = APP.sideTab === "swap" ? "swap" : "props";
   document.querySelectorAll("[data-stab]").forEach((t) => {
-    const isAct = t.dataset.stab === APP.sideTab;
+    const isAct = t.dataset.stab === tabId;
     t.classList.toggle("active", isAct);
     t.setAttribute("aria-selected", String(isAct));
   });
   const body = document.getElementById("sideBody");
   const fig = getCurFig();
   if (!body || !fig) { if (body) body.innerHTML = ""; return; }
-  if (APP.sideTab === "props") renderPropsTab(body, fig);
-  else renderLayersTab(body, fig, renderSidebar);
+  if (tabId === "swap") renderSameTypeSwapTab(body, fig);
+  else renderPropsTab(body, fig);
 }
 
 function renderPropsTab(body, fig) {
   const sc = getScene(fig.id);
 
-  // 1. Nothing selected -> WPS Page Design, Custom Canvas Color, Academic Palettes & Document Color Batch Replace
+  // 1. Canvas unselected -> Clean Page Background, Academic Theme & Live Document Color Batch Replacer (ZERO duplicate insert buttons!)
   if (!APP.selectedIds.length) {
     const docCols = extractDocumentColors(12);
     const curBg = sc.canvasBgHex || (CANVAS_STYLES.find((c) => c.id === sc.canvasBgId)?.bg || "#FFFFFF");
@@ -56,14 +68,6 @@ function renderPropsTab(body, fig) {
         <div class="doc-color-grid">${docCols.length
           ? docCols.map((d) => `<button type="button" class="doc-sw" data-docrep="${d.hex}" data-color-trigger="1" aria-label="批量替换 ${d.hex}"><span class="doc-sw-dot" style="background:${d.hex}"></span><span>${d.hex.slice(1)}</span></button>`).join("")
           : `<span class="sec-sub">暂未检测到可替换颜色</span>`}</div>
-      </div>
-      <div class="sec">
-        <div class="sec-hd"><span>科研快捷构件</span></div>
-        <div class="row">
-          <button type="button" class="btn-sm" id="btnQuickChart" style="flex:1;">数据图表</button>
-          <button type="button" class="btn-sm" id="btnQuickFormula" style="flex:1;">公式</button>
-          <button type="button" class="btn-sm" id="btnQuickSubfig" style="flex:1;">标号 (a)</button>
-        </div>
       </div>`;
 
     document.getElementById("btnSideTransBg").onclick = () => { pushHistory(); sc.canvasTransparent = !sc.canvasTransparent; commitChange(); };
@@ -82,13 +86,10 @@ function renderPropsTab(body, fig) {
         onApply: (toHex) => { if (toHex) replaceDocumentColor(fromHex, toHex); },
       });
     });
-    document.getElementById("btnQuickChart").onclick = () => openChartModal(null);
-    document.getElementById("btnQuickFormula").onclick = () => openMathModal(null);
-    document.getElementById("btnQuickSubfig").onclick = () => insertAutoSubfigBadge();
     return;
   }
 
-  // 2. Multi-selection -> 8-Way Align + Distribute + Group + Unified Fill/Stroke Color
+  // 2. Multi-selection
   if (APP.selectedIds.length > 1) {
     const hasGrp = APP.selectedIds.some((id) => findGroupOf(id));
     body.innerHTML = `
@@ -110,12 +111,12 @@ function renderPropsTab(body, fig) {
       </div>
       <div class="sec">
         <div class="sec-hd"><span>批量着色</span></div>
-        ${renderColorChipHtml("btnBatchFill", "#1D4ED8", "统一填充色")}
-        ${renderColorChipHtml("btnBatchStroke", "#1D4ED8", "统一描边色")}
+        ${renderColorChipHtml("btnBatchFill", "#1E56C5", "统一填充色")}
+        ${renderColorChipHtml("btnBatchStroke", "#1E56C5", "统一描边色")}
       </div>
       <div class="sec">
         <div class="row">
-          <button type="button" class="btn-sm ai" id="btnBatchAi" style="flex:1.2;">交给 AI</button>
+          <button type="button" class="btn-sm ai" id="btnBatchAi" style="flex:1.2;">交给 AI 对话</button>
           <button type="button" class="btn-sm danger" id="btnBatchDel" style="flex:0.8;">删除</button>
         </div>
       </div>`;
@@ -125,7 +126,7 @@ function renderPropsTab(body, fig) {
     document.getElementById("btnBatchLock").onclick = toggleLockSelected;
     bindZRow(body);
     document.getElementById("btnBatchFill").onclick = (e) => openColorStudio(e.currentTarget, {
-      title: "统一填充色", hex: "#1D4ED8",
+      title: "统一填充色", hex: "#1E56C5",
       onApply: (hex) => {
         pushHistory();
         for (const id of APP.selectedIds) {
@@ -139,7 +140,7 @@ function renderPropsTab(body, fig) {
       },
     });
     document.getElementById("btnBatchStroke").onclick = (e) => openColorStudio(e.currentTarget, {
-      title: "统一描边色", hex: "#1D4ED8",
+      title: "统一描边色", hex: "#1E56C5",
       onApply: (hex) => {
         pushHistory();
         for (const id of APP.selectedIds) {
@@ -152,7 +153,7 @@ function renderPropsTab(body, fig) {
         commitChange();
       },
     });
-    document.getElementById("btnBatchAi").onclick = () => { _toggleAiDrawer(true); document.getElementById("aiPromptInput")?.focus(); };
+    document.getElementById("btnBatchAi").onclick = () => _toggleAiChat(true);
     document.getElementById("btnBatchDel").onclick = deleteSelected;
     return;
   }
@@ -164,375 +165,356 @@ function renderPropsTab(body, fig) {
   const bc = (!it.isAdded && !it.isAiRegion) ? getBc(fig.id, id) : null;
   const locked = isLocked(id, fig);
   const pillMap = {
-    text: ["文字", "p-text"], formula: ["公式", "p-text"], connector: ["连线", "p-arrow"],
+    text: [it.isWordArt ? "艺术字" : "文本框", "p-text"], formula: ["公式", "p-text"], connector: ["连线", "p-arrow"],
     plate: ["底框", ""], asset3d: ["3D件", ""], region: ["AI区", "p-group"], microplot: ["图表", "p-group"],
   };
   const [pLabel, pCls] = pillMap[it.kind] || ["图形", ""];
   const hdr = `<div class="sel-header">
     <span class="sel-pill ${pCls}">${pLabel}</span>
     <span class="sel-name">${escAttr(it.label || it.text || id)}</span>
+    <button type="button" class="btn-sm btn-xs" id="btnJumpSwap">同型互换</button>
     <button type="button" class="btn-sm btn-xs ${locked ? "active" : ""}" id="btnTogLock" aria-label="${locked ? "解锁" : "锁定"}">${locked ? LOCK_SVG : UNLOCK_SVG}</button>
-    ${!it.isAdded && !it.isAiRegion ? `<button type="button" class="btn-sm btn-xs" id="btnResetOne">还原</button>` : ""}
   </div>`;
+
+  const bindCommonHeader = () => {
+    document.getElementById("btnTogLock")?.addEventListener("click", toggleLockSelected);
+    document.getElementById("btnJumpSwap")?.addEventListener("click", () => { APP.sideTab = "swap"; renderSidebar(); });
+  };
 
   // --- C0: VECTOR MATH FORMULA ---
   if (it.addType === "formula") {
     body.innerHTML = hdr + `
       <div class="sec">
-        <div class="sec-hd"><span>WPS 数学公式</span><span class="sec-sub">双击画布重编</span></div>
+        <div class="sec-hd"><span>纯矢量数学公式</span></div>
         <div class="formula-code-box">${escAttr(it.latex || "")}</div>
-        <div class="row">
-          <button type="button" class="btn-sm active" id="pEditFormula" style="flex:1;">编辑公式</button>
-          <button type="button" class="btn-sm ${it.whiteBg !== false ? "active" : ""}" id="pFormulaBg" style="flex:1;">白底挡线</button>
-        </div>
+        <button type="button" class="btn-sm active btn-full" id="btnReEditMath">重新编辑公式 / 换色</button>
+        <button type="button" class="btn-sm ${it.whiteBg !== false ? "active" : ""}" id="btnMathBg">白底防遮挡</button>
       </div>
       <div class="sec"><div class="sec-hd"><span>层级与操作</span></div>${renderZRow()}
-        <div class="row"><button type="button" class="btn-sm" id="pDup" style="flex:1;">复制</button><button type="button" class="btn-sm danger" id="pDel" style="flex:1;">删除</button></div>
+        <div class="row"><button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button><button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button></div>
       </div>`;
-    bindHdrActions(fig, it); bindZRow(body);
-    document.getElementById("pEditFormula").onclick = () => openMathModal(it);
-    document.getElementById("pFormulaBg").onclick = () => { pushHistory(); it.whiteBg = it.whiteBg === false; commitChange(); };
-    document.getElementById("pDup").onclick = () => duplicateSelected(true);
-    document.getElementById("pDel").onclick = deleteSelected;
+    bindCommonHeader(); bindZRow(body);
+    document.getElementById("btnReEditMath").onclick = () => openMathModal(it);
+    document.getElementById("btnMathBg").onclick = () => { pushHistory(); it.whiteBg = it.whiteBg === false; commitChange(); };
+    document.getElementById("btnDup").onclick = () => duplicateSelected(true);
+    document.getElementById("btnDel").onclick = deleteSelected;
     return;
   }
 
-  // --- C0b: SCIENTIFIC DATA CHART ---
+  // --- C0B: SCIENTIFIC CHART ---
   if (it.addType === "chart") {
-    body.innerHTML = hdr + `<div class="sec"><div class="sec-hd"><span>科研数据图表</span><span class="sec-sub">双击改数据</span></div><button type="button" class="btn-sm active" id="pEditChart" style="width:100%;">编辑图表数据与配色</button><div class="row"><button type="button" class="btn-sm ${it.whiteBg !== false ? "active" : ""}" id="pChartBg" style="flex:1;">白底卡片</button><button type="button" class="btn-sm ${it.cardBorder !== false ? "active" : ""}" id="pChartBorder" style="flex:1;">细边框</button></div>${renderZRow()}<div class="row"><button type="button" class="btn-sm" id="pDup" style="flex:1;">复制</button><button type="button" class="btn-sm danger" id="pDel" style="flex:1;">删除</button></div></div>`;
-    bindHdrActions(fig, it); bindZRow(body);
-    document.getElementById("pEditChart").onclick = () => openChartModal(it);
-    document.getElementById("pChartBg").onclick = () => { pushHistory(); it.whiteBg = it.whiteBg === false; commitChange(); };
-    document.getElementById("pChartBorder").onclick = () => { pushHistory(); it.cardBorder = it.cardBorder === false; commitChange(); };
-    document.getElementById("pDup").onclick = () => duplicateSelected(true);
-    document.getElementById("pDel").onclick = deleteSelected;
+    body.innerHTML = hdr + `
+      <div class="sec">
+        <div class="sec-hd"><span>纯矢量数据图表</span></div>
+        <button type="button" class="btn-sm active btn-full" id="btnReEditChart">编辑数据 / 切换图表类型</button>
+        <div class="row">
+          <button type="button" class="btn-sm ${it.whiteBg !== false ? "active" : ""}" id="btnChartBg" style="flex:1;">白底卡片</button>
+          <button type="button" class="btn-sm ${it.cardBorder !== false ? "active" : ""}" id="btnChartBd" style="flex:1;">细边框</button>
+        </div>
+      </div>
+      ${renderEffectPicker(it.effect)}
+      <div class="sec"><div class="sec-hd"><span>层级与操作</span></div>${renderZRow()}
+        <div class="row"><button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button><button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button></div>
+      </div>`;
+    bindCommonHeader(); bindZRow(body);
+    document.getElementById("btnReEditChart").onclick = () => openChartModal(it);
+    document.getElementById("btnChartBg").onclick = () => { pushHistory(); it.whiteBg = it.whiteBg === false; commitChange(); };
+    document.getElementById("btnChartBd").onclick = () => { pushHistory(); it.cardBorder = it.cardBorder === false; commitChange(); };
+    body.querySelectorAll("[data-eff]").forEach((b) => b.onclick = () => { pushHistory(); it.effect = b.dataset.eff; commitChange(); });
+    document.getElementById("btnDup").onclick = () => duplicateSelected(true);
+    document.getElementById("btnDel").onclick = deleteSelected;
     return;
   }
 
-  // --- C1: RICH TEXTBOX (Independent Text Color + Box Fill + Box Stroke) ---
+  // --- C1: FULL CUSTOMIZABLE TEXTBOX & WORDART ---
   if (it.kind === "text") {
-    const target = it.isAdded ? it : bc;
-    const val = it.isAdded ? it.text : (bc.textEdit != null ? bc.textEdit : (it.origText || it.label));
-    const ff = target.fontFamily || FONT_FAMILIES[0].id;
-    const col = target.colorHex || (it.isAdded ? "#0F172A" : "");
-    const bOn = it.isAdded ? Boolean(it.bold) : Boolean(bc.boldToggle);
-    const iOn = it.isAdded ? Boolean(it.italic) : Boolean(bc.italicToggle);
-    const uOn = it.isAdded ? Boolean(it.underline) : Boolean(bc.underlineToggle);
-    const hOn = Boolean(target.whiteHalo);
-    const boxOn = Boolean(target.boxFill || target.boxStroke);
-    const rot = target.rotate || 0;
+    const curTxt = it.isAdded ? (it.text || "") : (bc.textEdit ?? it.text ?? "");
+    const curFont = (it.isAdded ? it.fontFamily : bc.fontFamily) || FONT_FAMILIES[0].id;
+    const isB = Boolean(it.isAdded ? it.bold : bc.boldToggle);
+    const isI = Boolean(it.isAdded ? it.italic : bc.italicToggle);
+    const isU = Boolean(it.isAdded ? it.underline : bc.underlineToggle);
+    const isS = Boolean(it.isAdded ? it.strike : false);
+    const isVert = Boolean(it.isAdded && it.vertical);
+    const curAlign = (it.isAdded ? it.textAlign : bc.textAlign) || "middle";
+    const curValign = it.isAdded ? (it.valign || "middle") : "middle";
+    const curCol = (it.isAdded ? it.colorHex : bc.colorHex) || "";
+    const curBoxFill = (it.isAdded ? it.boxFill : bc.boxFill) || "";
+    const curBoxStroke = (it.isAdded ? it.boxStroke : bc.boxStroke) || "";
 
     body.innerHTML = hdr + `
       <div class="sec">
-        <div class="sec-hd"><span>文本内容</span><span class="sec-sub">双击画布直改</span></div>
-        <textarea class="in-area" id="pText" style="min-height:50px;">${escAttr(val)}</textarea>
+        <div class="sec-hd"><span>文本内容</span><span class="sec-sub">回车可换行</span></div>
+        <textarea class="in-area" id="propText">${escAttr(curTxt)}</textarea>
       </div>
       <div class="sec">
-        <div class="sec-hd"><span>字体与排版</span></div>
-        <select class="in-sel" id="pFont" aria-label="选择字体">${FONT_FAMILIES.map((f) => `<option value="${escAttr(f.id)}" ${ff === f.id ? "selected" : ""}>${f.name}</option>`).join("")}</select>
+        <div class="sec-hd"><span>字体与段落排版</span></div>
+        <select class="in-sel" id="propFont">${FONT_FAMILIES.map((f) => `<option value="${escAttr(f.id)}" ${curFont === f.id ? "selected" : ""}>${escAttr(f.name)}</option>`).join("")}</select>
         <div class="row">
-          <button type="button" class="btn-sm" id="pFsDn" style="flex:1;">A−</button>
-          <button type="button" class="btn-sm" id="pFsUp" style="flex:1;">A+</button>
-          <button type="button" class="btn-sm ${bOn ? "active" : ""}" id="pBold" style="flex:0.8;" aria-label="加粗"><b>B</b></button>
-          <button type="button" class="btn-sm ${iOn ? "active" : ""}" id="pItalic" style="flex:0.8;" aria-label="斜体"><i>I</i></button>
-          <button type="button" class="btn-sm ${uOn ? "active" : ""}" id="pUnder" style="flex:0.8;" aria-label="下划线"><u>U</u></button>
+          <button type="button" class="btn-sm" id="btnFDec" style="flex:1;">A−</button>
+          <button type="button" class="btn-sm" id="btnFInc" style="flex:1;">A+</button>
+          <button type="button" class="btn-sm ${isB ? "active" : ""}" id="btnFB"><b>B</b></button>
+          <button type="button" class="btn-sm ${isI ? "active" : ""}" id="btnFI"><i>I</i></button>
+          <button type="button" class="btn-sm ${isU ? "active" : ""}" id="btnFU"><u>U</u></button>
+          ${it.isAdded ? `<button type="button" class="btn-sm ${isS ? "active" : ""}" id="btnFS"><s>S</s></button>` : ""}
         </div>
-        <div class="seg"><button type="button" data-ta="start">左对齐</button><button type="button" data-ta="middle">居中</button><button type="button" data-ta="end">右对齐</button></div>
+        <div class="seg">
+          <button type="button" class="${curAlign === "start" ? "active" : ""}" data-ta="start">左对齐</button>
+          <button type="button" class="${curAlign === "middle" ? "active" : ""}" data-ta="middle">居中</button>
+          <button type="button" class="${curAlign === "end" ? "active" : ""}" data-ta="end">右对齐</button>
+        </div>
+        ${it.isAdded ? `
+          <div class="row">
+            <button type="button" class="btn-sm ${!isVert ? "active" : ""}" id="btnTxtHoriz" style="flex:1;">横排文字</button>
+            <button type="button" class="btn-sm ${isVert ? "active" : ""}" id="btnTxtVert" style="flex:1;">竖排文字</button>
+          </div>
+          <div class="seg">
+            <button type="button" class="${curValign === "top" ? "active" : ""}" data-tva="top">顶对齐</button>
+            <button type="button" class="${curValign === "middle" ? "active" : ""}" data-tva="middle">垂直居中</button>
+            <button type="button" class="${curValign === "bottom" ? "active" : ""}" data-tva="bottom">底对齐</button>
+          </div>
+          <div class="slider-row"><label>行距</label><input type="range" id="slLineH" min="10" max="24" value="${Math.round((it.lineHeight || 1.38) * 10)}"/><span class="val">${(it.lineHeight || 1.38).toFixed(1)}</span></div>
+          <div class="slider-row"><label>字距</label><input type="range" id="slLetterS" min="-1" max="10" value="${Math.round(it.letterSpacing || 0)}"/><span class="val">${Math.round(it.letterSpacing || 0)}px</span></div>
+        ` : ""}
       </div>
       <div class="sec">
-        <div class="sec-hd"><span>文字与底框颜色</span></div>
-        ${renderColorChipHtml("pTextColorBtn", col, "文字颜色")}
+        <div class="sec-hd"><span>文字颜色与艺术字描边</span></div>
+        ${renderColorChipHtml("btnTxtColor", curCol, "文字颜色")}
+        ${it.isAdded ? `
+          ${renderColorChipHtml("btnTxtGrad2", it.wordArtFill2 || "", "渐变第二色（艺术字）")}
+          ${renderColorChipHtml("btnTxtStroke", it.textStrokeHex || "", "文字描边色")}
+        ` : ""}
         <div class="row">
-          <button type="button" class="btn-sm ${hOn ? "active" : ""}" id="pHalo" style="flex:1;">挡线白底</button>
-          <button type="button" class="btn-sm ${boxOn ? "active" : ""}" id="pBoxToggle" style="flex:1;">文本框底框</button>
+          <button type="button" class="btn-sm ${(it.isAdded ? it.whiteHalo : bc.whiteHalo) ? "active" : ""}" id="btnHalo" style="flex:1;">挡线白底</button>
+          <button type="button" class="btn-sm ${curBoxFill || curBoxStroke ? "active" : ""}" id="btnTxtBox" style="flex:1;">${curBoxFill || curBoxStroke ? "关闭底框" : "开启底框"}</button>
         </div>
-        ${boxOn ? `${renderColorChipHtml("pBoxFillBtn", target.boxFill || "#FFFFFF", "底框填充")}${renderColorChipHtml("pBoxStrokeBtn", target.boxStroke || "", "底框描边")}` : ""}
       </div>
       <div class="sec">
-        <div class="sec-hd"><span>方向与层级</span></div>
-        <div class="seg"><button type="button" data-rot="-90" class="${rot === -90 ? "active" : ""}">-90°</button><button type="button" data-rot="0" class="${rot === 0 ? "active" : ""}">水平</button><button type="button" data-rot="90" class="${rot === 90 ? "active" : ""}">+90°</button></div>
+        <div class="sec-hd"><span>自定义文本框外观</span></div>
+        ${renderColorChipHtml("btnBoxFill", curBoxFill, "底框填充色")}
+        ${renderColorChipHtml("btnBoxStroke", curBoxStroke, "边框轮廓色")}
+        ${it.isAdded ? `
+          <div class="grid-2">
+            <label class="num-field"><span>宽</span><input type="number" class="in-num" id="tbW" value="${Math.round(it.w ?? it.width ?? 160)}"/></label>
+            <label class="num-field"><span>高</span><input type="number" class="in-num" id="tbH" value="${Math.round(it.h ?? it.height ?? 42)}"/></label>
+          </div>
+          <div class="slider-row"><label>圆角</label><input type="range" id="slTbRx" min="0" max="28" value="${Math.round(it.rx ?? 5)}"/><span class="val">${Math.round(it.rx ?? 5)}px</span></div>
+          <div class="slider-row"><label>边距</label><input type="range" id="slTbPad" min="0" max="24" value="${Math.round(it.padX ?? 10)}"/><span class="val">${Math.round(it.padX ?? 10)}px</span></div>
+          <div class="slider-row"><label>框宽</label><input type="range" id="slTbBw" min="0" max="6" step="0.5" value="${it.borderWidth ?? 1.2}"/><span class="val">${it.borderWidth ?? 1.2}px</span></div>
+          <div class="filter-pills">${DASH_OPTIONS.map((d) => `<button type="button" class="f-pill ${(it.borderDash || "none") === d.id ? "active" : ""}" data-tbdash="${d.id}">${d.name}</button>`).join("")}</div>
+        ` : ""}
+      </div>
+      ${it.isAdded ? renderEffectPicker(it.effect) : ""}
+      <div class="sec">
+        <div class="sec-hd"><span>层级与操作</span></div>
         ${renderZRow()}
-        <div class="row"><button type="button" class="btn-sm" id="pDup" style="flex:1;">复制</button><button type="button" class="btn-sm danger" id="pDel" style="flex:1;">删除</button></div>
+        <div class="row">
+          <button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button>
+          <button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button>
+        </div>
       </div>`;
-    bindHdrActions(fig, it); bindZRow(body);
-    const pt = document.getElementById("pText"); bindImeGuard(pt);
-    pt.oninput = (e) => {
-      if (!e.target._hp) { pushHistory(); e.target._hp = true; }
-      if (it.isAdded) { it.text = e.target.value; it.label = e.target.value.slice(0, 16) || "文本框"; } else bc.textEdit = e.target.value;
-      commitChange(true);
-    };
-    document.getElementById("pFont").onchange = (e) => { pushHistory(); target.fontFamily = e.target.value; commitChange(); };
-    document.getElementById("pFsDn").onclick = () => { pushHistory(); if (it.isAdded) it.fontSize = Math.max(8, (it.fontSize || 13) - 1); else bc.fontDelta = (bc.fontDelta || 0) - 1; commitChange(); };
-    document.getElementById("pFsUp").onclick = () => { pushHistory(); if (it.isAdded) it.fontSize = Math.min(44, (it.fontSize || 13) + 1); else bc.fontDelta = (bc.fontDelta || 0) + 1; commitChange(); };
-    document.getElementById("pBold").onclick = () => { pushHistory(); if (it.isAdded) it.bold = !it.bold; else bc.boldToggle = !bc.boldToggle; commitChange(); };
-    document.getElementById("pItalic").onclick = () => { pushHistory(); if (it.isAdded) it.italic = !it.italic; else bc.italicToggle = !bc.italicToggle; commitChange(); };
-    document.getElementById("pUnder").onclick = () => { pushHistory(); if (it.isAdded) it.underline = !it.underline; else bc.underlineToggle = !bc.underlineToggle; commitChange(); };
-    document.getElementById("pHalo").onclick = () => { pushHistory(); target.whiteHalo = !target.whiteHalo; commitChange(); };
-    document.getElementById("pBoxToggle").onclick = () => {
+
+    bindCommonHeader(); bindZRow(body);
+    const ta = document.getElementById("propText");
+    bindImeGuard(ta);
+    ta.addEventListener("input", () => { if (it.isAdded) it.text = ta.value; else bc.textEdit = ta.value; commitChange(false); });
+    ta.addEventListener("change", () => commitChange(true));
+    document.getElementById("propFont").onchange = (e) => { pushHistory(); if (it.isAdded) it.fontFamily = e.target.value; else bc.fontFamily = e.target.value; commitChange(); };
+    document.getElementById("btnFDec").onclick = () => { pushHistory(); if (it.isAdded) it.fontSize = Math.max(8, (it.fontSize || 13) - 1); else bc.fontDelta = Math.max(-8, (bc.fontDelta || 0) - 1); commitChange(); };
+    document.getElementById("btnFInc").onclick = () => { pushHistory(); if (it.isAdded) it.fontSize = Math.min(54, (it.fontSize || 13) + 1); else bc.fontDelta = Math.min(24, (bc.fontDelta || 0) + 1); commitChange(); };
+    document.getElementById("btnFB").onclick = () => { pushHistory(); if (it.isAdded) it.bold = !it.bold; else bc.boldToggle = !bc.boldToggle; commitChange(); };
+    document.getElementById("btnFI").onclick = () => { pushHistory(); if (it.isAdded) it.italic = !it.italic; else bc.italicToggle = !bc.italicToggle; commitChange(); };
+    document.getElementById("btnFU").onclick = () => { pushHistory(); if (it.isAdded) it.underline = !it.underline; else bc.underlineToggle = !bc.underlineToggle; commitChange(); };
+    document.getElementById("btnFS")?.addEventListener("click", () => { pushHistory(); it.strike = !it.strike; commitChange(); });
+    body.querySelectorAll("[data-ta]").forEach((b) => b.onclick = () => { pushHistory(); if (it.isAdded) it.textAlign = b.dataset.ta; else bc.textAlign = b.dataset.ta; commitChange(); });
+    body.querySelectorAll("[data-tva]").forEach((b) => b.onclick = () => { pushHistory(); it.valign = b.dataset.tva; commitChange(); });
+    document.getElementById("btnTxtHoriz")?.addEventListener("click", () => { pushHistory(); it.vertical = false; commitChange(); });
+    document.getElementById("btnTxtVert")?.addEventListener("click", () => { pushHistory(); it.vertical = true; const ow = it.w ?? it.width ?? 160, oh = it.h ?? it.height ?? 42; if (ow > oh) { it.w = Math.max(34, oh); it.h = Math.max(120, ow); } commitChange(); });
+    document.getElementById("slLineH")?.addEventListener("input", (e) => { it.lineHeight = Number(e.target.value) / 10; commitChange(false); });
+    document.getElementById("slLetterS")?.addEventListener("input", (e) => { it.letterSpacing = Number(e.target.value); commitChange(false); });
+    document.getElementById("tbW")?.addEventListener("change", (e) => { pushHistory(); it.w = Math.max(24, Number(e.target.value) || 120); it.width = it.w; commitChange(); });
+    document.getElementById("tbH")?.addEventListener("change", (e) => { pushHistory(); it.h = Math.max(22, Number(e.target.value) || 40); it.height = it.h; commitChange(); });
+    document.getElementById("slTbRx")?.addEventListener("input", (e) => { it.rx = Number(e.target.value); commitChange(false); });
+    document.getElementById("slTbPad")?.addEventListener("input", (e) => { it.padX = Number(e.target.value); it.padY = Math.max(2, Math.round(it.padX * 0.7)); commitChange(false); });
+    document.getElementById("slTbBw")?.addEventListener("input", (e) => { it.borderWidth = Number(e.target.value); commitChange(false); });
+    body.querySelectorAll("[data-tbdash]").forEach((b) => b.onclick = () => { pushHistory(); it.borderDash = b.dataset.tbdash; commitChange(); });
+    body.querySelectorAll("[data-eff]").forEach((b) => b.onclick = () => { pushHistory(); it.effect = b.dataset.eff; commitChange(); });
+
+    document.getElementById("btnTxtColor").onclick = (e) => openColorStudio(e.currentTarget, {
+      title: "文字颜色", hex: curCol || "#0F172A", allowNone: true,
+      onApply: (hex) => { pushHistory(); if (it.isAdded) it.colorHex = hex; else bc.colorHex = hex; commitChange(); },
+    });
+    document.getElementById("btnTxtGrad2")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
+      title: "艺术字渐变第二色", hex: it.wordArtFill2 || "#3B82F6", allowNone: true,
+      onApply: (hex) => { pushHistory(); it.wordArtFill2 = hex; commitChange(); },
+    }));
+    document.getElementById("btnTxtStroke")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
+      title: "文字描边色", hex: it.textStrokeHex || "#FFFFFF", allowNone: true,
+      onApply: (hex) => { pushHistory(); it.textStrokeHex = hex; if (hex && !it.textStrokeWidth) it.textStrokeWidth = 1.8; commitChange(); },
+    }));
+    document.getElementById("btnBoxFill").onclick = (e) => openColorStudio(e.currentTarget, {
+      title: "文本框底色填充", hex: curBoxFill || "#FFFFFF", allowNone: true,
+      onApply: (hex) => { pushHistory(); if (it.isAdded) it.boxFill = hex; else bc.boxFill = hex; commitChange(); },
+    });
+    document.getElementById("btnBoxStroke").onclick = (e) => openColorStudio(e.currentTarget, {
+      title: "文本框边框色", hex: curBoxStroke || "#1E56C5", allowNone: true,
+      onApply: (hex) => { pushHistory(); if (it.isAdded) it.boxStroke = hex; else bc.boxStroke = hex; commitChange(); },
+    });
+    document.getElementById("btnHalo").onclick = () => { pushHistory(); if (it.isAdded) it.whiteHalo = !it.whiteHalo; else bc.whiteHalo = !bc.whiteHalo; commitChange(); };
+    document.getElementById("btnTxtBox").onclick = () => {
       pushHistory();
-      if (target.boxFill || target.boxStroke) { target.boxFill = ""; target.boxStroke = ""; }
-      else { target.boxFill = "#FFFFFF"; target.boxStroke = "#94A3B8"; }
+      const on = !(curBoxFill || curBoxStroke);
+      if (it.isAdded) { it.boxFill = on ? "#ffffff" : ""; it.boxStroke = on ? "#94a3b8" : ""; }
+      else { bc.boxFill = on ? "#ffffff" : ""; bc.boxStroke = on ? "#94a3b8" : ""; }
       commitChange();
     };
-    document.getElementById("pTextColorBtn").onclick = (e) => openColorStudio(e.currentTarget, {
-      title: "文字颜色", hex: col || "#0F172A", allowNone: !it.isAdded,
-      onApply: (hex) => { pushHistory(); target.colorHex = hex || (it.isAdded ? "#0F172A" : ""); commitChange(); },
-    });
-    document.getElementById("pBoxFillBtn")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
-      title: "底框填充色", hex: target.boxFill || "#FFFFFF", allowNone: true,
-      onApply: (hex) => { pushHistory(); target.boxFill = hex; commitChange(); },
-    }));
-    document.getElementById("pBoxStrokeBtn")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
-      title: "底框描边色", hex: target.boxStroke || "#94A3B8", allowNone: true,
-      onApply: (hex) => { pushHistory(); target.boxStroke = hex; commitChange(); },
-    }));
-    body.querySelectorAll("[data-ta]").forEach((b) => b.onclick = () => { pushHistory(); target.textAlign = b.dataset.ta; commitChange(); });
-    body.querySelectorAll("[data-rot]").forEach((b) => b.onclick = () => { pushHistory(); target.rotate = Number(b.dataset.rot); commitChange(); });
-    document.getElementById("pDup").onclick = () => duplicateSelected(true);
-    document.getElementById("pDel").onclick = deleteSelected;
+    document.getElementById("btnDup").onclick = () => duplicateSelected(true);
+    document.getElementById("btnDel").onclick = deleteSelected;
     return;
   }
 
-  // --- C2: CONNECTOR / ARROW ---
-  if (it.kind === "connector" && it.addType !== "raw_svg") {
-    const target = it.isAdded ? it : bc;
-    const dash = target.strokeDash || "none";
-    const lw = target.strokeWidth || (it.isAdded ? 2 : 1.8);
-    const col = target.colorHex || (it.isAdded ? "#2563EB" : "");
-    const sm = target.startMarker || (it.isAdded ? "none" : "keep");
-    const em = target.endMarker || (it.isAdded ? "arrow" : "keep");
-
+  // --- C2: CONNECTOR ---
+  if (it.addType === "connector") {
     body.innerHTML = hdr + `
-      ${it.isAdded ? `<div class="sec"><div class="sec-hd"><span>连线形态</span></div><select class="in-sel" id="pConnStyle" aria-label="选择连线形态">${CONNECTOR_STYLES.map((c) => `<option value="${c.id}" ${it.connStyle === c.id ? "selected" : ""}>${c.name}</option>`).join("")}</select></div>` : ""}
       <div class="sec">
-        <div class="sec-hd"><span>线条颜色与粗细</span></div>
-        ${renderColorChipHtml("pConnColorBtn", col, "线条颜色")}
-        <div class="seg">${DASH_OPTIONS.map((d) => `<button type="button" data-dash="${d.id}" class="${dash === d.id ? "active" : ""}">${d.name}</button>`).join("")}</div>
-        <div class="slider-row"><label for="pLw">线宽</label><input type="range" id="pLw" min="0.5" max="6" step="0.2" value="${lw}"/><span class="val">${Number(lw).toFixed(1)}px</span></div>
+        <div class="sec-hd"><span>线条与箭头颜色</span></div>
+        ${renderColorChipHtml("btnConnCol", it.colorHex || "#1E56C5", "线条颜色")}
+        <div class="slider-row"><label>线宽</label><input type="range" id="slCsw" min="1" max="8" step="0.5" value="${it.strokeWidth || 1.8}"/><span class="val">${it.strokeWidth || 1.8}px</span></div>
+        <div class="filter-pills">${DASH_OPTIONS.map((d) => `<button type="button" class="f-pill ${(it.strokeDash || "none") === d.id ? "active" : ""}" data-cdash="${d.id}">${d.name}</button>`).join("")}</div>
       </div>
       <div class="sec">
-        <div class="sec-hd"><span>起止箭头端点</span></div>
+        <div class="sec-hd"><span>起止端点箭头</span></div>
         <div class="grid-2">
-          <div><div class="sec-sub" style="margin-bottom:3px;">起点</div><select class="in-sel" id="pStartMk" aria-label="起点">${MARKER_OPTIONS.map((m) => `<option value="${m.id}" ${sm === m.id ? "selected" : ""}>${m.name}</option>`).join("")}</select></div>
-          <div><div class="sec-sub" style="margin-bottom:3px;">终点</div><select class="in-sel" id="pEndMk" aria-label="终点">${MARKER_OPTIONS.map((m) => `<option value="${m.id}" ${em === m.id ? "selected" : ""}>${m.name}</option>`).join("")}</select></div>
+          <select class="in-sel" id="selStartM">${MARKER_OPTIONS.map((m) => `<option value="${m.id}" ${(it.startMarker || "none") === m.id ? "selected" : ""}>起: ${m.name}</option>`).join("")}</select>
+          <select class="in-sel" id="selEndM">${MARKER_OPTIONS.map((m) => `<option value="${m.id}" ${(it.endMarker || "arrow") === m.id ? "selected" : ""}>终: ${m.name}</option>`).join("")}</select>
         </div>
       </div>
       <div class="sec"><div class="sec-hd"><span>层级与操作</span></div>${renderZRow()}
-        <div class="row">${it.isAdded ? `<button type="button" class="btn-sm" id="pDup" style="flex:1;">复制</button>` : ""}<button type="button" class="btn-sm danger" id="pDel" style="flex:1;">删除</button></div>
+        <div class="row"><button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button><button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button></div>
       </div>`;
-    bindHdrActions(fig, it); bindZRow(body);
-    document.getElementById("pConnStyle")?.addEventListener("change", (e) => { pushHistory(); it.connStyle = e.target.value; commitChange(); });
-    document.getElementById("pConnColorBtn").onclick = (e) => openColorStudio(e.currentTarget, {
-      title: "连线颜色", hex: col || "#2563EB",
-      onApply: (hex) => { pushHistory(); target.colorHex = hex || "#2563EB"; commitChange(); },
+    bindCommonHeader(); bindZRow(body);
+    document.getElementById("btnConnCol").onclick = (e) => openColorStudio(e.currentTarget, {
+      title: "连线颜色", hex: it.colorHex || "#1E56C5",
+      onApply: (hex) => { pushHistory(); it.colorHex = hex || "#1E56C5"; commitChange(); },
     });
-    body.querySelectorAll("[data-dash]").forEach((b) => b.onclick = () => { pushHistory(); target.strokeDash = b.dataset.dash; commitChange(); });
-    document.getElementById("pLw").oninput = (e) => { if (!e.target._hp) { pushHistory(); e.target._hp = true; } target.strokeWidth = parseFloat(e.target.value); e.target.nextElementSibling.textContent = `${target.strokeWidth.toFixed(1)}px`; commitChange(true); };
-    document.getElementById("pStartMk").onchange = (e) => { pushHistory(); target.startMarker = e.target.value; commitChange(); };
-    document.getElementById("pEndMk").onchange = (e) => { pushHistory(); target.endMarker = e.target.value; commitChange(); };
-    document.getElementById("pDup")?.addEventListener("click", () => duplicateSelected(true));
-    document.getElementById("pDel").onclick = deleteSelected;
+    document.getElementById("slCsw").oninput = (e) => { it.strokeWidth = Number(e.target.value); commitChange(false); };
+    body.querySelectorAll("[data-cdash]").forEach((b) => b.onclick = () => { pushHistory(); it.strokeDash = b.dataset.cdash; commitChange(); });
+    document.getElementById("selStartM").onchange = (e) => { pushHistory(); it.startMarker = e.target.value; commitChange(); };
+    document.getElementById("selEndM").onchange = (e) => { pushHistory(); it.endMarker = e.target.value; commitChange(); };
+    document.getElementById("btnDup").onclick = () => duplicateSelected(true);
+    document.getElementById("btnDel").onclick = deleteSelected;
     return;
   }
 
-  // --- C3: SHAPE OR ORIGINAL PLATE (Independent Fill, Dual-Color Multi-Angle Gradient, Independent Stroke, Inner Text) ---
-  if (it.addType === "shape" || it.kind === "plate") {
-    const target = it.isAdded ? it : bc;
-    const fillHex = it.isAdded ? (it.fillHex || "#2563EB") : (bc.colorHex || "");
-    const fillHex2 = target.fillHex2 || "#0F766E";
-    const fillMode = target.fillMode || (target.gradient ? "gradient" : ((target.fillOpacity ?? 0.14) <= 0.005 ? "none" : "solid"));
-    const gradAng = target.gradAngle ?? 90;
-    const fOp = Math.round((target.fillOpacity ?? (it.isAdded ? 0.14 : 0.24)) * 100);
-    const strokeHex = target.strokeHex || (it.isAdded ? "#2563EB" : (bc.colorHex || ""));
-    const strokeOff = target.strokeMode === "none";
-    const sw = target.strokeWidth || 1.6;
-    const rx = target.rx ?? (it.isAdded ? 8 : 6);
-    const dash = target.strokeDash || "none";
-    const canExp = !it.isAdded && !locked && canExplodeBlock(it.id);
-
-    body.innerHTML = hdr + `
-      <div class="sec">
-        <div class="sec-hd"><span>${it.isAdded ? "形状样式" : "底框风格"}</span></div>
-        ${it.isAdded
-          ? `<select class="in-sel" id="pShpType" aria-label="切换形状">${SHAPES_CATALOG.map((s) => `<option value="${s.id}" ${it.shapeType === s.id ? "selected" : ""}>${s.name}</option>`).join("")}</select>`
-          : `<div class="grid-2">${PLATE_STYLES.map((ps) => `<button type="button" class="btn-sm ${(bc.styleId || "keep") === ps.id ? "active" : ""}" data-ps="${ps.id}">${ps.name}</button>`).join("")}</div>`}
-      </div>
-      <div class="sec">
-        <div class="sec-hd"><span>填充（支持纯色与双色渐变）</span></div>
-        <div class="seg">
-          <button type="button" data-fmode="none" class="${fillMode === "none" ? "active" : ""}">无填充</button>
-          <button type="button" data-fmode="solid" class="${fillMode === "solid" ? "active" : ""}">纯色</button>
-          <button type="button" data-fmode="gradient" class="${fillMode === "gradient" ? "active" : ""}">双色渐变</button>
-        </div>
-        ${fillMode !== "none" ? `
-          ${renderColorChipHtml("pFill1Btn", fillHex, fillMode === "gradient" ? "起点色" : "填充色", { alpha: fOp / 100 })}
-          ${fillMode === "gradient" ? `
-            <div class="row">
-              <div style="flex:1;">${renderColorChipHtml("pFill2Btn", fillHex2, "终点色")}</div>
-              <button type="button" class="btn-sm btn-xs" id="pSwapGrad" aria-label="互换渐变方向">⇄</button>
-            </div>
-            <div class="seg">${[[0, "0°"], [45, "45°"], [90, "90°"], [135, "135°"], ["radial", "径向"]].map(([v, lb]) => `<button type="button" data-gang="${v}" class="${String(gradAng) === String(v) ? "active" : ""}">${lb}</button>`).join("")}</div>
-          ` : ""}
-          <div class="slider-row"><label for="pOp">不透明</label><input type="range" id="pOp" min="0" max="100" step="5" value="${fOp}"/><span class="val">${fOp}%</span></div>
-        ` : ""}
-      </div>
-      <div class="sec">
-        <div class="sec-hd"><span>线条与边框（独立于填充）</span><button type="button" class="btn-sm btn-xs ${strokeOff ? "active" : ""}" id="pNoStroke">无描边</button></div>
-        ${!strokeOff ? `
-          ${renderColorChipHtml("pStrokeBtn", strokeHex, "描边颜色")}
-          <div class="slider-row"><label for="pSw">线宽</label><input type="range" id="pSw" min="0.5" max="6" step="0.2" value="${sw}"/><span class="val">${Number(sw).toFixed(1)}px</span></div>
-          <div class="seg">${DASH_OPTIONS.slice(0, 4).map((d) => `<button type="button" data-dash="${d.id}" class="${dash === d.id ? "active" : ""}">${d.name}</button>`).join("")}</div>
-        ` : ""}
-        <div class="slider-row"><label for="pRx">圆角</label><input type="range" id="pRx" min="0" max="24" step="2" value="${rx}"/><span class="val">${rx}px</span></div>
-      </div>
-      ${it.isAdded ? `<div class="sec">
-        <div class="sec-hd"><span>形状内文字与尺寸</span><span class="sec-sub">双击形状直改</span></div>
-        <input type="text" class="in-text" id="pShapeTxt" value="${escAttr(it.innerText || "")}" placeholder="在形状中央显示文字..."/>
-        ${it.innerText ? renderColorChipHtml("pShapeTxtCol", it.textColor || "#0F172A", "文字颜色") : ""}
-        <div class="grid-2">
-          <div class="num-field"><span>W</span><input type="number" class="in-num" id="pW" value="${Math.round(it.w)}" aria-label="宽度"/></div>
-          <div class="num-field"><span>H</span><input type="number" class="in-num" id="pH" value="${Math.round(it.h)}" aria-label="高度"/></div>
-        </div>
-      </div>` : ""}
-      <div class="sec">
-        <div class="sec-hd"><span>层级顺序</span></div>
-        ${renderZRow()}
-        ${canExp ? `<button type="button" class="btn-sm ai btn-full" id="pExplode">打散为独立小零件</button>` : ""}
-        <div class="row">${it.isAdded ? `<button type="button" class="btn-sm" id="pDup" style="flex:1;">复制</button>` : ""}<button type="button" class="btn-sm danger" id="pDel" style="flex:1;">删除</button></div>
-      </div>`;
-    bindHdrActions(fig, it); bindZRow(body);
-    document.getElementById("pShpType")?.addEventListener("change", (e) => { pushHistory(); it.shapeType = e.target.value; commitChange(); });
-    body.querySelectorAll("[data-ps]").forEach((b) => b.onclick = () => { pushHistory(); bc.styleId = b.dataset.ps; commitChange(); });
-    body.querySelectorAll("[data-fmode]").forEach((b) => b.onclick = () => {
-      pushHistory();
-      target.fillMode = b.dataset.fmode;
-      target.gradient = b.dataset.fmode === "gradient";
-      if (b.dataset.fmode !== "none" && (target.fillOpacity ?? 0) <= 0.01) target.fillOpacity = 0.2;
-      if (b.dataset.fmode === "gradient" && !target.fillHex2) target.fillHex2 = "#0F766E";
-      commitChange();
-    });
-    document.getElementById("pFill1Btn")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
-      title: fillMode === "gradient" ? "渐变起点色" : "填充颜色", hex: fillHex || "#2563EB", allowAlpha: true, alpha: fOp / 100,
-      onLive: (hex, a) => { if (it.isAdded) it.fillHex = hex; else bc.colorHex = hex; target.fillOpacity = a; commitChange(true); },
-      onApply: (hex, a) => { pushHistory(); if (it.isAdded) it.fillHex = hex; else bc.colorHex = hex; target.fillOpacity = a; commitChange(); },
-    }));
-    document.getElementById("pFill2Btn")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
-      title: "渐变终点色", hex: fillHex2,
-      onApply: (hex) => { pushHistory(); target.fillHex2 = hex; commitChange(); },
-    }));
-    document.getElementById("pSwapGrad")?.addEventListener("click", () => {
-      pushHistory();
-      const c1 = it.isAdded ? (it.fillHex || "#2563EB") : (bc.colorHex || "#2563EB");
-      const c2 = target.fillHex2 || "#0F766E";
-      if (it.isAdded) it.fillHex = c2; else bc.colorHex = c2;
-      target.fillHex2 = c1; commitChange();
-    });
-    body.querySelectorAll("[data-gang]").forEach((b) => b.onclick = () => { pushHistory(); target.gradAngle = b.dataset.gang === "radial" ? "radial" : Number(b.dataset.gang); commitChange(); });
-    document.getElementById("pOp")?.addEventListener("input", (e) => { if (!e.target._hp) { pushHistory(); e.target._hp = true; } target.fillOpacity = parseInt(e.target.value, 10) / 100; e.target.nextElementSibling.textContent = `${e.target.value}%`; commitChange(true); });
-    document.getElementById("pNoStroke").onclick = () => { pushHistory(); target.strokeMode = strokeOff ? "solid" : "none"; commitChange(); };
-    document.getElementById("pStrokeBtn")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
-      title: "边框描边色", hex: strokeHex || "#2563EB",
-      onApply: (hex) => { pushHistory(); target.strokeHex = hex; target.strokeMode = "solid"; commitChange(); },
-    }));
-    document.getElementById("pSw")?.addEventListener("input", (e) => { if (!e.target._hp) { pushHistory(); e.target._hp = true; } target.strokeWidth = parseFloat(e.target.value); e.target.nextElementSibling.textContent = `${target.strokeWidth.toFixed(1)}px`; commitChange(true); });
-    document.getElementById("pRx").oninput = (e) => { if (!e.target._hp) { pushHistory(); e.target._hp = true; } target.rx = parseInt(e.target.value, 10); e.target.nextElementSibling.textContent = `${target.rx}px`; commitChange(true); };
-    body.querySelectorAll("[data-dash]").forEach((b) => b.onclick = () => { pushHistory(); target.strokeDash = b.dataset.dash; commitChange(); });
-    const stx = document.getElementById("pShapeTxt");
-    if (stx) { bindImeGuard(stx); stx.oninput = (e) => { if (!e.target._hp) { pushHistory(); e.target._hp = true; } it.innerText = e.target.value; commitChange(true); }; }
-    document.getElementById("pShapeTxtCol")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
-      title: "形状文字颜色", hex: it.textColor || "#0F172A",
-      onApply: (hex) => { pushHistory(); it.textColor = hex; commitChange(); },
-    }));
-    const pw = document.getElementById("pW"), ph = document.getElementById("pH");
-    if (pw) pw.onchange = () => { pushHistory(); it.w = Math.max(12, Number(pw.value) || it.w); commitChange(); };
-    if (ph) ph.onchange = () => { pushHistory(); it.h = Math.max(12, Number(ph.value) || it.h); commitChange(); };
-    document.getElementById("pExplode")?.addEventListener("click", () => explodeSelectedBlock(it.id));
-    document.getElementById("pDup")?.addEventListener("click", () => duplicateSelected(true));
-    document.getElementById("pDel").onclick = deleteSelected;
-    return;
-  }
-
-  // --- C4: 3D / GRAPHIC / MICROPLOT / EXPLODED PART / AI REGION ---
-  const isRaw = it.addType === "raw_svg";
-  const cands = isRaw ? [] : getSlotCandidates(it);
-  const domNode = document.querySelector(`.svg-atom[data-bid="${it.id}"]`);
-  const hasImg = Boolean(domNode && domNode.querySelector("image"));
-  const scPct = Math.round((isRaw ? (it.scale || 1) : (bc ? bc.scale || 1 : 1)) * 100);
-  const opPct = Math.round((isRaw ? (it.opacity ?? 1) : (bc ? (bc.opacity ?? 1) : 1)) * 100);
-  const canExp = !it.isAdded && !it.isAiRegion && !locked && canExplodeBlock(it.id);
+  // --- C3: SHAPE / ICON / ORIGINAL BLOCK ---
+  const curFillMode = it.isAdded ? (it.fillMode || (it.gradient ? "gradient" : "solid")) : (bc?.fillMode || "solid");
+  const curFill1 = it.isAdded ? (it.fillHex || "#1E56C5") : (bc?.colorHex || "");
+  const curFill2 = it.isAdded ? (it.fillHex2 || "") : (bc?.fillHex2 || "");
+  const curOp = Math.round(((it.isAdded ? it.fillOpacity : bc?.fillOpacity) ?? 0.22) * 100);
+  const curStrokeMode = it.isAdded ? (it.strokeMode || "solid") : (bc?.strokeMode || "solid");
+  const curStrokeHex = it.isAdded ? (it.strokeHex || "#1E56C5") : (bc?.strokeHex || "");
+  const curSw = it.isAdded ? (it.strokeWidth ?? 1.6) : (bc?.strokeWidth ?? 0);
+  const canExp = !it.isAdded && !it.isAiRegion && canExplodeBlock(id);
 
   body.innerHTML = hdr + `
-    ${!it.isAiRegion ? `${!isRaw ? `<div class="sec">
-      <div class="sec-hd"><span>换图${cands.length ? `（${cands.length}）` : ""}</span><div class="row"><button type="button" class="btn-sm btn-xs" id="btnUpLocal">+ 传图</button>${bc && (bc.assetId || bc.customAssetUri) ? `<button type="button" class="btn-sm btn-xs" id="btnClrSwap">还原</button>` : ""}</div></div>
-      ${cands.length ? `<div class="swap-grid">${cands.map((c) => `<button type="button" class="swap-card ${bc && bc.assetId === c.id && !bc.customAssetUri ? "active" : ""}" data-aid="${escAttr(c.id)}" data-aname="${escAttr(c.aname)}"><div class="swap-thumb">${c.preview}</div><div class="swap-lbl">${escAttr(c.label)}</div></button>`).join("")}</div>` : ""}
-    </div>` : ""}
-    ${canExp ? `<div class="sec"><button type="button" class="btn-sm ai btn-full" id="pExplode">打散为独立小零件</button></div>` : ""}
+    ${it.isAdded && it.addType === "shape" ? `
+      <div class="sec">
+        <div class="sec-hd"><span>形状内嵌文字</span><span class="sec-sub">双击画布直改</span></div>
+        <input type="text" class="in-text" id="inShapeTxt" value="${escAttr(it.innerText || it.text || "")}" placeholder="在图形内部显示文字..."/>
+        ${renderColorChipHtml("btnShapeTxtCol", it.textColor || "#0F172A", "内嵌文字色")}
+      </div>` : ""}
     <div class="sec">
-      <div class="sec-hd"><span>大小与层级</span></div>
-      <div class="slider-row"><label for="pScale">缩放</label><input type="range" id="pScale" min="40" max="200" step="5" value="${scPct}"/><span class="val">${scPct}%</span></div>
-      <div class="slider-row"><label for="pOp">不透明</label><input type="range" id="pOp" min="20" max="100" step="5" value="${opPct}"/><span class="val">${opPct}%</span></div>
-      ${!isRaw ? `<button type="button" class="btn-sm ${bc && bc.flipX ? "active" : ""}" id="pFlip">水平翻转</button>` : ""}
-      ${renderZRow()}
+      <div class="sec-hd"><span>填充颜色</span></div>
+      <div class="seg">
+        <button type="button" class="${curFillMode === "none" ? "active" : ""}" data-fmode="none">无填充</button>
+        <button type="button" class="${curFillMode === "solid" ? "active" : ""}" data-fmode="solid">纯色</button>
+        <button type="button" class="${curFillMode === "gradient" ? "active" : ""}" data-fmode="gradient">双色渐变</button>
+      </div>
+      ${curFillMode !== "none" ? `
+        ${renderColorChipHtml("btnFill1", curFill1, curFillMode === "gradient" ? "起始色" : "填充色", `${curOp}%`)}
+        ${curFillMode === "gradient" ? `
+          ${renderColorChipHtml("btnFill2", curFill2 || "#FFFFFF", "结束色")}
+          <div class="filter-pills">
+            ${[[0, "横→"], [45, "斜↘"], [90, "竖↓"], [135, "斜↙"], ["radial", "径向"]].map(([a, nm]) => `<button type="button" class="f-pill ${String(it.isAdded ? (it.gradAngle ?? 90) : (bc?.gradAngle ?? 90)) === String(a) ? "active" : ""}" data-gang="${a}">${nm}</button>`).join("")}
+          </div>` : ""}
+        <div class="slider-row"><label>浓度</label><input type="range" id="slFillOp" min="4" max="100" value="${curOp}"/><span class="val">${curOp}%</span></div>
+      ` : ""}
     </div>
-    ${hasImg && !isRaw ? `<div class="sec"><div class="sec-hd"><span>图像调节</span></div>
-      <div class="seg"><button type="button" data-tone="orig" class="${bc.rasterTone === "orig" ? "active" : ""}">原图</button><button type="button" data-tone="bright" class="${bc.rasterTone === "bright" ? "active" : ""}">清透</button><button type="button" data-tone="clay" class="${bc.rasterTone === "clay" ? "active" : ""}">灰模</button><button type="button" data-tone="crisp" class="${bc.rasterTone === "crisp" ? "active" : ""}">锐利</button></div>
-      <button type="button" class="btn-sm" id="pKeyWhite">一键去白底</button>
-    </div>` : `<div class="sec"><div class="sec-hd"><span>独立填充与描边</span></div>
-      ${renderColorChipHtml("pVecFillBtn", (isRaw ? it.colorHex : bc?.colorHex) || "", "填充色")}
-      ${renderColorChipHtml("pVecStrokeBtn", (isRaw ? it.strokeHex : bc?.strokeHex) || "", "描边色")}
-    </div>`}` : ""}
-    <div class="sec"><div class="row"><button type="button" class="btn-sm ai" id="pAskAi" style="flex:1.2;">交给 AI</button><button type="button" class="btn-sm danger" id="pDel" style="flex:0.8;">删除</button></div></div>`;
+    <div class="sec">
+      <div class="sec-hd"><span>轮廓描边</span><button type="button" class="btn-sm btn-xs ${curStrokeMode === "none" ? "active" : ""}" id="btnNoStroke">${curStrokeMode === "none" ? "已去边" : "无描边"}</button></div>
+      ${curStrokeMode !== "none" ? `
+        ${renderColorChipHtml("btnStrokeCol", curStrokeHex, "描边颜色")}
+        <div class="slider-row"><label>粗细</label><input type="range" id="slSw" min="0.5" max="7" step="0.5" value="${curSw || 1.5}"/><span class="val">${curSw || 1.5}px</span></div>
+        <div class="filter-pills">${DASH_OPTIONS.map((d) => `<button type="button" class="f-pill ${(it.isAdded ? (it.strokeDash || "none") : (bc?.strokeDash || "none")) === d.id ? "active" : ""}" data-sdash="${d.id}">${d.name}</button>`).join("")}</div>
+      ` : ""}
+    </div>
+    ${it.isAdded ? renderEffectPicker(it.effect) : ""}
+    <div class="sec">
+      <div class="sec-hd"><span>层级与拆解</span></div>
+      ${renderZRow()}
+      ${canExp ? `<button type="button" class="btn-sm ai btn-full" id="btnExpParts">打散为独立可改小零件</button>` : ""}
+      <div class="row">
+        <button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button>
+        <button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button>
+      </div>
+    </div>`;
 
-  bindHdrActions(fig, it); bindZRow(body);
-  body.querySelectorAll("[data-aid]").forEach((c) => c.onclick = () => { pushHistory(); bc.assetId = c.dataset.aid; bc.assetName = c.dataset.aname; bc.customAssetUri = ""; commitChange(); });
-  document.getElementById("btnClrSwap")?.addEventListener("click", () => { pushHistory(); bc.assetId = ""; bc.assetName = ""; bc.customAssetUri = ""; commitChange(); });
-  document.getElementById("btnUpLocal")?.addEventListener("click", () => {
-    const inp = document.getElementById("assetUploadInput");
-    inp.value = "";
-    inp.onchange = (ev) => {
-      const f = ev.target.files?.[0];
-      if (!f) return;
-      const rd = new FileReader();
-      rd.onload = () => { pushHistory(); bc.customAssetUri = rd.result; bc.assetName = f.name; bc.assetId = ""; commitChange(); showToast(`已替换：${f.name}`); };
-      rd.readAsDataURL(f);
-    };
-    inp.click();
-  });
-  document.getElementById("pExplode")?.addEventListener("click", () => explodeSelectedBlock(it.id));
-  document.getElementById("pScale")?.addEventListener("input", (e) => { if (!e.target._hp) { pushHistory(); e.target._hp = true; } const v = parseInt(e.target.value, 10) / 100; if (isRaw) it.scale = v; else bc.scale = v; e.target.nextElementSibling.textContent = `${e.target.value}%`; commitChange(true); });
-  document.getElementById("pOp")?.addEventListener("input", (e) => { if (!e.target._hp) { pushHistory(); e.target._hp = true; } const v = parseInt(e.target.value, 10) / 100; if (isRaw) it.opacity = v; else bc.opacity = v; e.target.nextElementSibling.textContent = `${e.target.value}%`; commitChange(true); });
-  document.getElementById("pFlip")?.addEventListener("click", () => { pushHistory(); bc.flipX = !bc.flipX; commitChange(); });
-  body.querySelectorAll("[data-tone]").forEach((b) => b.onclick = () => { pushHistory(); bc.rasterTone = b.dataset.tone; commitChange(); });
-  document.getElementById("pKeyWhite")?.addEventListener("click", () => {
-    const im = domNode?.querySelector("image");
-    const u = im && (im.getAttribute("href") || im.getAttribute("xlink:href"));
-    if (!u) return;
-    keyWhiteDataUri(u, (clean) => { pushHistory(); bc.customAssetUri = clean; bc.assetName = `${it.label}_去白底`; commitChange(); showToast("已去白底"); });
-  });
-  document.getElementById("pVecFillBtn")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
-    title: "元素填充色", hex: (isRaw ? it.colorHex : bc?.colorHex) || "#2563EB", allowNone: true,
-    onApply: (hex) => { pushHistory(); if (isRaw) it.colorHex = hex; else { bc.colorHex = hex; bc.fillMode = hex ? "solid" : "none"; } commitChange(); },
+  bindCommonHeader(); bindZRow(body);
+  const stxt = document.getElementById("inShapeTxt");
+  if (stxt) {
+    bindImeGuard(stxt);
+    stxt.oninput = () => { it.innerText = stxt.value; it.text = stxt.value; commitChange(false); };
+    stxt.onchange = () => commitChange(true);
+  }
+  document.getElementById("btnShapeTxtCol")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
+    title: "图形内文字色", hex: it.textColor || "#0F172A",
+    onApply: (hex) => { pushHistory(); it.textColor = hex || "#0F172A"; commitChange(); },
   }));
-  document.getElementById("pVecStrokeBtn")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
-    title: "元素描边色", hex: (isRaw ? it.strokeHex : bc?.strokeHex) || "#2563EB", allowNone: true,
-    onApply: (hex) => { pushHistory(); if (isRaw) it.strokeHex = hex; else { bc.strokeHex = hex; bc.strokeMode = hex ? "solid" : "none"; } commitChange(); },
-  }));
-  document.getElementById("pAskAi").onclick = () => { _toggleAiDrawer(true); document.getElementById("aiPromptInput")?.focus(); };
-  document.getElementById("pDel").onclick = deleteSelected;
-}
-
-function bindHdrActions(fig, it) {
-  document.getElementById("btnTogLock")?.addEventListener("click", toggleLockSelected);
-  document.getElementById("btnResetOne")?.addEventListener("click", () => {
+  body.querySelectorAll("[data-fmode]").forEach((b) => b.onclick = () => {
     pushHistory();
-    delete getScene(fig.id).blocks[it.id];
+    if (it.isAdded) { it.fillMode = b.dataset.fmode; it.gradient = b.dataset.fmode === "gradient"; }
+    else if (bc) bc.fillMode = b.dataset.fmode;
     commitChange();
-    showToast("已还原原样");
   });
-}
-
-function bindZRow(container) {
-  container.querySelectorAll("[data-z]").forEach((b) => {
-    b.onclick = () => nudgeZOrder(APP.selectedIds, b.dataset.z);
+  document.getElementById("btnFill1")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
+    title: "填充颜色", hex: curFill1 || "#1E56C5", allowNone: true, alpha: curOp / 100,
+    onApply: (hex, a) => {
+      pushHistory();
+      if (it.isAdded) { it.fillMode = hex ? (curFillMode === "gradient" ? "gradient" : "solid") : "none"; if (hex) it.fillHex = hex; if (a != null) it.fillOpacity = a; }
+      else if (bc) { bc.fillMode = hex ? curFillMode : "none"; bc.colorHex = hex; if (a != null) bc.fillOpacity = a; }
+      commitChange();
+    },
+  }));
+  document.getElementById("btnFill2")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
+    title: "渐变结束色", hex: curFill2 || "#FFFFFF",
+    onApply: (hex) => { pushHistory(); if (it.isAdded) it.fillHex2 = hex; else if (bc) bc.fillHex2 = hex; commitChange(); },
+  }));
+  body.querySelectorAll("[data-gang]").forEach((b) => b.onclick = () => {
+    const val = b.dataset.gang === "radial" ? "radial" : Number(b.dataset.gang);
+    pushHistory(); if (it.isAdded) it.gradAngle = val; else if (bc) bc.gradAngle = val; commitChange();
   });
+  document.getElementById("slFillOp")?.addEventListener("input", (e) => {
+    const v = Number(e.target.value) / 100;
+    if (it.isAdded) it.fillOpacity = v; else if (bc) bc.fillOpacity = v;
+    commitChange(false);
+  });
+  document.getElementById("btnNoStroke")?.addEventListener("click", () => {
+    pushHistory();
+    const next = curStrokeMode === "none" ? "solid" : "none";
+    if (it.isAdded) it.strokeMode = next; else if (bc) bc.strokeMode = next;
+    commitChange();
+  });
+  document.getElementById("btnStrokeCol")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
+    title: "描边颜色", hex: curStrokeHex || "#1E56C5", allowNone: true,
+    onApply: (hex) => { pushHistory(); if (it.isAdded) { it.strokeMode = hex ? "solid" : "none"; if (hex) it.strokeHex = hex; } else if (bc) { bc.strokeMode = hex ? "solid" : "none"; bc.strokeHex = hex; } commitChange(); },
+  }));
+  document.getElementById("slSw")?.addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    if (it.isAdded) it.strokeWidth = v; else if (bc) bc.strokeWidth = v;
+    commitChange(false);
+  });
+  body.querySelectorAll("[data-sdash]").forEach((b) => b.onclick = () => { pushHistory(); if (it.isAdded) it.strokeDash = b.dataset.sdash; else if (bc) bc.strokeDash = b.dataset.sdash; commitChange(); });
+  body.querySelectorAll("[data-eff]").forEach((b) => b.onclick = () => { pushHistory(); it.effect = b.dataset.eff; commitChange(); });
+  document.getElementById("btnExpParts")?.addEventListener("click", () => explodeSelectedBlock(id));
+  document.getElementById("btnDup").onclick = () => duplicateSelected(true);
+  document.getElementById("btnDel").onclick = deleteSelected;
 }

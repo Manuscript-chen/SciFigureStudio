@@ -427,8 +427,10 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
                         try:
                             pg_lan = b_lan.new_page(viewport={"width": 1440, "height": 900})
                             pg_lan.goto(lan_url, wait_until="networkidle")
-                            pg_lan.wait_for_selector("#btnCopyLan", timeout=10000)
-                            pg_lan.click("#btnCopyLan")
+                            pg_lan.wait_for_selector("#btnOpenSettings", timeout=10000)
+                            pg_lan.click("#btnOpenSettings")
+                            pg_lan.wait_for_selector("#settingsModal.open", timeout=4000)
+                            pg_lan.click("#btnViewPair")
                             pg_lan.wait_for_selector("#pairModal.open .pair-qr-box svg", timeout=5000)
                             pg_lan.wait_for_timeout(200)
                             pg_lan.screenshot(path=str(screenshots_dir / "desktop_1440_pair_modal_lan.png"))
@@ -640,20 +642,24 @@ def _run_playwright_probes(
             if u3_sel:
                 errs.append(f"U3 unstyled native select detected: {u3_sel}")
 
-            # U4: Rotating SVG chevrons on Shape (4 tabs x 8 = 32 shapes), Arrow, Export buttons
-            for btn_id, menu_id in [("btnShapeTool", "shapeMenu"), ("btnConnTool", "connMenu"), ("btnExportMenu", "exportMenu")]:
+            # U4: Rotating SVG chevrons + 130+ categorized shapes & 6 SmartArt on Insert tab + Textbox/WordArt + Export
+            page.click('.studio-tab[data-rtab="insert"]')
+            page.wait_for_timeout(120)
+            for btn_id, menu_id in [("btnShapeTool", "shapeMenu"), ("btnTextboxMenu", "textboxMenu"), ("btnConnTool", "connMenu"), ("btnExportMenu", "exportMenu")]:
                 page.click(f"#{btn_id}")
                 page.wait_for_timeout(180)
                 if btn_id == "btnShapeTool":
-                    total_shapes = 0
-                    for g_id in ("basic", "arrows", "flow", "sci3d", "stars", "callout", "hardware", "science"):
-                        page.click(f'.shape-tab[data-sgrp="{g_id}"]')
-                        page.wait_for_timeout(40)
-                        total_shapes += page.locator("#shapePickerGrid .pick-tile").count()
-                        if g_id == "basic" and screenshots_dir:
-                            page.screenshot(path=str(screenshots_dir / "desktop_1440_shape_open.png"))
-                    if total_shapes != 90:
-                        errs.append(f"Expected 90 shapes/icons across 8 WPS groups, got {total_shapes}")
+                    total_shapes = page.locator("#shapeGalleryHost .sh-cell").count()
+                    sa_count = page.locator("#smartArtHost .sa-btn").count()
+                    if screenshots_dir:
+                        page.screenshot(path=str(screenshots_dir / "desktop_1440_shape_open.png"))
+                    if total_shapes < 125 or sa_count != 6:
+                        errs.append(f"Expected >= 125 categorized shapes & 6 SmartArt, got {total_shapes} / {sa_count}")
+                elif btn_id == "textboxMenu" or btn_id == "btnTextboxMenu":
+                    if screenshots_dir:
+                        page.screenshot(path=str(screenshots_dir / "desktop_1440_textbox_wordart.png"))
+                    if page.locator("#wordArtPresetGrid .wa-card").count() < 10:
+                        errs.append("Expected >= 10 WordArt presets in Textbox menu")
                 state = page.evaluate(f"""() => {{
                   const b = document.getElementById('{btn_id}');
                   const m = document.getElementById('{menu_id}');
@@ -669,49 +675,41 @@ def _run_playwright_probes(
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(140)
 
-            # Authentic WPS Presentation chrome: Doc tabs, Left slide thumbnails, Live Ribbon font bar, Far-right icon rail
-            if page.locator("#wpsDocTabs .wps-doc-tab").count() < 1:
-                errs.append("WPS document tab strip (#wpsDocTabs) did not render figure tabs")
-            if page.locator("#wpsLeftPane .wps-slide-item").count() < 1:
-                errs.append("WPS left slide thumbnail pane (#wpsLeftPane) did not render figure cards")
-            if page.locator(".wps-right-rail .rail-btn").count() < 6:
-                errs.append("WPS far-right quick icon rail (.wps-right-rail) missing icons")
-            if page.locator("#ribFontFamily option").count() < 5:
-                errs.append("WPS Home Ribbon live font family dropdown did not populate")
-            if not page.evaluate("() => document.getElementById('ribFontFamily').value"):
-                errs.append("WPS Home Ribbon #ribFontFamily showed blank unselected value")
-            if "0项" in (page.locator("#wpsLeftPane").inner_text() or ""):
-                errs.append("WPS left slide thumbnail pane showed 0项 instead of real block counts")
-
-            # WPS Ribbon tabs (Design + View + Colorblind simulator) + Document Colors + Color Studio Popover
-            if page.locator(".doc-sw").count() < 3:
-                errs.append(f"Document color extraction found too few swatches: {page.locator('.doc-sw').count()}")
-            if page.evaluate("() => getComputedStyle(document.getElementById('btnMobileFit')).display") != "none":
-                errs.append("Desktop viewport accidentally showed mobile-only #btnMobileFit button")
-            page.click('.wps-tab[data-rtab="design"]')
-            page.wait_for_timeout(120)
+            # 200+ Searchable/Recolorable Icon Studio modal
+            page.click("#btnIconStudio")
+            page.wait_for_selector("#iconModal.open", timeout=4000)
+            page.click('.ic-tab[data-iccat="arrows"]')
+            page.wait_for_timeout(100)
+            if page.locator("#iconGridHost .ic-tile").count() < 20:
+                errs.append("Icon Studio arrows category rendered too few icons")
             if screenshots_dir:
-                page.screenshot(path=str(screenshots_dir / "desktop_1440_wps_design.png"))
-            page.click("#btnSideBgHex")
-            page.wait_for_selector("#colorStudioPop.open", timeout=4000)
-            page.wait_for_timeout(180)
-            if screenshots_dir:
-                page.screenshot(path=str(screenshots_dir / "desktop_1440_color_studio.png"))
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_icon_studio.png"))
             page.keyboard.press("Escape")
             page.wait_for_timeout(120)
-            page.click('.wps-tab[data-rtab="view"]')
-            page.wait_for_timeout(120)
-            page.click('[data-vmode="deuteranopia"]')
-            page.wait_for_timeout(120)
-            if page.locator('#artboard[data-vision="deuteranopia"]').count() != 1:
-                errs.append("Colorblind vision simulator did not set data-vision=deuteranopia")
-            page.click('[data-vmode="normal"]')
-            page.click('.wps-tab[data-rtab="home"]')
+
+            # Template & Custom Template Studio modal (test built-in templates + save & delete custom template)
+            page.click("#btnTemplateStudio")
+            page.wait_for_selector("#templateModal.open", timeout=4000)
+            page.wait_for_timeout(140)
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_template_studio.png"))
+            page.click("#btnShowSaveTpl")
+            page.wait_for_timeout(80)
+            page.fill("#tplNameInp", "自动验收自定义模板")
+            page.click("#btnConfirmSaveTpl")
+            page.wait_for_timeout(240)
+            if page.locator('[data-apply-utpl]').count() < 1:
+                errs.append("Saving custom template did not persist into 我的自定义模板")
+            page.locator('[data-del-utpl]').first.click()
+            page.wait_for_timeout(200)
+            page.keyboard.press("Escape")
             page.wait_for_timeout(120)
 
-            # Vector LaTeX Formula modal (WPS 9-tab structure bar + Matrix test) -> insert onto canvas
+            # Vector LaTeX Formula modal (9-tab structure bar + Matrix test) -> insert onto canvas
             page.click("#btnMathTool")
             page.wait_for_selector("#mathModal.open", timeout=5000)
+            if "WPS" in (page.locator("#mathModalTitle").inner_text() or ""):
+                errs.append("Math modal title still contains cloned WPS branding")
             page.click('.math-tab[data-mgrp="matrix"]')
             page.wait_for_timeout(80)
             page.click('#mathPresetBar [data-preset*="pmatrix"]')
@@ -724,17 +722,70 @@ def _run_playwright_probes(
             if page.locator('#mainSvg [data-bid^="add_math_"]').count() < 1:
                 errs.append("Math formula was not inserted onto SVG canvas")
 
-            # Vector Scientific Chart Modal -> preview scatter -> insert onto canvas (verified in 600 DPI & PPTX exports!)
+            # Visual 16-Type Scientific Chart Gallery -> preview scatter -> insert onto canvas
             page.click("#btnChartTool")
             page.wait_for_selector("#chartModal.open", timeout=5000)
             page.wait_for_selector("#chartPreviewBox svg path", timeout=10000)
             page.wait_for_timeout(200)
+            if page.locator("#chartCatSidebar .ch-cat-btn").count() < 8:
+                errs.append("Chart Gallery left category sidebar missing categories")
             if screenshots_dir:
                 page.screenshot(path=str(screenshots_dir / "desktop_1440_chart_modal.png"))
             page.click("#btnChartConfirm")
             page.wait_for_timeout(200)
             if page.locator('#mainSvg [data-bid^="add_chart_"]').count() < 1:
                 errs.append("Scientific scatter chart was not inserted onto SVG canvas")
+
+            # Switch back to Home & verify own-brand chrome, doc tabs, left thumbnails, live font bar, Design/Swap tab, Settings modal
+            page.click('.studio-tab[data-rtab="home"]')
+            page.wait_for_timeout(120)
+            if page.locator("#wpsDocTabs .doc-tab").count() < 1:
+                errs.append("Document tab strip (#wpsDocTabs) did not render figure tabs")
+            if page.locator("#wpsLeftPane .slide-item").count() < 1:
+                errs.append("Left slide thumbnail pane (#wpsLeftPane) did not render figure cards")
+            if page.locator("#ribFontFamily option").count() < 5 or not page.evaluate("() => document.getElementById('ribFontFamily').value"):
+                errs.append("Home Ribbon #ribFontFamily missing or blank")
+            if "0项" in (page.locator("#wpsLeftPane").inner_text() or ""):
+                errs.append("Left slide thumbnail pane showed 0项 instead of real block counts")
+            if page.evaluate("() => getComputedStyle(document.getElementById('btnMobileFit')).display") != "none":
+                errs.append("Desktop viewport accidentally showed mobile-only #btnMobileFit button")
+
+            # Design & Same-Type Swap tab + Document colors + Color Studio
+            page.click('.studio-tab[data-rtab="design"]')
+            page.wait_for_timeout(120)
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_design_swap.png"))
+            page.click("#btnRibDocColors")
+            page.wait_for_timeout(120)
+            if page.locator(".doc-sw").count() < 3:
+                errs.append(f"Document color extraction found too few swatches: {page.locator('.doc-sw').count()}")
+            page.click("#btnSideBgHex")
+            page.wait_for_selector("#colorStudioPop.open", timeout=4000)
+            page.wait_for_timeout(180)
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_color_studio.png"))
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(120)
+
+            # Settings modal: Colorblind vision simulator + Q3 AI Context Preview
+            page.click("#btnOpenSettings")
+            page.wait_for_selector("#settingsModal.open", timeout=4000)
+            page.click('[data-vmode="deuteranopia"]')
+            page.wait_for_timeout(120)
+            if page.locator('#artboard[data-vision="deuteranopia"]').count() != 1:
+                errs.append("Colorblind vision simulator did not set data-vision=deuteranopia")
+            page.click('[data-vmode="normal"]')
+            page.click("#aiContextDetails summary")
+            page.wait_for_timeout(260)
+            preview_txt = page.locator("#aiContextPreview").inner_text()
+            if "studio_tools.py" not in preview_txt:
+                errs.append(f"Q3 AI context preview in Settings did not populate real prompt: {preview_txt[:120]}")
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_settings.png"))
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(120)
+            page.click('.studio-tab[data-rtab="home"]')
+            page.wait_for_timeout(120)
 
             # Right-click context menu (overlap layer picker + z-order + explode)
             comp_atom = page.locator("#mainSvg .svg-atom.kind-microplot, #mainSvg .svg-atom.kind-module").first
@@ -757,15 +808,15 @@ def _run_playwright_probes(
                         page.keyboard.press("Escape")
                         page.wait_for_timeout(100)
 
-            # U6: No raw dev jargon in visible default UI
+            # U6: No raw dev jargon AND zero cloned WPS brand text in visible default UI
             u6_text = page.evaluate("() => document.body.innerText")
-            for banned in ("agy.exe", "scene.json", "紫色 AI"):
+            for banned in ("agy.exe", "scene.json", "紫色 AI", "WPS 公式", "WPS AI"):
                 if banned in u6_text:
-                    errs.append(f"U6 dev jargon or stale copy leaked into UI: {banned}")
+                    errs.append(f"U6 dev jargon or cloned brand text leaked into UI: {banned}")
 
-            # U7: Sidebar tab click jitter <= 1.5px
+            # U7: Sidebar tab click jitter <= 1.5px (Format Props <-> Same-Type Swap) + Same-Type Swap screenshot
             b0 = page.locator('[data-stab="props"]').bounding_box()
-            page.click('[data-stab="layers"]')
+            page.click('[data-stab="swap"]')
             page.wait_for_timeout(80)
             b1 = page.locator('[data-stab="props"]').bounding_box()
             page.click('[data-stab="props"]')
@@ -775,6 +826,22 @@ def _run_playwright_probes(
             if jitter > 1.5:
                 errs.append(f"U7 tab layout jitter {jitter:.2f}px > 1.5px")
             info["tab_jitter_px"] = round(jitter, 2)
+
+            # Verify Same-Type Swap tab on a real 3D/raster or shape element
+            swap_target = page.locator("#mainSvg .svg-atom.kind-raster").first
+            if swap_target.count() == 0:
+                swap_target = page.locator("#mainSvg .svg-atom.kind-asset, #mainSvg .svg-atom.kind-module").first
+            if swap_target.count() > 0:
+                swap_target.click(force=True)
+                page.wait_for_timeout(120)
+                page.click('[data-stab="swap"]')
+                page.wait_for_timeout(160)
+                if page.locator("#sideBody .swap-card, #sideBody .swap-ic-tile, #sideBody .pick-tile, #sideBody .wa-card").count() < 1:
+                    errs.append("Same-Type Swap panel rendered no swap options for selected component")
+                if screenshots_dir:
+                    page.screenshot(path=str(screenshots_dir / "desktop_1440_same_type_swap.png"))
+                page.click('[data-stab="props"]')
+                page.wait_for_timeout(80)
 
             # Select a text element -> verify U3 custom color picker & U8 IME Enter protection
             text_atoms = page.locator("#mainSvg .svg-atom.kind-text")
@@ -823,28 +890,21 @@ def _run_playwright_probes(
             if solid_ctas > 1:
                 errs.append(f"U12 too many solid primary buttons visible: {solid_ctas}")
 
-            # Spam-click AI drawer 6x in 250ms + Q3 context preview + Esc stack
+            # Spam-click AI Chat 6x in 250ms + multi-turn chat message + Esc stack
             for _ in range(6):
                 page.click("#btnToggleAiDrawer")
                 page.wait_for_timeout(35)
             page.wait_for_timeout(200)
-            # 6 clicks from closed -> must be cleanly closed; 1 more click -> open
             if page.locator("#aiDrawer.open").count() != 0:
                 errs.append("Spam-click state mismatch on #aiDrawer (expected closed after 6 clicks)")
             page.click("#btnToggleAiDrawer")
             page.wait_for_timeout(220)
-            # Test 0.1s instant local AI quick chip
-            page.click('.ai-chip[data-qaction="fix_punct"]')
-            page.wait_for_timeout(300)
-            if page.locator("#aiResultCard:not(.is-hidden)").count() != 1:
-                errs.append("0.1s local quick fix did not show structured result card")
-            page.click("#aiContextDetails summary")
-            page.wait_for_timeout(250)
-            preview_txt = page.locator("#aiContextPreview").inner_text()
-            if "studio_tools.py" not in preview_txt:
-                errs.append(f"Q3 AI context preview did not populate real prompt: {preview_txt[:120]}")
+            page.click('[data-qaction="fix_punct"]')
+            page.wait_for_timeout(320)
+            if page.locator("#aiChatFeed .chat-msg").count() < 2:
+                errs.append("Multi-turn AI Chat did not render user + assistant message bubbles")
             if screenshots_dir:
-                page.screenshot(path=str(screenshots_dir / "desktop_1440_ai_drawer.png"))
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_ai_chat.png"))
 
             # Esc stack: open Export popover while AI drawer is open -> 1st Esc closes popover ONLY, 2nd Esc closes AI drawer
             page.click("#btnExportMenu")
@@ -962,6 +1022,16 @@ def _run_playwright_probes(
                 errs.append(f"Mobile touch dock failed checks: {dock_chk}")
             if dock_chk["stageH"] < 460:
                 errs.append(f"Mobile canvas stage too cramped with collapsed sheet: {dock_chk['stageH']}px")
+            leaked_rib = page_mob.evaluate("""() => {
+              let n = 0;
+              document.querySelectorAll('#studioRibbon .rib-pal-pill, #studioRibbon .rib-big, #studioRibbon .rib-sm').forEach(el => {
+                const r = el.getBoundingClientRect();
+                if (getComputedStyle(el).display !== 'none' && r.width > 0 && r.height > 0) n++;
+              });
+              return n;
+            }""")
+            if leaked_rib > 0:
+                errs.append(f"Mobile leaked {leaked_rib} desktop ribbon controls")
 
             # U9: Mobile editable input font-size >= 16px
             sel_fs = page_mob.evaluate("() => parseFloat(getComputedStyle(document.getElementById('figureSelect')).fontSize)")
@@ -981,15 +1051,15 @@ def _run_playwright_probes(
             page_mob.click("#mBtnSheet")
             page_mob.wait_for_timeout(200)
 
-            # Mobile 32-shape bottom sheet
+            # Mobile 130+ categorized shapes bottom sheet
             page_mob.click("#mBtnShape")
             page_mob.wait_for_timeout(200)
             shp_m = page_mob.evaluate("""() => {
               const m = document.getElementById('shapeMenu');
               const r = m.getBoundingClientRect();
-              return { open: m.classList.contains('open'), left: r.left, right: r.right, tiles: m.querySelectorAll('.pick-tile').length };
+              return { open: m.classList.contains('open'), left: r.left, right: r.right, tiles: m.querySelectorAll('.sh-cell').length };
             }""")
-            if not shp_m["open"] or shp_m["right"] > 390.5 or shp_m["tiles"] < 8:
+            if not shp_m["open"] or shp_m["right"] > 390.5 or shp_m["tiles"] < 100:
                 errs.append(f"Mobile shape bottom sheet failed: {shp_m}")
             if screenshots_dir:
                 page_mob.screenshot(path=str(screenshots_dir / "mobile_390_shapes.png"))
