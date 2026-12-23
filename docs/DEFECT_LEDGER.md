@@ -9,7 +9,7 @@
 
 | 总条目 | 已修复 | 部分修复 | 未修复 | 复发 >= 2 次（已升级门禁 / 总数） |
 | :-: | :-: | :-: | :-: | :-: |
-| 19 | 19 | 0 | 0 | 0 / 0 |
+| 20 | 20 | 0 | 0 | 0 / 0 |
 
 ## 问题明细
 
@@ -34,3 +34,4 @@
 | `BUG-017` | `app/web/js/color-studio.js` / `styles.css` | P1 | 1 | `v1.5.0` 首次高分辨率审图发现“本图已用色”显示 0 色、桌面顶栏误显移动端“适配”按钮、手机端顶栏下方留出 48px 空白带 | `for (const attr of ("fill","stroke"))` 误用逗号表达式；`.tb-only-m` 所在层低于 `.tb-btn`；移动端 `.wps-ribbon` 未清零 `min-height` | 改为数组 `["fill","stroke"]` 正常提取本图色；`.tb-btn.tb-only-m` 同层隐藏；移动端清零 `.wps-ribbon` `min-height` 并补全留白 | Layer 6 补入 `.doc-sw >= 3`、桌面端 `#btnMobileFit` 隐藏、90 形状、WPS 矩阵公式与色盲仿真永久断言 | 已修复 |
 | `BUG-018` | `app/web/js/wps-ribbon.js` / `index.html` | P1 | 1 | `v1.6.0` 首次真实 WPS 演示改版审图发现：功能区字体下拉框为空白、左侧非激活图稿缩略图为空白且计数显示 0 项、`A+`/`A−` 按钮触发 U2 重复原生提示 | 字体默认值 `"sans"` 未匹配 `FONT_FAMILIES[0].id`；缩略图读取了不存在的 `fig.items` 而非 `fig.blocks` 与 `blk.svg`；带双字文本按钮误加 `title` | 改用 `FONT_FAMILIES[0].id` 与原图块字段 `bc.boldToggle`/`fontDelta`/`whiteHalo`；缩略图改读 `fig.blocks` 与 `blk.svg` 实时渲染全彩微缩预览；移除 `A+`/`A−` 冗余 `title` | Layer 6 补入 `#ribFontFamily` 非空值、左侧图稿栏无 `0项`、标签栏与最右快捷条永久断言 | 已修复 |
 | `BUG-019` | `app/web/styles.css` / `js/textbox-wordart.js` / `js/interactions.js` / `js/wps-commands.js` | P1 | 1 | `v2.0.0` 首轮回归实测中，390×844 手机端点击 `#btnToggleAiDrawer` 被功能区 `.rib-pal-pill` 拦截；部分新增文本框、模板与打散文字混用 `width`/`w` 或沿用旧基线锚点 | 手机断点内 `.studio-ribbon .rib-panel { display: block }` 将设计栏色卡按钮放到了顶栏上方；新建与打散文字未统一采用顶左坐标及 `w`/`h` 键 | 手机断点仅保留 `[data-rpanel="insert"]` 零高承载底栏弹层并隐藏全部桌面功能区按钮；统一文本框、艺术字、智能图形、模板、打散文字及缩放手柄使用 `w`/`h` 与顶左坐标系 | Layer 6 补入移动端桌面功能区零泄漏断言与 `同型互换` 面板实拍验证 | 已修复 |
+| `BUG-020` | 整体视觉审美 / 模板库 / 图标与素材库 | P1 | 1 | `v2.0.0` 交付审图被用户明确指出界面蓝框套娃过多、模板仅为简陋彩块框、图标粗糙且包含大量无用剪贴画与土味渐变艺术字 | 未先建立克制的中性设计令牌与真实开源素材管线，直接手写低质量路径与色块缩略图 | 全面切换为对标 Figma/Keynote 的极简中性工作台（`PRODUCT.md`/`DESIGN.md` + `#18181B` 深墨单点强调 + 紧凑纸底片与 5 色条顶刊色板）；离线引入 211 枚 MIT Lucide 与 40 幅去嵌套 Bioicons 顶刊彩色科研插图；以 10 套 15–32 组件顶刊模板（真图 WYSIWYG 缩略图）替换简陋色块；剔除无用剪贴画并重构 12 款学术标题与指标徽章 | Layer 6 新增 Lucide/Bioicons 彩色插图真插入 + 10 套顶刊模板 + 含彩色插图的 600 DPI/PPTX 导出永久门禁 | 已修复 |

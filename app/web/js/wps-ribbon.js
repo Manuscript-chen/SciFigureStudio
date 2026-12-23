@@ -115,7 +115,7 @@ export function syncRibbonFormatBar() {
   const ctx = getSelCtx();
   const defFont = FONT_FAMILIES[0]?.id || "";
   let curFont = defFont, curSize = 14, isB = false, isI = false, isU = false, isS = false, isVert = false, curAlign = "middle";
-  let txtHex = "#0F172A", fillHex = "#EEF4FF", strokeHex = "#1E56C5";
+  let txtHex = "#111318", fillHex = "#F4F5F7", strokeHex = "#334155";
 
   if (ctx) {
     const { it, bc } = ctx;

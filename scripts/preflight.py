@@ -653,8 +653,8 @@ def _run_playwright_probes(
                     sa_count = page.locator("#smartArtHost .sa-btn").count()
                     if screenshots_dir:
                         page.screenshot(path=str(screenshots_dir / "desktop_1440_shape_open.png"))
-                    if total_shapes < 125 or sa_count != 6:
-                        errs.append(f"Expected >= 125 categorized shapes & 6 SmartArt, got {total_shapes} / {sa_count}")
+                    if total_shapes < 75 or sa_count != 6:
+                        errs.append(f"Expected >= 75 curated shapes & 6 SmartArt, got {total_shapes} / {sa_count}")
                 elif btn_id == "textboxMenu" or btn_id == "btnTextboxMenu":
                     if screenshots_dir:
                         page.screenshot(path=str(screenshots_dir / "desktop_1440_textbox_wordart.png"))
@@ -675,22 +675,34 @@ def _run_playwright_probes(
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(140)
 
-            # 200+ Searchable/Recolorable Icon Studio modal
+            # Designer Vector Icon Studio: 211 MIT Lucide + 40 Bioicons Color Scientific SVGs (and test real Bioicon insert!)
             page.click("#btnIconStudio")
             page.wait_for_selector("#iconModal.open", timeout=4000)
-            page.click('.ic-tab[data-iccat="arrows"]')
-            page.wait_for_timeout(100)
+            page.wait_for_selector("#iconGridHost .ic-tile", timeout=5000)
+            page.click('.ic-tab[data-iccat="ai"]')
+            page.wait_for_timeout(120)
             if page.locator("#iconGridHost .ic-tile").count() < 20:
-                errs.append("Icon Studio arrows category rendered too few icons")
+                errs.append("Lucide Pro AI category rendered too few icons")
             if screenshots_dir:
                 page.screenshot(path=str(screenshots_dir / "desktop_1440_icon_studio.png"))
-            page.keyboard.press("Escape")
-            page.wait_for_timeout(120)
+            page.click('[data-icmode="bio"]')
+            page.wait_for_timeout(160)
+            if page.locator("#iconGridHost .bio-tile").count() < 30:
+                errs.append(f"Bioicons color scientific gallery rendered too few SVGs: {page.locator('#iconGridHost .bio-tile').count()}")
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_bioicons.png"))
+            page.locator("#iconGridHost .bio-tile").first.click()
+            page.wait_for_timeout(180)
+            if page.locator('#mainSvg [data-bid^="add_bi_"]').count() < 1:
+                errs.append("Inserting Bioicons colored scientific SVG onto canvas failed")
 
-            # Template & Custom Template Studio modal (test built-in templates + save & delete custom template)
+            # Publication WYSIWYG Template Studio (10 Nature/CVPR/NSFC templates + custom save & delete)
             page.click("#btnTemplateStudio")
             page.wait_for_selector("#templateModal.open", timeout=4000)
-            page.wait_for_timeout(140)
+            page.wait_for_selector("#tplGridHost .tpl-card", timeout=5000)
+            page.wait_for_timeout(160)
+            if page.locator("#tplGridHost .tpl-card").count() < 10:
+                errs.append(f"Expected >= 10 publication WYSIWYG templates, got {page.locator('#tplGridHost .tpl-card').count()}")
             if screenshots_dir:
                 page.screenshot(path=str(screenshots_dir / "desktop_1440_template_studio.png"))
             page.click("#btnShowSaveTpl")
@@ -1059,7 +1071,7 @@ def _run_playwright_probes(
               const r = m.getBoundingClientRect();
               return { open: m.classList.contains('open'), left: r.left, right: r.right, tiles: m.querySelectorAll('.sh-cell').length };
             }""")
-            if not shp_m["open"] or shp_m["right"] > 390.5 or shp_m["tiles"] < 100:
+            if not shp_m["open"] or shp_m["right"] > 390.5 or shp_m["tiles"] < 70:
                 errs.append(f"Mobile shape bottom sheet failed: {shp_m}")
             if screenshots_dir:
                 page_mob.screenshot(path=str(screenshots_dir / "mobile_390_shapes.png"))

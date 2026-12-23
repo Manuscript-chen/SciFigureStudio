@@ -11,7 +11,7 @@ import { closeChartModal, initChartModal, insertAutoSubfigBadge, isChartModalOpe
 import { closeQuickDropdown, initQuickDropdowns, isQuickDropOpen } from "/js/color-dropdown.js";
 import { closeColorStudio, initColorStudio, isColorStudioOpen, openColorStudio, pickColorWithEyedropper } from "/js/color-studio.js";
 import { closeContextMenu, isContextMenuOpen, registerContextMenuCallbacks, updateFloatBar } from "/js/context-menu.js";
-import { closeIconModal, initIconStudio, isIconModalOpen, openIconStudio, registerIconStudioCallbacks } from "/js/icon-library.js";
+import { closeIconModal, ensureIconPacksLoaded, initIconStudio, isIconModalOpen, openIconStudio, registerIconStudioCallbacks } from "/js/icon-library.js";
 import { registerSwapCallbacks } from "/js/inspector-swap.js";
 import { registerInspectorCallbacks, renderSidebar } from "/js/inspector.js";
 import {
@@ -120,7 +120,7 @@ function renderRibbonDesignPalettes() {
   const fig = getCurFig();
   if (!host || !fig) return;
   const sc = getScene(fig.id);
-  host.innerHTML = GLOBAL_PALETTES.slice(0, 6).map((p) => `<button type="button" class="rib-pal-pill ${sc.paletteId === p.id ? "active" : ""}" data-rpal="${p.id}"><span class="rib-pal-dots">${p.dots.map((d) => `<i style="background:${d}"></i>`).join("")}</span><span>${p.name.replace(" 色盲友好", "")}</span></button>`).join("");
+  host.innerHTML = GLOBAL_PALETTES.slice(0, 6).map((p) => `<button type="button" class="rib-pal-pill ${sc.paletteId === p.id ? "active" : ""}" data-rpal="${p.id}"><span class="pal-strip">${p.dots.map((d) => `<i style="background:${d}"></i>`).join("")}</span><span>${p.name.replace(" 色盲友好", "")}</span></button>`).join("");
   host.querySelectorAll("[data-rpal]").forEach((b) => b.onclick = () => {
     pushHistory(); sc.paletteId = b.dataset.rpal; commitChange();
   });
@@ -129,8 +129,8 @@ function renderRibbonDesignPalettes() {
 function getShapeCellIcon(item) {
   if (item.icon) return item.icon;
   const found = SHAPES_CATALOG.find((x) => x.id === item.id);
-  if (found?.icon) return found.icon;
-  return `<svg viewBox="0 0 32 22"><rect x="5" y="4" width="22" height="14" rx="2" fill="#eef4ff" stroke="#1e56c5" stroke-width="1.3"/></svg>`;
+  if (found?.icon) return found.icon.replace(/#2563eb/gi, "#334155").replace(/#eff6ff|#dbeafe|#bfdbfe|#93c5fd/gi, "#f1f5f9");
+  return `<svg viewBox="0 0 32 22"><rect x="5" y="4" width="22" height="14" rx="2" fill="#f1f5f9" stroke="#334155" stroke-width="1.3"/></svg>`;
 }
 
 function renderShapePicker() {
@@ -196,7 +196,7 @@ function renderTextboxDropdown() {
 
 async function bootApp() {
   const seq = nextSeq("boot");
-  const data = await apiGet("/api/bootstrap");
+  const [data] = await Promise.all([apiGet("/api/bootstrap"), ensureIconPacksLoaded()]);
   if (!isLatestSeq("boot", seq)) return;
   if (!data.ok) { showToast(humanError(data, "初始化失败")); return; }
   APP.boot = data;

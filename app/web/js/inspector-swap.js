@@ -2,7 +2,7 @@
 
 import { CONNECTOR_STYLES, PLATE_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { openChartModal } from "/js/chart-modal.js";
-import { ICON_CATALOG, openIconStudio } from "/js/icon-library.js";
+import { BIOICON_CATALOG, ICON_CATALOG, buildBioiconInnerGroup, openIconStudio } from "/js/icon-library.js";
 import { FULL_SHAPE_SECTIONS } from "/js/shapes-extended.js";
 import { APP, commitChange, escAttr, findItem, getBc, getCurFig, pushHistory, showToast } from "/js/state.js";
 import { getSlotCandidates, keyWhiteDataUri } from "/js/svg-shapes.js";
@@ -53,21 +53,54 @@ export function renderSameTypeSwapTab(body, fig) {
   const bc = (!it.isAdded && !it.isAiRegion) ? getBc(fig.id, id) : null;
   const lbl = it.label || it.text || id;
 
-  // 1. Catalog Vector Icon -> Same-category icon swap + 200+ Icon Studio swap
-  if (it.isAdded && it.addType === "shape" && String(it.shapeType || "").startsWith("ic_")) {
+  // 1a. Bioicons Colored Scientific Vector -> Same-category Bioicons swap
+  if (it.isAdded && it.addType === "raw_svg" && it.bioId) {
+    const sameCat = BIOICON_CATALOG.filter((x) => x.c === (it.bioCat || "ai")).slice(0, 12);
+    body.innerHTML = `
+      <div class="sec">
+        <div class="sec-hd"><span>同类顶刊彩色科研插图互换</span><span class="sec-sub">${sameCat.length} 项</span></div>
+        <div class="swap-grid">${sameCat.map((b) => `
+          <button type="button" class="swap-card ${it.bioId === b.id ? "active" : ""}" data-swap-bio="${escAttr(b.id)}">
+            <div class="swap-thumb"><svg viewBox="${escAttr(b.vb)}" aria-hidden="true">${String(b.b || "").replace(/__P__/g, `sw_${b.id}_`)}</svg></div>
+            <div class="swap-lbl">${escAttr(b.n)}</div>
+          </button>`).join("")}</div>
+        <div class="row">
+          <button type="button" class="btn-sm" id="btnSwapOpenBioLib" style="flex:1;">浏览全部 Bioicons</button>
+          <button type="button" class="btn-sm ai" id="btnSwapAiGen" style="flex:1;">AI 生成同类插图</button>
+        </div>
+      </div>`;
+    body.querySelectorAll("[data-swap-bio]").forEach((btn) => {
+      btn.onclick = () => {
+        const nb = BIOICON_CATALOG.find((x) => x.id === btn.dataset.swapBio);
+        if (!nb) return;
+        const uid = `bi_${Date.now().toString(36).slice(-5)}`;
+        pushHistory();
+        it.svgMarkup = `<g transform="translate(${Math.round(it.origX || it.x)},${Math.round(it.origY || it.y)})">${buildBioiconInnerGroup(nb, uid, it.w || 136, it.h || 112)}</g>`;
+        it.bioId = nb.id; it.bioCat = nb.c; it.label = nb.n;
+        commitChange();
+        showToast(`已互换为彩色科研插图“${nb.n}”`);
+      };
+    });
+    document.getElementById("btnSwapOpenBioLib")?.addEventListener("click", () => openIconStudio({ swapTargetId: it.id, mode: "bio" }));
+    document.getElementById("btnSwapAiGen")?.addEventListener("click", () => _onAskAiSwap(`请为当前选中的科研插图“${lbl}”生成一个更贴合语义的纯矢量科研插图，保持原位置与比例。`));
+    return;
+  }
+
+  // 1b. Catalog Vector Icon (Lucide / Legacy) -> Same-category icon swap
+  if (it.isAdded && it.addType === "shape" && (String(it.shapeType || "").startsWith("lu_") || String(it.shapeType || "").startsWith("ic_"))) {
     const curIc = ICON_CATALOG.find((x) => x.id === it.shapeType);
-    const sameCat = ICON_CATALOG.filter((x) => x.c === (curIc?.c || "science")).slice(0, 16);
-    const col = it.strokeHex || it.fillHex || "#1e293b";
+    const sameCat = ICON_CATALOG.filter((x) => x.c === (curIc?.c || "featured")).slice(0, 16);
+    const col = it.strokeHex || it.fillHex || "#18181b";
     body.innerHTML = `
       <div class="sec">
         <div class="sec-hd"><span>同分类矢量图标互换</span><span class="sec-sub">${sameCat.length} 枚</span></div>
         <div class="swap-ic-grid">${sameCat.map((ic) => `
           <button type="button" class="swap-ic-tile ${it.shapeType === ic.id ? "active" : ""}" data-swap-ic="${ic.id}">
-            <svg viewBox="0 0 24 24" style="color:${col}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ic.p}</svg>
+            <svg viewBox="0 0 24 24" style="color:${col}" fill="none" stroke="${col}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${ic.p}</svg>
             <span>${escAttr(ic.n)}</span>
           </button>`).join("")}</div>
         <div class="row">
-          <button type="button" class="btn-sm" id="btnSwapOpenIconLib" style="flex:1;">浏览 200+ 图标库</button>
+          <button type="button" class="btn-sm" id="btnSwapOpenIconLib" style="flex:1;">浏览全部图标库</button>
           <button type="button" class="btn-sm ai" id="btnSwapAiGen" style="flex:1;">AI 生成同型图标</button>
         </div>
       </div>`;
@@ -81,7 +114,7 @@ export function renderSameTypeSwapTab(body, fig) {
         showToast(`已互换为“${nic.n}”`);
       };
     });
-    document.getElementById("btnSwapOpenIconLib")?.addEventListener("click", () => openIconStudio({ swapTargetId: it.id, category: curIc?.c, tint: col }));
+    document.getElementById("btnSwapOpenIconLib")?.addEventListener("click", () => openIconStudio({ swapTargetId: it.id, mode: "lucide", category: curIc?.c, tint: col }));
     document.getElementById("btnSwapAiGen")?.addEventListener("click", () => _onAskAiSwap(`请为选中的图标“${lbl}”生成一个更贴合语义的同类型纯矢量图标，保持原位置与尺寸。`));
     return;
   }
@@ -119,7 +152,7 @@ export function renderSameTypeSwapTab(body, fig) {
         <div class="grid-2">${TEXTBOX_PRESETS.map((p) => `<button type="button" class="btn-sm" data-swap-tb="${p.id}">${escAttr(p.name)}</button>`).join("")}</div>
       </div>
       <div class="sec">
-        <div class="sec-hd"><span>艺术字风格互换（12 款）</span></div>
+        <div class="sec-hd"><span>学术标题与徽章互换（12 款）</span></div>
         <div class="wa-grid">${WORDART_PRESETS.map((w) => `
           <button type="button" class="wa-card ${it.wordArtId === w.id ? "active" : ""}" data-swap-wa="${w.id}">
             ${renderWordArtSwatchSvg(w, "side")}
@@ -154,10 +187,12 @@ export function renderSameTypeSwapTab(body, fig) {
         if (it.isAdded) {
           it.isWordArt = true; it.wordArtId = wa.id; it.colorHex = wa.fill; it.wordArtFill2 = wa.fill2 || "";
           it.textStrokeHex = wa.stroke || ""; it.textStrokeWidth = wa.sw || 0;
-          it.effect = wa.effect || "shadow_soft"; it.bold = true;
-          if ((it.fontSize || 13) < 18) it.fontSize = 22;
+          it.boxFill = wa.boxFill || ""; it.boxStroke = wa.boxStroke || "";
+          it.borderWidth = wa.boxStroke ? 1.1 : 0; it.rx = wa.rx ?? 6;
+          it.effect = wa.effect || "none"; it.bold = true;
+          if (wa.fs) it.fontSize = wa.fs;
         } else if (bc) {
-          bc.colorHex = wa.fill; bc.boldToggle = true;
+          bc.colorHex = wa.boxFill ? wa.boxFill : wa.fill; bc.boldToggle = true;
         }
         commitChange();
         showToast(`已套用艺术字“${wa.name}”`);

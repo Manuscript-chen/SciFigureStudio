@@ -211,23 +211,23 @@ export const MATH_PRESETS = [
 ];
 
 export const GLOBAL_PALETTES = [
-  { id: "original", name: "原图配色", dots: ["#3b82f6", "#10b981", "#f59e0b"], primary: "#2563eb", secondary: "#14968e", accent: "#e07a32", ink: "#17202e" },
-  { id: "okabe_ito", name: "Okabe-Ito 色盲友好", dots: ["#0072B2", "#009E73", "#E69F00"], primary: "#0072B2", secondary: "#009E73", accent: "#E69F00", ink: "#111827" },
-  { id: "npg_classic", name: "Nature / NPG", dots: ["#3C5488", "#00A087", "#E64B35"], primary: "#3C5488", secondary: "#00A087", accent: "#E64B35", ink: "#17202e" },
-  { id: "sky_clear", name: "清朗空天", dots: ["#3368c6", "#58b368", "#f0a030"], primary: "#3368c6", secondary: "#4da362", accent: "#e68a2e", ink: "#17202e" },
-  { id: "pearl_glass", name: "珍珠通透", dots: ["#39387a", "#4da86b", "#d97a7e"], primary: "#39387a", secondary: "#4da86b", accent: "#d97a7e", ink: "#1b1d33" },
-  { id: "mineral_quad", name: "清润彩韵", dots: ["#4d9a86", "#e46c63", "#e5a83b"], primary: "#4d9a86", secondary: "#e46c63", accent: "#e5a83b", ink: "#1f2933" },
-  { id: "cobalt_editorial", name: "期刊钴蓝", dots: ["#2563eb", "#475569", "#94a3b8"], primary: "#2563eb", secondary: "#475569", accent: "#0284c7", ink: "#181e26" },
-  { id: "warm_ink", name: "暖米墨灰", dots: ["#9f3a38", "#2d7a78", "#c28b42"], primary: "#9f3a38", secondary: "#2d7a78", accent: "#c28b42", ink: "#241f1c" },
+  { id: "original", name: "原图配色", dots: ["#1e3a5f", "#0f766e", "#c85a32", "#64748b", "#d97706"], primary: "#1e3a5f", secondary: "#0f766e", accent: "#c85a32", ink: "#111318" },
+  { id: "npg_classic", name: "Nature / NPG", dots: ["#3C5488", "#00A087", "#E64B35", "#4DBBD5", "#F39B7F"], primary: "#3C5488", secondary: "#00A087", accent: "#E64B35", ink: "#17202e" },
+  { id: "science_aaas", name: "Science / AAAS", dots: ["#3B4992", "#008B45", "#EE0000", "#631879", "#008280"], primary: "#3B4992", secondary: "#008B45", accent: "#EE0000", ink: "#17202e" },
+  { id: "ieee_blue_orange", name: "IEEE 蓝橙", dots: ["#0072CE", "#D95319", "#4A5568", "#77AC30", "#7E2F8E"], primary: "#0072CE", secondary: "#4A5568", accent: "#D95319", ink: "#111827" },
+  { id: "okabe_ito", name: "Okabe-Ito 色盲友好", dots: ["#0072B2", "#009E73", "#D55E00", "#E69F00", "#CC79A7"], primary: "#0072B2", secondary: "#009E73", accent: "#D55E00", ink: "#111827" },
+  { id: "cell_morandi", name: "Cell 莫兰迪", dots: ["#4A6572", "#6B9080", "#C87D55", "#7B749B", "#C9A66B"], primary: "#4A6572", secondary: "#6B9080", accent: "#C87D55", ink: "#1f2933" },
+  { id: "lancet_teal", name: "Lancet 深青", dots: ["#00468B", "#0099B4", "#AD002A", "#42B540", "#925E9F"], primary: "#00468B", secondary: "#0099B4", accent: "#AD002A", ink: "#181e26" },
+  { id: "swiss_mono", name: "Swiss 极简冷灰", dots: ["#18181B", "#3F3F46", "#2563EB", "#71717A", "#CBD5E1"], primary: "#18181B", secondary: "#52525B", accent: "#2563EB", ink: "#111318" },
 ];
 
 export const CANVAS_STYLES = [
-  { id: "pure_white", name: "纯白纸底", bg: "#ffffff", frame: "none", thumb: `<svg viewBox="0 0 80 38"><rect x="6" y="4" width="68" height="30" fill="#fff" stroke="#cbd5e1"/></svg>` },
-  { id: "warm_paper", name: "浅暖米纸", bg: "#faf7f1", frame: "none", thumb: `<svg viewBox="0 0 80 38"><rect x="6" y="4" width="68" height="30" fill="#faf7f1" stroke="#d8ccb4"/></svg>` },
-  { id: "ice_mist", name: "极淡冰蓝", bg: "#f5f9ff", frame: "none", thumb: `<svg viewBox="0 0 80 38"><rect x="6" y="4" width="68" height="30" fill="#f5f9ff" stroke="#cbdcf4"/></svg>` },
-  { id: "open_corners", name: "开放四角标", bg: "#ffffff", frame: "corners", thumb: `<svg viewBox="0 0 80 38"><rect x="6" y="4" width="68" height="30" fill="#fff"/><path d="M11,13V8h7 M62,8h7v5 M11,25v5h7 M62,30h7v-5" fill="none" stroke="#2563eb" stroke-width="1.6"/></svg>` },
-  { id: "journal_topbar", name: "期刊顶细线", bg: "#ffffff", frame: "journal_rule", thumb: `<svg viewBox="0 0 80 38"><rect x="6" y="4" width="68" height="30" fill="#fff" stroke="#e2e8f0"/><line x1="11" y1="9" x2="69" y2="9" stroke="#0f172a" stroke-width="1.8"/></svg>` },
-  { id: "blueprint_grid", name: "淡点阵纸", bg: "#ffffff", frame: "dotgrid", thumb: `<svg viewBox="0 0 80 38"><rect x="6" y="4" width="68" height="30" fill="#fff" stroke="#e2e8f0"/><circle cx="24" cy="19" r="1.2" fill="#94a3b8"/><circle cx="40" cy="19" r="1.2" fill="#94a3b8"/><circle cx="56" cy="19" r="1.2" fill="#94a3b8"/></svg>` },
+  { id: "pure_white", name: "纯白纸", bg: "#ffffff", frame: "none", sw: "#ffffff" },
+  { id: "warm_paper", name: "暖米纸", bg: "#faf8f4", frame: "none", sw: "#f5f0e6" },
+  { id: "ice_mist", name: "冷雾灰", bg: "#f7f9fc", frame: "none", sw: "#edf2f9" },
+  { id: "open_corners", name: "四角标", bg: "#ffffff", frame: "corners", sw: "#e2e8f0" },
+  { id: "journal_topbar", name: "顶细线", bg: "#ffffff", frame: "journal_rule", sw: "#cbd5e1" },
+  { id: "blueprint_grid", name: "淡点阵", bg: "#ffffff", frame: "dotgrid", sw: "#f1f5f9" },
 ];
 
 export const PLATE_STYLES = [

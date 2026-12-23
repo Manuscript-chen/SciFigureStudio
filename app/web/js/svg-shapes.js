@@ -92,8 +92,8 @@ export function renderShapeMarkup(svgRoot, item) {
   }
 
   let bodyMarkup = "";
-  if (shapeType && shapeType.startsWith("ic_")) {
-    bodyMarkup = renderCatalogIconMarkup(shapeType, x, y, w, h, sCol === "none" ? fCol : sCol, sw || 1.9) || "";
+  if (shapeType && (shapeType.startsWith("lu_") || shapeType.startsWith("ic_"))) {
+    bodyMarkup = renderCatalogIconMarkup(shapeType, x, y, w, h, sCol === "none" ? fCol : sCol, sw || 1.7) || "";
   } else if (isSciSpecialShape(shapeType)) {
     bodyMarkup = renderSciSpecialMarkup(shapeType, x, y, w, h, fCol, op, sCol === "none" ? fCol : sCol, sw || 1.6);
   } else {

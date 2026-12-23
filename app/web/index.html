@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
-<meta name="theme-color" content="#eef1f6" />
+<meta name="theme-color" content="#f4f5f7" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="apple-mobile-web-app-title" content="科研图匠" />
@@ -244,7 +244,7 @@
             <div class="pop-panel pop-textbox" id="textboxMenu" role="menu">
               <div class="pop-sec-hd">自定义文本框（支持横排、竖排、边框与阴影）</div>
               <div class="tb-preset-grid" id="textboxPresetGrid"></div>
-              <div class="pop-sec-hd" style="margin-top:8px;">纯矢量艺术字（12 款预设 · 600 DPI 清晰）</div>
+              <div class="pop-sec-hd" style="margin-top:8px;">高审美学术标题与指标徽章（12 款纯矢量）</div>
               <div class="wa-grid wa-grid-3" id="wordArtPresetGrid"></div>
             </div>
           </div>
@@ -498,40 +498,43 @@
   </div>
 </div>
 
-<!-- 200+ Searchable & Recolorable Pure-Vector Icon Studio Modal -->
+<!-- Designer Vector Icons (Lucide) & Publication Color Scientific Illustrations (Bioicons) Modal -->
 <div class="modal-mask" id="iconModal" role="dialog" aria-modal="true" aria-labelledby="iconModalTitle" aria-hidden="true">
   <div class="modal modal-wide">
     <div class="modal-hd">
-      <strong id="iconModalTitle">矢量图标库</strong>
+      <strong id="iconModalTitle">专业矢量图标与科研插图库</strong>
       <div class="row">
         <button type="button" class="btn-sm ai" id="btnAiGenIcon">AI 生成图标</button>
         <button class="tb-btn tb-icon-only" id="btnCloseIcon" type="button" title="关闭" aria-label="关闭">✕</button>
       </div>
     </div>
     <div class="modal-bd">
-      <div class="row" style="gap:10px;flex-wrap:wrap;">
-        <input type="text" class="in-text" id="iconSearchInp" placeholder="搜索图标名称或关键词（如 箭头、DNA、芯片、序号、循环）..." style="flex:1;min-width:220px;" />
-        <div class="row">
+      <div class="row" style="gap:10px;flex-wrap:wrap;justify-content:space-between;">
+        <div class="ic-mode-seg" id="iconModeSeg"></div>
+        <div class="row" id="iconTintWrap">
           <span class="sec-sub">换色</span>
           <div class="ic-tint-bar" id="iconTintBar"></div>
         </div>
       </div>
+      <input type="text" class="in-text" id="iconSearchInp" placeholder="搜索图标或科研插图（如 Attention、CNN、显微镜、DNA、芯片、工作流）..." />
       <div class="ic-cat-bar" id="iconCatTabs"></div>
       <div class="ic-grid" id="iconGridHost"></div>
     </div>
   </div>
 </div>
 
-<!-- Template & Custom Template Studio Modal -->
+<!-- Publication WYSIWYG Template & Custom Template Studio Modal -->
 <div class="modal-mask" id="templateModal" role="dialog" aria-modal="true" aria-labelledby="tplModalTitle" aria-hidden="true">
   <div class="modal modal-wide">
     <div class="modal-hd">
-      <strong id="tplModalTitle">科研构图与自定义模板库</strong>
+      <strong id="tplModalTitle">顶刊科研构图与自定义模板库</strong>
       <button class="tb-btn tb-icon-only" id="btnCloseTpl" type="button" title="关闭" aria-label="关闭">✕</button>
     </div>
     <div class="modal-bd">
-      <div class="row" style="gap:10px;">
-        <input type="text" class="in-text" id="tplSearchInp" placeholder="搜索架构图、技术路线、流程图、时间轴或自定义模板..." style="flex:1;" />
+      <div class="tpl-toolbar">
+        <input type="text" class="in-text" id="tplSearchInp" placeholder="搜索 Nature、CVPR、NSFC、架构、路线图、多子图或自定义模板..." style="flex:1;min-width:200px;" />
+        <button type="button" class="btn-sm" id="btnShowSaveTpl">+ 保存当前图为模板</button>
+        <button type="button" class="btn-sm ai" id="btnAiMakeTpl">AI 按课题定制</button>
       </div>
       <div class="tpl-save-bar is-hidden" id="tplSaveBar">
         <input type="text" class="in-text" id="tplNameInp" placeholder="输入自定义模板名称..." style="flex:1;" />

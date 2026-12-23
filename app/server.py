@@ -37,6 +37,7 @@ from publisher import export_fast_png_bytes, export_native_pptx, export_publicat
 from scene_engine import SceneStore
 from storage_guard import (
     APP_VERSION,
+    SAFE_ASSET_NAME_RE,
     SAFE_JS_NAME_RE,
     is_loopback_address,
     is_valid_host_header,
@@ -433,6 +434,11 @@ def make_handler(rt: AppRuntime):
                 if not SAFE_JS_NAME_RE.match(name):
                     return self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Invalid module path."}, 400)
                 return self._serve_file(WEB_DIR / "js" / name, "application/javascript; charset=utf-8")
+            if path.startswith("/assets/"):
+                name = path[8:]
+                if not SAFE_ASSET_NAME_RE.match(name):
+                    return self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Invalid asset path."}, 400)
+                return self._serve_file(WEB_DIR / "assets" / name, "application/json; charset=utf-8")
             if path == "/api/health":
                 return self._send_json(rt.health_data())
             if path == "/api/bootstrap":

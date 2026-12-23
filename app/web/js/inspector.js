@@ -49,22 +49,22 @@ export function renderSidebar() {
 function renderPropsTab(body, fig) {
   const sc = getScene(fig.id);
 
-  // 1. Canvas unselected -> Clean Page Background, Academic Theme & Live Document Color Batch Replacer (ZERO duplicate insert buttons!)
+  // 1. Canvas unselected -> Sleek Swiss Paper Chips, Journal Palette Strips & Live Document Colors
   if (!APP.selectedIds.length) {
     const docCols = extractDocumentColors(12);
     const curBg = sc.canvasBgHex || (CANVAS_STYLES.find((c) => c.id === sc.canvasBgId)?.bg || "#FFFFFF");
     body.innerHTML = `
       <div class="sec">
-        <div class="sec-hd"><span>页面背景与纸底</span><button type="button" class="btn-sm btn-xs ${sc.canvasTransparent ? "active" : ""}" id="btnSideTransBg">透明底</button></div>
-        ${renderColorChipHtml("btnSideBgHex", sc.canvasTransparent ? "" : curBg, "自定义底色")}
-        <div class="style-grid">${CANVAS_STYLES.map((c) => `<button type="button" class="st-card ${!sc.canvasBgHex && !sc.canvasTransparent && sc.canvasBgId === c.id ? "active" : ""}" data-cbg="${c.id}"><div class="st-thumb">${c.thumb}</div><div class="st-name">${c.name}</div></button>`).join("")}</div>
+        <div class="sec-hd"><span>画布纸底</span><button type="button" class="btn-sm btn-xs ${sc.canvasTransparent ? "active" : ""}" id="btnSideTransBg">透明底</button></div>
+        ${renderColorChipHtml("btnSideBgHex", sc.canvasTransparent ? "" : curBg, "背景色")}
+        <div class="paper-chip-grid">${CANVAS_STYLES.map((c) => `<button type="button" class="paper-chip ${!sc.canvasBgHex && !sc.canvasTransparent && sc.canvasBgId === c.id ? "active" : ""}" data-cbg="${c.id}"><span class="paper-sw" style="background:${c.sw || c.bg}"></span><span>${c.name}</span></button>`).join("")}</div>
       </div>
       <div class="sec">
-        <div class="sec-hd"><span>学术主题配色</span></div>
-        <div class="style-grid">${GLOBAL_PALETTES.map((p) => `<button type="button" class="st-card ${sc.paletteId === p.id ? "active" : ""}" data-pal="${p.id}"><div class="st-thumb"><svg viewBox="0 0 80 34"><rect x="4" y="5" width="21" height="24" rx="3" fill="${p.dots[0]}"/><rect x="30" y="5" width="21" height="24" rx="3" fill="${p.dots[1]}"/><rect x="56" y="5" width="20" height="24" rx="3" fill="${p.dots[2]}"/></svg></div><div class="st-name">${p.name}</div></button>`).join("")}</div>
+        <div class="sec-hd"><span>顶刊主题配色</span><span class="sec-sub">一键换色</span></div>
+        <div class="pal-list">${GLOBAL_PALETTES.map((p) => `<button type="button" class="pal-row ${sc.paletteId === p.id ? "active" : ""}" data-pal="${p.id}"><span class="pal-strip">${p.dots.map((d) => `<i style="background:${d}"></i>`).join("")}</span><span class="pal-row-name">${p.name}</span><span class="pal-row-dot" aria-hidden="true"></span></button>`).join("")}</div>
       </div>
       <div class="sec">
-        <div class="sec-hd"><span>本图已用色（点击批量换色）</span><span class="sec-sub">${docCols.length} 色</span></div>
+        <div class="sec-hd"><span>本图已用色</span><span class="sec-sub">点击批量替换 · ${docCols.length} 色</span></div>
         <div class="doc-color-grid">${docCols.length
           ? docCols.map((d) => `<button type="button" class="doc-sw" data-docrep="${d.hex}" data-color-trigger="1" aria-label="批量替换 ${d.hex}"><span class="doc-sw-dot" style="background:${d.hex}"></span><span>${d.hex.slice(1)}</span></button>`).join("")
           : `<span class="sec-sub">暂未检测到可替换颜色</span>`}</div>
