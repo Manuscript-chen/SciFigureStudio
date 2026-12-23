@@ -319,29 +319,40 @@ def make_handler(rt: AppRuntime):
                     return False
             return True
 
+        def _drain_request_body(self) -> None:
+            try:
+                n = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError:
+                return
+            if 0 < n <= 65536:
+                try:
+                    self.rfile.read(n)
+                except OSError as exc:
+                    LOGGER.debug("Ignoring drain error on rejected POST: %s", exc)
+
+        def _reject(self, obj: Dict[str, Any], is_post: bool, status: int = 403) -> bool:
+            if is_post:
+                self._drain_request_body()
+            self._send_json(obj, status)
+            return False
+
         def _check_request_guards(self, path: str, is_post: bool) -> bool:
             host = self.headers.get("Host", "")
             if not is_valid_host_header(host, rt.lan_mode):
-                self._send_json({"ok": False, "code": "ERR_INVALID_HOST", "error": "Invalid Host header."}, 403)
-                return False
+                return self._reject({"ok": False, "code": "ERR_INVALID_HOST", "error": "Invalid Host header."}, is_post)
             if is_post:
                 origin = self.headers.get("Origin", "")
                 if not is_valid_origin_header(origin, host, rt.lan_mode):
-                    self._send_json({"ok": False, "code": "ERR_INVALID_ORIGIN", "error": "Cross-origin POST blocked."}, 403)
-                    return False
+                    return self._reject({"ok": False, "code": "ERR_INVALID_ORIGIN", "error": "Cross-origin POST blocked."}, is_post)
             if path in STRICT_LOOPBACK_PATHS and not self._is_true_loopback():
-                self._send_json({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "Endpoint restricted to loopback client."}, 403)
-                return False
+                return self._reject({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "Endpoint restricted to loopback client."}, is_post)
             if path in PAIRED_AI_PATHS and not self._is_true_loopback():
                 if not rt.lan_mode:
-                    self._send_json({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "Endpoint restricted to loopback client."}, 403)
-                    return False
+                    return self._reject({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "Endpoint restricted to loopback client."}, is_post)
                 if not self._has_valid_pair_session():
-                    self._send_json({"ok": False, "code": "ERR_PAIR_REQUIRED", "error": "Mobile pairing required for AI access."}, 403)
-                    return False
+                    return self._reject({"ok": False, "code": "ERR_PAIR_REQUIRED", "error": "Mobile pairing required for AI access."}, is_post)
             if path == "/api/mobile/claim" and not rt.lan_mode and not self._is_true_loopback():
-                self._send_json({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "LAN pairing mode is not enabled."}, 403)
-                return False
+                return self._reject({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "LAN pairing mode is not enabled."}, is_post)
             return True
 
         def _read_json(self) -> Optional[Dict[str, Any]]:

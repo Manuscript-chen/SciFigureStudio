@@ -311,10 +311,17 @@ def _draw_heatmap(fig: Any, ax: Any, headers: List[str], rows: List[List[str]], 
     ax.set_yticklabels(row_labels)
     vmin, vmax = float(np.min(mat)), float(np.max(mat))
     mid = (vmin + vmax) / 2.0
+    dark_low = cmap_name in ("viridis", "cividis")
     for ri in range(mat.shape[0]):
         for ci in range(mat.shape[1]):
             val = mat[ri, ci]
-            txt_col = "#ffffff" if (val > mid if cmap_name != "RdBu_r" else abs(val - mid) > (vmax - vmin) * 0.3) else "#0f172a"
+            if cmap_name == "RdBu_r":
+                use_white = abs(val - mid) > (vmax - vmin) * 0.3
+            elif dark_low:
+                use_white = val < mid
+            else:
+                use_white = val > mid
+            txt_col = "#ffffff" if use_white else "#0f172a"
             ax.text(ci, ri, f"{val:.2f}" if abs(val) < 10 else f"{val:.0f}", ha="center", va="center", color=txt_col, fontsize=max(7.2, opts["fontSize"] - 1.2), fontweight="bold")
     if opts.get("showLegend", True):
         cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
@@ -343,7 +350,7 @@ def _draw_radar(ax: Any, headers: List[str], rows: List[List[str]], colors: List
         ax.plot(angles, vals, color=c, linewidth=1.8, label=sname)
         ax.fill(angles, vals, color=c, alpha=0.16)
     if opts.get("showLegend", True):
-        ax.legend(frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.4), loc="upper right", bbox_to_anchor=(1.22, 1.12))
+        ax.legend(frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.5), loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=min(len(series_names), 3))
 
 
 def _draw_roc(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
