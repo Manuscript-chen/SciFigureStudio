@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | **当前版本** | `v1.6.0` | `GET /api/health` |
 | **后端模块（10 个）** | `storage_guard.py`、`mobile_pairing.py`、`chart_renderer.py`、`math_renderer.py`（纯矢量矩阵、分段函数与多行公式排版器）、`learning_memory.py`、`scene_engine.py`、`server.py`、`publisher.py`、`studio_tools.py`、`mcp_server.py`（全部 <= 850 行，0 静默吞错） | `scripts/preflight.py` Layer 1–2 |
-| **前端与 PWA（19 模块 + 清单与图标）** | `index.html`（WPS 演示三层顶栏 + 左缩略图栏 + 标尺画布 + 右对象属性面板 + 38px 右侧快捷条）、`styles.css`（6 层 `@layer`、WPS 橙红 `#D64522` 品牌色 >= 5.2:1 对比度、0 `!important`、0 裸 `z-index`、0 emoji 图标）、`manifest.webmanifest`、`sw.js` + `js/` 下 19 个 ES 模块（新增 `wps-ribbon.js`，全部 <= 600 行） | `scripts/preflight.py` Layer 1–4 |
+| **前端与 PWA（19 模块 + 清单与图标）** | `index.html`（WPS 演示三层顶栏 + 左缩略图栏 + 标尺画布 + 右对象属性面板 + 38px 右侧快捷条）、`styles.css`（6 层 `@layer`、WPS 橙红 `#C93B18` 品牌色 >= 5.09:1 对比度、0 `!important`、0 裸 `z-index`、0 emoji 图标）、`manifest.webmanifest`、`sw.js` + `js/` 下 19 个 ES 模块（新增 `wps-ribbon.js`，全部 <= 600 行） | `scripts/preflight.py` Layer 1–4 |
 | **核心能力** | WPS 双层功能区与右侧格式栏、90 种 WPS 形状与科研图标（支持形状内双击写字与 Shift 等比）、WPS 9 分类公式编辑器（含矩阵与分段函数）、10 类离线纯矢量图表、独立填充与描边、双色多角度渐变、专业取色器与吸管、本图已用色提取与一键批量替换、黑白与三类色盲视觉预览、手机 7 键触控栏与扫码配对解锁 AI | `scripts/preflight.py --negative-probes` |
 | **安全边界** | 默认仅监听 `127.0.0.1`；`--lan` 模式按两级鉴权：OS 级路由永久仅限回环；AI 路由需扫码或限流 6 位码换取的 `HttpOnly; SameSite=Lax` Cookie，刷新口令立即吊销 | `scripts/preflight.py` Layer 5 |
 | **文案与视觉** | `human-voice` 扫描全仓 0 命中；桌面 1440×900、中屏 1024×768、手机 390×844、取色器弹窗、90 形状面板、WPS 矩阵公式弹窗与 600 DPI 真导出彩稿均已逐张高分辨率人工审图 | `scan_ai_slop.py` + 高分辨率审图 |

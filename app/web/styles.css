@@ -14,11 +14,12 @@
     --ink: #1f2329;
     --ink-2: #3d4450;
     --ink-3: #646b78;
-    /* WPS Presentation Signature Vermilion-Orange (5.27:1 contrast with white text) */
-    --accent: #d64522;
-    --accent-hover: #bd3a1a;
-    --accent-bg: #fff1ec;
-    --accent-bd: #f7b8a3;
+    /* WPS Presentation Signature Vermilion-Orange (WCAG AA >= 5.1:1 on white, >= 5.5:1 accent-ink on tinted/panel surfaces) */
+    --accent: #c93b18;
+    --accent-hover: #ad2f11;
+    --accent-ink: #b83312;
+    --accent-bg: #fff4ef;
+    --accent-bd: #f5b49b;
     --wps-home: #5c7cfa;
     --ai: #0f766e;
     --ai-hover: #115e59;
@@ -292,7 +293,7 @@
   .rib-big[aria-expanded="true"] svg.chev, .rib-sm[aria-expanded="true"] svg.chev, .tb-btn[aria-expanded="true"] svg.chev {
     transform: rotate(180deg);
   }
-  .rib-big.active { background: var(--accent-bg); border-color: var(--accent-bd); color: var(--accent); font-weight: 600; }
+  .rib-big.active { background: var(--accent-bg); border-color: var(--accent-bd); color: var(--accent-ink); font-weight: 600; }
   .rib-big.ai-tool.active { background: var(--ai-bg); border-color: var(--ai-bd); color: var(--ai); }
 
   .rib-sm {
@@ -302,7 +303,7 @@
     display: inline-flex; align-items: center; gap: 4px;
   }
   .rib-sm svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
-  .rib-sm.active { background: var(--accent-bg); border-color: var(--accent-bd); color: var(--accent); font-weight: 600; }
+  .rib-sm.active { background: var(--accent-bg); border-color: var(--accent-bd); color: var(--accent-ink); font-weight: 600; }
   .rib-sm.locked-brush { background: #fef3c7; border-color: #f59e0b; color: #b45309; font-weight: 700; }
   .rib-compact-tag { height: 22px; padding: 0 6px; font-size: 11px; }
 
@@ -328,7 +329,7 @@
     cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
   }
   .rib-ico svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; }
-  .rib-ico.active { background: var(--accent-bg); border-color: var(--accent-bd); color: var(--accent); }
+  .rib-ico.active { background: var(--accent-bg); border-color: var(--accent-bd); color: var(--accent-ink); }
   .rib-acolor { flex-direction: column; gap: 0; line-height: 1; font-weight: 700; }
 
   /* Design Tab Mini WPS Theme Cards inside 68px Ribbon */
@@ -339,7 +340,7 @@
     font-size: 11px; font-weight: 500; cursor: pointer;
     display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   }
-  .rib-pal-pill.active { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+  .rib-pal-pill.active { border-color: var(--accent); background: var(--accent-bg); color: var(--accent-ink); font-weight: 600; }
   .rib-pal-dots { display: inline-flex; gap: 3px; }
   .rib-pal-dots i { width: 14px; height: 16px; border-radius: 2px; display: block; }
 
@@ -579,7 +580,7 @@
 
   /* WPS Bottom Status Bar Controls */
   .sb-toggle { border: none; background: transparent; color: var(--ink-2); font-family: inherit; font-size: 11.5px; cursor: pointer; padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
-  .sb-toggle.active { color: var(--accent); font-weight: 600; }
+  .sb-toggle.active { color: var(--accent-ink); font-weight: 600; }
   .sb-warn-pill { height: 19px; padding: 0 7px; border-radius: 99px; border: 1px solid var(--line-strong); background: #ffffff; color: var(--ink-3); font-family: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
   .sb-warn-pill.has-warn { background: var(--warn-bg); border-color: var(--warn-bd); color: var(--warn); }
   .sb-warn-pill.active { background: var(--danger-bg); border-color: #fca5a5; color: var(--danger); }
