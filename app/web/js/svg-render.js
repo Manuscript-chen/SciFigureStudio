@@ -493,9 +493,9 @@ export function renderSelectionOverlay(ovHost, fig) {
       }
       g.innerHTML = `${midDot}
         <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rHit}" fill="transparent"/>
-        <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rVis}" fill="#fff" stroke="#2563eb" stroke-width="2"/>
+        <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rVis}" fill="#fff" stroke="#d64522" stroke-width="2"/>
         <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="${rHit}" fill="transparent"/>
-        <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="${rVis}" fill="#fff" stroke="#2563eb" stroke-width="2"/>`;
+        <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="${rVis}" fill="#fff" stroke="#d64522" stroke-width="2"/>`;
       ovHost.appendChild(g);
       g.querySelectorAll(".conn-handle").forEach((h) => h.addEventListener("pointerdown", (e) => _startConnectorHandleDrag(e, it, h.dataset.end)));
       return;
@@ -513,8 +513,8 @@ export function renderSelectionOverlay(ovHost, fig) {
   const g = document.createElementNS(ns, "g");
   g.setAttribute("id", "selBoxG");
   const locked = ids.length === 1 && isLocked(ids[0], fig);
-  const sc = locked ? "#f59e0b" : (ids.length === 1 && findItem(ids[0], fig)?.isAiRegion ? "#0f766e" : "#1d4ed8");
-  g.innerHTML = `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" fill="none" stroke="${sc}" stroke-width="1.5" ${locked ? 'stroke-dasharray="4 3"' : ""} pointer-events="none"/>`;
+  const sc = locked ? "#f59e0b" : (ids.length === 1 && findItem(ids[0], fig)?.isAiRegion ? "#0f766e" : "#d64522");
+  g.innerHTML = `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" fill="none" stroke="${sc}" stroke-width="1.4" ${locked ? 'stroke-dasharray="4 3"' : ""} pointer-events="none"/>`;
 
   if (ids.length === 1 && !locked) {
     const hVis = coarse ? 11 : 9;
@@ -528,11 +528,11 @@ export function renderSelectionOverlay(ovHost, fig) {
       hit.addEventListener("pointerdown", (e) => _startCornerResize(e, ids[0], pt.c));
       g.appendChild(hit);
 
-      const h = document.createElementNS(ns, "rect");
+      const h = document.createElementNS(ns, "circle");
       h.setAttribute("class", "sel-handle"); h.setAttribute("data-corner", pt.c);
-      h.setAttribute("x", (pt.x - hVis / 2).toFixed(1)); h.setAttribute("y", (pt.y - hVis / 2).toFixed(1));
-      h.setAttribute("width", String(hVis)); h.setAttribute("height", String(hVis)); h.setAttribute("rx", "2.5");
-      h.setAttribute("fill", "#fff"); h.setAttribute("stroke", sc); h.setAttribute("stroke-width", "1.7");
+      h.setAttribute("cx", pt.x.toFixed(1)); h.setAttribute("cy", pt.y.toFixed(1));
+      h.setAttribute("r", (hVis / 2).toFixed(1));
+      h.setAttribute("fill", "#ffffff"); h.setAttribute("stroke", sc); h.setAttribute("stroke-width", "1.6");
       h.addEventListener("pointerdown", (e) => _startCornerResize(e, ids[0], pt.c));
       g.appendChild(h);
     }

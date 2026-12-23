@@ -32,11 +32,28 @@ import {
   activateFormatPainter, alignDistributeSelected, canExplodeBlock, deleteSelected,
   duplicateSelected, exitFormatPainter, explodeSelectedBlock, groupSelected, setTool, ungroupSelected,
 } from "/js/wps-commands.js";
+import {
+  initWpsChrome, registerWpsChromeCallbacks, renderLeftSlidePane,
+  renderWpsDocTabs, syncRibbonFormatBar, syncRightRailActive,
+} from "/js/wps-ribbon.js";
 
 function renderSidebarAll() {
   renderSidebar();
   updateMobileSelectionBar();
   renderRibbonDesignPalettes();
+  renderWpsDocTabs();
+  renderLeftSlidePane();
+  syncRibbonFormatBar();
+  syncRightRailActive();
+}
+
+function switchFigureById(figId) {
+  APP.figId = figId;
+  const sel = document.getElementById("figureSelect");
+  if (sel) sel.value = figId;
+  APP.selectedIds = [];
+  renderCanvas(); renderSidebarAll(); renderAiDrawerMeta(); updateHistoryButtons();
+  requestAnimationFrame(fitViewport);
 }
 
 registerHooks({ renderCanvas, renderSidebar: renderSidebarAll, renderAiDrawerMeta });
@@ -45,6 +62,13 @@ registerInteractionCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer }
 registerInspectorCallbacks({ toggleAiDrawer });
 registerContextMenuCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer, openInlineTextEditor });
 registerTouchCallbacks({ clientToSvg, applyCanvasTransform, openInlineTextEditor, cancelMoveDrag: cancelActiveMoveDrag });
+registerWpsChromeCallbacks({
+  onSwitchFig: switchFigureById,
+  onSwitchRibbon: switchRibbonTab,
+  onToggleAi: () => { closeAllPopovers(); closeContextMenu(); toggleAiDrawer(); syncRightRailActive(); },
+  onRenderSidebar: renderSidebarAll,
+  onFitViewport: fitViewport,
+});
 
 const POPOVERS = [
   { menuId: "shapeMenu", btnId: "btnShapeTool" },
@@ -156,6 +180,7 @@ registerMobileUiCallbacks({ togglePopover, closeAllPopovers, renderShapePicker, 
 
 function initUI() {
   initMotionScale();
+  initWpsChrome();
   renderShapePicker();
   initMathModal();
   initChartModal();
@@ -265,13 +290,20 @@ function initUI() {
     if (r.ok) { await bootApp(); showToast("已切换项目工程"); }
     else if (!r.cancelled) showToast(humanError(r, "切换目录失败"));
   };
-  document.getElementById("figureSelect").onchange = (e) => {
-    APP.figId = e.target.value; APP.selectedIds = [];
-    renderCanvas(); renderSidebarAll(); renderAiDrawerMeta(); updateHistoryButtons();
-    requestAnimationFrame(fitViewport);
-  };
+  document.getElementById("btnFileMenu")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePopover("exportMenu", "btnExportMenu");
+  });
+  document.getElementById("btnQuickSvg")?.addEventListener("click", () => {
+    dlBlob(new Blob([serializeCleanSvg()], { type: "image/svg+xml;charset=utf-8" }), `${getCurFig()?.name || "fig"}_edited.svg`);
+    showToast("已保存 SVG");
+  });
+  document.getElementById("btnQuickFit")?.addEventListener("click", fitViewport);
+  document.getElementById("figureSelect").onchange = (e) => switchFigureById(e.target.value);
   document.getElementById("btnUndo").onclick = undo;
   document.getElementById("btnRedo").onclick = redo;
+  document.getElementById("btnUndoMob")?.addEventListener("click", undo);
+  document.getElementById("btnRedoMob")?.addEventListener("click", redo);
   document.getElementById("btnSnapToggle").onclick = () => { APP.snapEnabled = !APP.snapEnabled; renderCanvas(); showToast(APP.snapEnabled ? "红线吸附已开" : "红线吸附已关"); };
 
   const cmp = document.getElementById("btnCompare");
@@ -292,8 +324,8 @@ function initUI() {
   };
 
   document.querySelectorAll("[data-stab]").forEach((t) => t.onclick = () => { APP.sideTab = t.dataset.stab; renderSidebarAll(); });
-  document.getElementById("btnToggleAiDrawer").onclick = () => { closeAllPopovers(); closeContextMenu(); toggleAiDrawer(); };
-  document.getElementById("btnCloseAiDrawer").onclick = () => toggleAiDrawer(false);
+  document.getElementById("btnToggleAiDrawer").onclick = () => { closeAllPopovers(); closeContextMenu(); toggleAiDrawer(); syncRightRailActive(); };
+  document.getElementById("btnCloseAiDrawer").onclick = () => { toggleAiDrawer(false); syncRightRailActive(); };
 
   const aiPromptInp = document.getElementById("aiPromptInput");
   bindImeGuard(aiPromptInp);

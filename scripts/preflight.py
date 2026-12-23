@@ -669,6 +669,20 @@ def _run_playwright_probes(
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(140)
 
+            # Authentic WPS Presentation chrome: Doc tabs, Left slide thumbnails, Live Ribbon font bar, Far-right icon rail
+            if page.locator("#wpsDocTabs .wps-doc-tab").count() < 1:
+                errs.append("WPS document tab strip (#wpsDocTabs) did not render figure tabs")
+            if page.locator("#wpsLeftPane .wps-slide-item").count() < 1:
+                errs.append("WPS left slide thumbnail pane (#wpsLeftPane) did not render figure cards")
+            if page.locator(".wps-right-rail .rail-btn").count() < 6:
+                errs.append("WPS far-right quick icon rail (.wps-right-rail) missing icons")
+            if page.locator("#ribFontFamily option").count() < 5:
+                errs.append("WPS Home Ribbon live font family dropdown did not populate")
+            if not page.evaluate("() => document.getElementById('ribFontFamily').value"):
+                errs.append("WPS Home Ribbon #ribFontFamily showed blank unselected value")
+            if "0项" in (page.locator("#wpsLeftPane").inner_text() or ""):
+                errs.append("WPS left slide thumbnail pane showed 0项 instead of real block counts")
+
             # WPS Ribbon tabs (Design + View + Colorblind simulator) + Document Colors + Color Studio Popover
             if page.locator(".doc-sw").count() < 3:
                 errs.append(f"Document color extraction found too few swatches: {page.locator('.doc-sw').count()}")

@@ -210,10 +210,14 @@ export function isImeEvent(ev, el) {
 
 export function updateHistoryButtons() {
   const h = APP.figId ? getHist(APP.figId) : { past: [], future: [] };
-  const btnU = document.getElementById("btnUndo");
-  const btnR = document.getElementById("btnRedo");
-  if (btnU) btnU.disabled = !h.past.length;
-  if (btnR) btnR.disabled = !h.future.length;
+  for (const id of ["btnUndo", "btnUndoMob"]) {
+    const el = document.getElementById(id);
+    if (el) el.disabled = !h.past.length;
+  }
+  for (const id of ["btnRedo", "btnRedoMob"]) {
+    const el = document.getElementById(id);
+    if (el) el.disabled = !h.future.length;
+  }
 }
 
 export function pushHistory(isAiBatch = false) {
