@@ -20,6 +20,16 @@ def _normalize_latex(raw: str) -> str:
         txt = txt[2:-2].strip()
     elif txt.startswith("$") and txt.endswith("$") and len(txt) > 2:
         txt = txt[1:-1].strip()
+    # Map common WPS/LaTeX convenience commands to matplotlib STIX equivalents
+    txt = re.sub(r"\\text\{([^}]*)\}", r"\\mathrm{\1}", txt)
+    txt = re.sub(r"\\operatorname\{([^}]*)\}", r"\\mathrm{\1}", txt)
+    txt = re.sub(r"\\le(?![a-zA-Z])", r"\\leq", txt)
+    txt = re.sub(r"\\ge(?![a-zA-Z])", r"\\geq", txt)
+    txt = re.sub(r"\\land(?![a-zA-Z])", r"\\wedge", txt)
+    txt = re.sub(r"\\lor(?![a-zA-Z])", r"\\vee", txt)
+    txt = txt.replace(r"\argmax", r"\mathrm{arg\,max}").replace(r"\argmin", r"\mathrm{arg\,min}")
+    txt = txt.replace(r"\implies", r"\Rightarrow").replace(r"\iff", r"\Leftrightarrow")
+    txt = txt.replace(r"\dots", r"\ldots")
     return txt
 
 
@@ -83,17 +93,181 @@ def _render_cached(expr: str, color: str, font_size: float) -> Tuple[str, float,
     return svg, inner, w, h
 
 
+_ENV_RE = re.compile(r"\\begin\{(pmatrix|bmatrix|vmatrix|Bmatrix|matrix|cases)\}([\s\S]*?)\\end\{\1\}")
+
+
+def _draw_delim(kind: str, side: str, x: float, y: float, h: float, color: str) -> Tuple[str, float]:
+    """Return crisp scalable vector SVG delimiter path and its width."""
+    sw = max(1.15, min(2.0, h * 0.025))
+    y0, y1, ym = y, y + h, y + h / 2.0
+    if kind == "vmatrix":
+        return f'<line x1="{x + 3:.1f}" y1="{y0:.1f}" x2="{x + 3:.1f}" y2="{y1:.1f}" stroke="{color}" stroke-width="{sw:.2f}" stroke-linecap="round"/>', 6.5
+    if kind == "bmatrix":
+        w = 6.5
+        if side == "L":
+            d = f"M{x + w:.1f},{y0:.1f} H{x + 1.5:.1f} V{y1:.1f} H{x + w:.1f}"
+        else:
+            d = f"M{x:.1f},{y0:.1f} H{x + w - 1.5:.1f} V{y1:.1f} H{x:.1f}"
+        return f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{sw:.2f}" stroke-linecap="square" stroke-linejoin="miter"/>', w + 2.0
+    if kind == "pmatrix":
+        w = min(10.0, max(6.5, h * 0.14))
+        if side == "L":
+            d = f"M{x + w:.1f},{y0:.1f} C{x + 1.2:.1f},{y0 + h * 0.25:.1f} {x + 1.2:.1f},{y1 - h * 0.25:.1f} {x + w:.1f},{y1:.1f}"
+        else:
+            d = f"M{x:.1f},{y0:.1f} C{x + w - 1.2:.1f},{y0 + h * 0.25:.1f} {x + w - 1.2:.1f},{y1 - h * 0.25:.1f} {x:.1f},{y1:.1f}"
+        return f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{sw:.2f}" stroke-linecap="round"/>', w + 1.5
+    if kind in ("Bmatrix", "cases"):
+        w = min(11.0, max(7.5, h * 0.16))
+        if side == "L":
+            mx = x + w * 0.52
+            d = (
+                f"M{x + w:.1f},{y0:.1f} Q{mx:.1f},{y0:.1f} {mx:.1f},{y0 + h * 0.22:.1f} "
+                f"L{mx:.1f},{ym - h * 0.08:.1f} Q{mx:.1f},{ym:.1f} {x + 1.0:.1f},{ym:.1f} "
+                f"Q{mx:.1f},{ym:.1f} {mx:.1f},{ym + h * 0.08:.1f} "
+                f"L{mx:.1f},{y1 - h * 0.22:.1f} Q{mx:.1f},{y1:.1f} {x + w:.1f},{y1:.1f}"
+            )
+            return f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{sw:.2f}" stroke-linecap="round"/>', w + 2.5
+        if kind == "Bmatrix":
+            mx = x + w * 0.48
+            d = (
+                f"M{x:.1f},{y0:.1f} Q{mx:.1f},{y0:.1f} {mx:.1f},{y0 + h * 0.22:.1f} "
+                f"L{mx:.1f},{ym - h * 0.08:.1f} Q{mx:.1f},{ym:.1f} {x + w - 1.0:.1f},{ym:.1f} "
+                f"Q{mx:.1f},{ym:.1f} {mx:.1f},{ym + h * 0.08:.1f} "
+                f"L{mx:.1f},{y1 - h * 0.22:.1f} Q{mx:.1f},{y1:.1f} {x:.1f},{y1:.1f}"
+            )
+            return f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{sw:.2f}" stroke-linecap="round"/>', w + 2.5
+    return "", 0.0
+
+
+def _wrap_composed_svg(inner: str, w: float, h: float) -> str:
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+        f'viewBox="0 0 {w:.1f} {h:.1f}" preserveAspectRatio="xMidYMid meet">{inner}</svg>'
+    )
+
+
+def _render_composite_expr(expr: str, color: str, font_size: float) -> Tuple[str, str, float, float]:
+    """Render matrices (pmatrix/bmatrix/vmatrix/Bmatrix/matrix), piecewise cases, and multi-line formulas."""
+    m = _ENV_RE.search(expr)
+    if m:
+        env = m.group(1)
+        prefix = expr[:m.start()].strip()
+        body = m.group(2).strip()
+        suffix = expr[m.end():].strip()
+
+        raw_rows = [r.strip() for r in re.split(r"\\\\", body) if r.strip()]
+        if not raw_rows:
+            raise ValueError("Empty matrix or cases environment.")
+        grid: List[List[Tuple[str, float, float]]] = []
+        max_cols = 1
+        for r_idx, row_str in enumerate(raw_rows):
+            cells = [c.strip() for c in row_str.split("&")]
+            max_cols = max(max_cols, len(cells))
+            row_rendered: List[Tuple[str, float, float]] = []
+            for c_idx, cell_expr in enumerate(cells):
+                if not cell_expr:
+                    row_rendered.append(("", 8.0, font_size))
+                else:
+                    _, c_in, cw, ch = _render_cached(cell_expr, color, font_size)
+                    c_in = _namespace_svg_ids(c_in, f"r{r_idx}c{c_idx}")
+                    row_rendered.append((c_in, cw, ch))
+            grid.append(row_rendered)
+
+        for row in grid:
+            while len(row) < max_cols:
+                row.append(("", 6.0, font_size))
+
+        col_w = [max(row[c][1] for row in grid) for c in range(max_cols)]
+        row_h = [max(cell[2] for cell in row) for row in grid]
+        col_gap = max(10.0, font_size * 0.72)
+        row_gap = max(5.0, font_size * 0.38)
+        mat_w = sum(col_w) + col_gap * max(0, max_cols - 1)
+        mat_h = sum(row_h) + row_gap * max(0, len(grid) - 1) + 6.0
+
+        pref_in, pw, ph = ("", 0.0, 0.0)
+        if prefix:
+            _, pref_in, pw, ph = _render_cached(prefix, color, font_size)
+            pref_in = _namespace_svg_ids(pref_in, "pre")
+        suff_in, sw, sh = ("", 0.0, 0.0)
+        if suffix:
+            _, suff_in, sw, sh = _render_cached(suffix, color, font_size)
+            suff_in = _namespace_svg_ids(suff_in, "suf")
+
+        total_h = max(mat_h, ph, sh) + 4.0
+        parts: List[str] = []
+        cur_x = 2.0
+        if pref_in:
+            py = (total_h - ph) / 2.0
+            parts.append(f'<g transform="translate({cur_x:.1f},{py:.1f})">{pref_in}</g>')
+            cur_x += pw + 6.0
+
+        mat_y = (total_h - mat_h) / 2.0
+        ld_svg, ld_w = _draw_delim(env, "L", cur_x, mat_y + 1.0, mat_h - 2.0, color)
+        if ld_svg:
+            parts.append(ld_svg)
+            cur_x += ld_w + 3.0
+
+        cell_y = mat_y + 3.0
+        for r_idx, row in enumerate(grid):
+            cx = cur_x
+            rh = row_h[r_idx]
+            for c_idx, (c_in, cw, ch) in enumerate(row):
+                if c_in:
+                    align_x = cx if env == "cases" else cx + (col_w[c_idx] - cw) / 2.0
+                    align_y = cell_y + (rh - ch) / 2.0
+                    parts.append(f'<g transform="translate({align_x:.1f},{align_y:.1f})">{c_in}</g>')
+                cx += col_w[c_idx] + col_gap
+            cell_y += rh + row_gap
+        cur_x += mat_w + 3.0
+
+        rd_svg, rd_w = _draw_delim(env, "R", cur_x, mat_y + 1.0, mat_h - 2.0, color)
+        if rd_svg:
+            parts.append(rd_svg)
+            cur_x += rd_w + 2.0
+
+        if suff_in:
+            cur_x += 4.0
+            sy = (total_h - sh) / 2.0
+            parts.append(f'<g transform="translate({cur_x:.1f},{sy:.1f})">{suff_in}</g>')
+            cur_x += sw
+
+        total_w = round(cur_x + 3.0, 1)
+        total_h = round(total_h, 1)
+        inner = "".join(parts)
+        return _wrap_composed_svg(inner, total_w, total_h), inner, total_w, total_h
+
+    # Top-level multi-line equation split on \\
+    if r"\\" in expr:
+        lines = [ln.strip() for ln in re.split(r"\\\\", expr) if ln.strip()]
+        rendered = []
+        for idx, ln in enumerate(lines):
+            _, l_in, lw, lh = _render_cached(ln, color, font_size)
+            rendered.append((_namespace_svg_ids(l_in, f"ln{idx}"), lw, lh))
+        gap = max(6.0, font_size * 0.42)
+        total_w = round(max(r[1] for r in rendered) + 6.0, 1)
+        total_h = round(sum(r[2] for r in rendered) + gap * max(0, len(rendered) - 1) + 4.0, 1)
+        parts = []
+        cy = 2.0
+        for l_in, lw, lh in rendered:
+            parts.append(f'<g transform="translate(3.0,{cy:.1f})">{l_in}</g>')
+            cy += lh + gap
+        inner = "".join(parts)
+        return _wrap_composed_svg(inner, total_w, total_h), inner, total_w, total_h
+
+    return _render_cached(expr, color, font_size)
+
+
 def render_latex_svg(latex: str, color: str = "#0f172a", font_size: float = 16.0) -> Dict[str, Any]:
-    """Render any LaTeX math expression into pure self-contained vector SVG paths offline."""
+    """Render any LaTeX math expression (including WPS matrices, cases & multi-line) into pure vector SVG."""
     expr = _normalize_latex(latex)
     if not expr:
         return {"ok": False, "code": "ERR_MATH_SYNTAX", "error": "Empty LaTeX expression."}
-    if len(expr) > 400:
-        return {"ok": False, "code": "ERR_MATH_SYNTAX", "error": "Formula exceeds 400 characters."}
+    if len(expr) > 700:
+        return {"ok": False, "code": "ERR_MATH_SYNTAX", "error": "Formula exceeds 700 characters."}
     safe_color = color if re.match(r"^#[0-9a-fA-F]{3,8}$", str(color or "")) else "#0f172a"
     safe_fs = max(8.0, min(48.0, float(font_size or 16.0)))
     try:
-        svg, inner, w, h = _render_cached(expr, safe_color, safe_fs)
+        svg, inner, w, h = _render_composite_expr(expr, safe_color, safe_fs)
         return {
             "ok": True, "latex": expr, "svg": svg, "innerGroup": inner,
             "width": w, "height": h, "color": safe_color, "fontSize": safe_fs,

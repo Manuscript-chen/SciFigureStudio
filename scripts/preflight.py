@@ -458,10 +458,16 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
             if st_c != 200 or not canc.get("ok"):
                 errs.append(f"/api/ai/cancel failed: {st_c} {canc}")
 
-            # Vector LaTeX math render + invalid syntax handling
+            # Vector LaTeX math render (basic + WPS matrix + piecewise cases + invalid syntax)
             st_m, math_ok = _http_req(f"{srv_url}/api/math/render", payload={"latex": r"\mathcal{L} = \alpha L_1 + \beta \sum_{i=1}^N x_i^2", "color": "#0f172a", "fontSize": 16})
             if st_m != 200 or not math_ok.get("ok") or "<path" not in math_ok.get("svg", ""):
                 errs.append(f"/api/math/render failed: {st_m} {math_ok}")
+            st_mat, math_mat = _http_req(f"{srv_url}/api/math/render", payload={"latex": r"A = \begin{pmatrix} a & b \\ c & d \end{pmatrix}", "color": "#0f172a", "fontSize": 16})
+            if st_mat != 200 or not math_mat.get("ok") or "<svg" in math_mat.get("innerGroup", ""):
+                errs.append(f"/api/math/render WPS pmatrix failed: {st_mat} {math_mat}")
+            st_cas, math_cas = _http_req(f"{srv_url}/api/math/render", payload={"latex": r"f(x) = \begin{cases} x, & x \ge 0 \\ 0, & x < 0 \end{cases}", "color": "#0f172a", "fontSize": 16})
+            if st_cas != 200 or not math_cas.get("ok") or "<svg" in math_cas.get("innerGroup", ""):
+                errs.append(f"/api/math/render WPS cases failed: {st_cas} {math_cas}")
             st_mb, math_bad = _http_req(f"{srv_url}/api/math/render", payload={"latex": r"\frac{1}{", "color": "#0f172a", "fontSize": 16})
             if st_mb != 400 or math_bad.get("code") != "ERR_MATH_SYNTAX":
                 errs.append(f"/api/math/render bad syntax not rejected cleanly: {st_mb} {math_bad}")
@@ -640,14 +646,14 @@ def _run_playwright_probes(
                 page.wait_for_timeout(180)
                 if btn_id == "btnShapeTool":
                     total_shapes = 0
-                    for g_id in ("basic", "flow", "sci3d", "callout", "hardware", "science"):
+                    for g_id in ("basic", "arrows", "flow", "sci3d", "stars", "callout", "hardware", "science"):
                         page.click(f'.shape-tab[data-sgrp="{g_id}"]')
-                        page.wait_for_timeout(45)
+                        page.wait_for_timeout(40)
                         total_shapes += page.locator("#shapePickerGrid .pick-tile").count()
-                        if g_id == "hardware" and screenshots_dir:
+                        if g_id == "basic" and screenshots_dir:
                             page.screenshot(path=str(screenshots_dir / "desktop_1440_shape_open.png"))
-                    if total_shapes != 60:
-                        errs.append(f"Expected 60 shapes/icons across 6 groups, got {total_shapes}")
+                    if total_shapes != 90:
+                        errs.append(f"Expected 90 shapes/icons across 8 WPS groups, got {total_shapes}")
                 state = page.evaluate(f"""() => {{
                   const b = document.getElementById('{btn_id}');
                   const m = document.getElementById('{menu_id}');
@@ -663,9 +669,38 @@ def _run_playwright_probes(
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(140)
 
-            # Vector LaTeX Formula modal -> live vector preview -> insert onto canvas
+            # WPS Ribbon tabs (Design + View + Colorblind simulator) + Document Colors + Color Studio Popover
+            if page.locator(".doc-sw").count() < 3:
+                errs.append(f"Document color extraction found too few swatches: {page.locator('.doc-sw').count()}")
+            if page.evaluate("() => getComputedStyle(document.getElementById('btnMobileFit')).display") != "none":
+                errs.append("Desktop viewport accidentally showed mobile-only #btnMobileFit button")
+            page.click('.wps-tab[data-rtab="design"]')
+            page.wait_for_timeout(120)
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_wps_design.png"))
+            page.click("#btnSideBgHex")
+            page.wait_for_selector("#colorStudioPop.open", timeout=4000)
+            page.wait_for_timeout(180)
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_color_studio.png"))
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(120)
+            page.click('.wps-tab[data-rtab="view"]')
+            page.wait_for_timeout(120)
+            page.click('[data-vmode="deuteranopia"]')
+            page.wait_for_timeout(120)
+            if page.locator('#artboard[data-vision="deuteranopia"]').count() != 1:
+                errs.append("Colorblind vision simulator did not set data-vision=deuteranopia")
+            page.click('[data-vmode="normal"]')
+            page.click('.wps-tab[data-rtab="home"]')
+            page.wait_for_timeout(120)
+
+            # Vector LaTeX Formula modal (WPS 9-tab structure bar + Matrix test) -> insert onto canvas
             page.click("#btnMathTool")
             page.wait_for_selector("#mathModal.open", timeout=5000)
+            page.click('.math-tab[data-mgrp="matrix"]')
+            page.wait_for_timeout(80)
+            page.click('#mathPresetBar [data-preset*="pmatrix"]')
             page.wait_for_selector("#mathPreviewBox svg use", timeout=8000)
             page.wait_for_timeout(220)
             if screenshots_dir:

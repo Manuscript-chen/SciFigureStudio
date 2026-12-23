@@ -9,7 +9,7 @@
 
 | 总条目 | 已修复 | 部分修复 | 未修复 | 复发 >= 2 次（已升级门禁 / 总数） |
 | :-: | :-: | :-: | :-: | :-: |
-| 16 | 16 | 0 | 0 | 0 / 0 |
+| 17 | 17 | 0 | 0 | 0 / 0 |
 
 ## 问题明细
 
@@ -31,3 +31,4 @@
 | `BUG-014` | `app/web/styles.css` / `js/context-menu.js` | P2 | 1 | 组内子图层存在单侧色边条；右键选层菜单弹出时背后仍叠显示悬浮快捷条与悬停标签 | 样式沿用左边框标记；打开右键菜单未隐藏浮层 | 子图层改用缩进+浅底色；`openContextMenu` 自动隐藏 `#floatBar` 与 `#hoverTag`，审图干净无叠影 | Impeccable 钩子 0 告警 + `desktop_1440_ctx_menu.png` 实拍核验 | 已修复 |
 | `BUG-015` | `app/web/js/mobile-ui.js` / `context-menu.js` | P2 | 1 | `v1.3.0` 手机伴侣版首次高分辨率审图发现底部属性抽屉展开后顶条仍提示“上拉属性”，且手机长按菜单仍显示桌面快捷键 `(Ctrl+D)` | `setMobileSheetOpen` 切换后未刷新顶条文案；右键菜单未区分窄屏触控文案 | 在 `setMobileSheetOpen` 内同步调用 `updateMobileSelectionBar`，并在 `<= 820px` 精简桌面快捷键后缀 | Layer 6 补齐移动端底栏、可收折抽屉、双指捏合缩放、450ms 长按选层与 `--lan` 配对鉴权永久门禁 | 已修复 |
 | `BUG-016` | `app/web/styles.css` / `js/catalogs.js` | P2 | 1 | `v1.4.0` 首次审图发现 390px 手机端图表弹窗底部长提示语挤压右侧“插入画布”按钮，且 6 分类形状标签在桌面端折行不对称 | `.modal-ft` 窄屏未隐藏辅助提示语；4 字分类名在 300px 浮层内换行 | 窄屏隐藏 `.modal-ft > .sec-sub` 并右对齐按钮防挤压；6 分类统一为 2 字短标签单行对称排布 | Layer 6 补齐 60 形状图标、`/api/chart/render`、桌面与手机图表弹窗及含图表的 600 DPI/PPTX 导出永久门禁 | 已修复 |
+| `BUG-017` | `app/web/js/color-studio.js` / `styles.css` | P1 | 1 | `v1.5.0` 首次高分辨率审图发现“本图已用色”显示 0 色、桌面顶栏误显移动端“适配”按钮、手机端顶栏下方留出 48px 空白带 | `for (const attr of ("fill","stroke"))` 误用逗号表达式；`.tb-only-m` 所在层低于 `.tb-btn`；移动端 `.wps-ribbon` 未清零 `min-height` | 改为数组 `["fill","stroke"]` 正常提取本图色；`.tb-btn.tb-only-m` 同层隐藏；移动端清零 `.wps-ribbon` `min-height` 并补全留白 | Layer 6 补入 `.doc-sw >= 3`、桌面端 `#btnMobileFit` 隐藏、90 形状、WPS 矩阵公式与色盲仿真永久断言 | 已修复 |

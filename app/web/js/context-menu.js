@@ -52,8 +52,11 @@ export function updateFloatBar() {
       <button class="fb-btn ai" data-fb="ask_ai" type="button">AI</button>
       <button class="fb-btn danger" data-fb="del" type="button">删</button>`;
   } else {
+    const lockSvg = locked
+      ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`
+      : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.3-2.2"/></svg>`;
     html = `<button class="fb-btn" data-fb="brush" type="button">格式刷</button>
-      <button class="fb-btn ${locked ? "active" : ""}" data-fb="lock" type="button">${locked ? "🔒" : "🔓"}</button>
+      <button class="fb-btn ${locked ? "active" : ""}" data-fb="lock" type="button" aria-label="${locked ? "解锁" : "锁定"}" title="${locked ? "解锁" : "锁定"}">${lockSvg}</button>
       <button class="fb-btn" data-fb="z_up" type="button" aria-label="上移一层">↑</button>
       <button class="fb-btn" data-fb="z_down" type="button" aria-label="下移一层">↓</button>
       ${it.kind === "text" && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="dbl" type="button">改字</button><button class="fb-btn" data-fb="halo" type="button">白底</button>` : ""}
@@ -140,7 +143,7 @@ export function openContextMenu(clientX, clientY, svgPt) {
       html += `<button type="button" class="ctx-item ${active ? "active" : ""}" data-pick-layer="${escAttr(hid)}">
         <span class="ctx-tag">${kindTag(it.kind)}</span>
         <span class="ctx-lbl">${escAttr(lbl)}</span>
-        ${isLocked(hid, fig) ? `<span class="ctx-lock">🔒</span>` : ""}
+        ${isLocked(hid, fig) ? `<span class="ctx-lock" title="已锁定"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>` : ""}
       </button>`;
     });
     html += `<div class="drop-sep"></div>`;

@@ -13,6 +13,8 @@ export const APP = {
   panY: 0,
   snapEnabled: true,
   grayscale: false,
+  visionMode: "normal",
+  ribbonTab: "home",
   compareOrig: false,
   aiDrawerOpen: false,
   aiRunning: false,
@@ -138,7 +140,7 @@ export function getBc(fid, bid) {
   if (!sc.blocks[bid]) {
     sc.blocks[bid] = {
       dx: 0, dy: 0, scale: 1, rotate: 0, flipX: false, opacity: null, zOffset: 0, hidden: false, locked: false,
-      styleId: "keep", colorHex: "", strokeHex: "", fillOpacity: null, rx: null, strokeDash: "", strokeWidth: 0,
+      styleId: "keep", colorHex: "", fillHex2: "", fillMode: "", gradAngle: 90, strokeHex: "", strokeMode: "", fillOpacity: null, rx: null, strokeDash: "", strokeWidth: 0,
       startMarker: "keep", endMarker: "keep", arrowMode: "keep", rasterTone: "orig", crop: null,
       assetId: "", assetName: "", customAssetUri: "",
       textEdit: null, fontFamily: "", fontDelta: 0, boldToggle: null, italicToggle: null, underlineToggle: null,

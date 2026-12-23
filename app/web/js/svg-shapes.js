@@ -1,7 +1,8 @@
 /* Pure SVG Geometry Generators for 32 Scientific Shapes, Arrow Markers, Semantic Slot Matcher & White-Key */
 
 import { isSciSpecialShape, renderSciSpecialMarkup } from "/js/svg-icons.js";
-import { APP, hexRgba } from "/js/state.js";
+import { renderWpsExtendedShape } from "/js/svg-wps-shapes.js";
+import { APP, escAttr, hexRgba } from "/js/state.js";
 
 export function ensureMarker(svgRoot, type, color, isStart) {
   if (!type || type === "none" || type === "keep") return "";
@@ -35,34 +36,86 @@ export function ensureMarker(svgRoot, type, color, isStart) {
   return `url(#${mid})`;
 }
 
+export function buildGradientDef(svgRoot, gid, col1, col2, op, angle) {
+  let defs = svgRoot.querySelector("defs");
+  if (!defs) {
+    defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+    svgRoot.insertBefore(defs, svgRoot.firstChild);
+  }
+  const old = defs.querySelector(`#${gid}`);
+  if (old) old.remove();
+  const c1 = col1 || "#2563eb";
+  const c2 = col2 || c1;
+  const isSingleHue = !col2 || col2.toLowerCase() === c1.toLowerCase();
+  const op1 = isSingleHue ? Math.max(0.06, op * 0.35) : Math.max(0.12, op);
+  const op2 = isSingleHue ? Math.min(0.92, op * 1.35) : Math.max(0.12, op);
+  if (angle === "radial") {
+    const rg = document.createElementNS("http://www.w3.org/2000/svg", "radialGradient");
+    rg.setAttribute("id", gid);
+    rg.setAttribute("cx", "50%"); rg.setAttribute("cy", "50%"); rg.setAttribute("r", "65%");
+    rg.innerHTML = `<stop offset="0%" stop-color="${c1}" stop-opacity="${op1}"/><stop offset="100%" stop-color="${c2}" stop-opacity="${op2}"/>`;
+    defs.appendChild(rg);
+    return `url(#${gid})`;
+  }
+  const ang = Number(angle ?? 90);
+  const coords = {
+    0: ["0%", "50%", "100%", "50%"],
+    45: ["0%", "0%", "100%", "100%"],
+    90: ["50%", "0%", "50%", "100%"],
+    135: ["100%", "0%", "0%", "100%"],
+  }[ang] || ["50%", "0%", "50%", "100%"];
+  const lg = document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
+  lg.setAttribute("id", gid);
+  lg.setAttribute("x1", coords[0]); lg.setAttribute("y1", coords[1]);
+  lg.setAttribute("x2", coords[2]); lg.setAttribute("y2", coords[3]);
+  lg.innerHTML = `<stop offset="0%" stop-color="${c1}" stop-opacity="${op1}"/><stop offset="100%" stop-color="${c2}" stop-opacity="${op2}"/>`;
+  defs.appendChild(lg);
+  return `url(#${gid})`;
+}
+
 export function renderShapeMarkup(svgRoot, item) {
-  const { x, y, w, h, shapeType, fillHex, fillOpacity, gradient, strokeHex, strokeWidth, strokeDash, rx } = item;
+  const { x, y, w, h, shapeType, fillHex, fillHex2, fillMode, gradAngle, fillOpacity, gradient, strokeHex, strokeMode, strokeWidth, strokeDash, rx } = item;
   const fCol = fillHex || "#2563eb";
-  const sCol = strokeHex || "#2563eb";
+  const sCol = strokeMode === "none" ? "none" : (strokeHex || "#2563eb");
   const op = fillOpacity ?? 0.14;
   const dash = strokeDash && strokeDash !== "none" ? `stroke-dasharray="${strokeDash}"` : "";
-  const sw = strokeWidth ?? 1.6;
-  if (isSciSpecialShape(shapeType)) {
-    return renderSciSpecialMarkup(shapeType, x, y, w, h, fCol, op, sCol, sw);
-  }
-  let fillAttr = op <= 0.005 ? "none" : hexRgba(fCol, op);
+  const sw = strokeMode === "none" ? 0 : (strokeWidth ?? 1.6);
+  const useGrad = fillMode === "gradient" || (fillMode !== "none" && fillMode !== "solid" && Boolean(gradient));
 
-  if (gradient && op > 0.01) {
-    const gid = `grad_${item.id}`;
-    let defs = svgRoot.querySelector("defs");
-    if (!defs) {
-      defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
-      svgRoot.insertBefore(defs, svgRoot.firstChild);
-    }
-    const old = defs.querySelector(`#${gid}`);
-    if (old) old.remove();
-    const lg = document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
-    lg.setAttribute("id", gid);
-    lg.setAttribute("x1", "0"); lg.setAttribute("y1", "0"); lg.setAttribute("x2", "0"); lg.setAttribute("y2", "1");
-    lg.innerHTML = `<stop offset="0%" stop-color="${fCol}" stop-opacity="${Math.max(0.03, op * 0.25)}"/><stop offset="100%" stop-color="${fCol}" stop-opacity="${Math.min(0.85, op * 1.35)}"/>`;
-    defs.appendChild(lg);
-    fillAttr = `url(#${gid})`;
+  let fillAttr = (fillMode === "none" || op <= 0.005) ? "none" : hexRgba(fCol, op);
+  if (useGrad && op > 0.01) {
+    fillAttr = buildGradientDef(svgRoot, `grad_${item.id}`, fCol, fillHex2 || "", op, gradAngle ?? 90);
   }
+
+  let bodyMarkup = "";
+  if (isSciSpecialShape(shapeType)) {
+    bodyMarkup = renderSciSpecialMarkup(shapeType, x, y, w, h, fCol, op, sCol === "none" ? fCol : sCol, sw || 1.6);
+  } else {
+    bodyMarkup = renderWpsExtendedShape(shapeType, x, y, w, h, fillAttr, sCol, sw, dash);
+  }
+  if (!bodyMarkup) {
+    bodyMarkup = _renderCoreShapeBody(svgRoot, item, fillAttr, sCol, sw, dash, rx);
+  }
+
+  // WPS-style inner shape text (double-click any shape to edit text directly inside!)
+  const txt = String(item.innerText || "").trim();
+  if (txt) {
+    const fs = item.fontSize || 12;
+    const tCol = item.textColor || "#0f172a";
+    const ff = escAttr(item.fontFamily || "Noto Sans SC, Microsoft YaHei, sans-serif");
+    const lns = txt.split("\n");
+    const cx = x + w / 2, startY = y + h / 2 - ((lns.length - 1) * fs * 1.3) / 2 + fs * 0.35;
+    const tspans = lns.length > 1
+      ? lns.map((ln, i) => `<tspan x="${cx.toFixed(1)}" dy="${i === 0 ? 0 : Math.round(fs * 1.3)}">${escAttr(ln)}</tspan>`).join("")
+      : escAttr(lns[0]);
+    bodyMarkup += `<text x="${cx.toFixed(1)}" y="${startY.toFixed(1)}" text-anchor="middle" font-family="${ff}" font-size="${fs}" font-weight="${item.bold !== false ? "600" : "400"}" fill="${tCol}" pointer-events="none">${tspans}</text>`;
+  }
+  return bodyMarkup;
+}
+
+function _renderCoreShapeBody(svgRoot, item, fillAttr, sCol, sw, dash, rx) {
+  const { x, y, w, h, shapeType, fillHex } = item;
+  const fCol = fillHex || "#2563eb";
 
   // Group 1: Basic geometry
   if (shapeType === "rect") return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;

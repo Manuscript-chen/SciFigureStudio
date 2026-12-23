@@ -1,92 +1,42 @@
-/* Application Bootstrap: 32-Shape Tabs, Math Modal, Right-Click Context Menu, Unified Esc Stack & Shortcuts */
+/* Application Bootstrap: WPS 2-Tier Ribbon, 90 Shapes, WPS Equation Editor, 10 Charts, Color Studio & Shortcuts */
 
 import {
-  cancelInAppAi,
-  closeLearningReviewModal,
-  connectLiveEvents,
-  disconnectLiveEvents,
-  dlBlob,
-  doExportFastPng,
-  doExportPublication,
-  isReviewModalOpen,
-  openLearningReviewModal,
-  refreshAiContextPreview,
-  registerCopilotCallbacks,
-  renderAiDrawerMeta,
-  runInAppAi,
-  runQuickLocalFix,
-  setAiBusyUi,
-  toggleAiDrawer,
+  cancelInAppAi, closeLearningReviewModal, connectLiveEvents, disconnectLiveEvents, dlBlob,
+  doExportFastPng, doExportPublication, isReviewModalOpen, openLearningReviewModal,
+  refreshAiContextPreview, registerCopilotCallbacks, renderAiDrawerMeta, runInAppAi,
+  runQuickLocalFix, setAiBusyUi, toggleAiDrawer,
 } from "/js/ai-copilot.js";
-import { closeChartModal, initChartModal, isChartModalOpen, openChartModal } from "/js/chart-modal.js";
-import { CONNECTOR_STYLES, SHAPE_GROUPS } from "/js/catalogs.js";
+import { CONNECTOR_STYLES, GLOBAL_PALETTES, SHAPE_GROUPS } from "/js/catalogs.js";
+import { closeChartModal, initChartModal, insertAutoSubfigBadge, isChartModalOpen, openChartModal } from "/js/chart-modal.js";
+import { closeColorStudio, initColorStudio, isColorStudioOpen, openColorStudio, pickColorWithEyedropper } from "/js/color-studio.js";
 import { closeContextMenu, isContextMenuOpen, registerContextMenuCallbacks, updateFloatBar } from "/js/context-menu.js";
 import { registerInspectorCallbacks, renderSidebar } from "/js/inspector.js";
 import {
-  applyCanvasTransform,
-  bindElementEvents,
-  cancelActiveMoveDrag,
-  clientToSvg,
-  closeInlineTextEditor,
-  fitViewport,
-  initStageEvents,
-  isInlineEditorOpen,
-  openInlineTextEditor,
-  registerInteractionCallbacks,
-  startConnectorHandleDrag,
-  startCornerResize,
+  applyCanvasTransform, bindElementEvents, cancelActiveMoveDrag, clientToSvg,
+  closeInlineTextEditor, fitViewport, initStageEvents, isInlineEditorOpen,
+  openInlineTextEditor, registerInteractionCallbacks, startConnectorHandleDrag, startCornerResize,
 } from "/js/interactions.js";
 import { closeMathModal, initMathModal, isMathModalOpen, openMathModal } from "/js/math-modal.js";
 import {
-  closePairModal,
-  initMobileUI,
-  isPairModalOpen,
-  openPairModal,
-  registerMobileUiCallbacks,
-  setMobileSheetOpen,
-  updateMobilePairBanner,
-  updateMobileSelectionBar,
+  closePairModal, initMobileUI, isPairModalOpen, openPairModal,
+  registerMobileUiCallbacks, setMobileSheetOpen, updateMobilePairBanner, updateMobileSelectionBar,
 } from "/js/mobile-ui.js";
-import { initTouchGestures, registerTouchCallbacks } from "/js/touch-gestures.js";
 import {
-  APP,
-  apiGet,
-  apiPost,
-  bindImeGuard,
-  commitChange,
-  escAttr,
-  findItem,
-  flushSyncScene,
-  getBc,
-  getCurFig,
-  getScene,
-  humanError,
-  initMotionScale,
-  isImeEvent,
-  isLatestSeq,
-  isLocked,
-  nextSeq,
-  pushHistory,
-  redo,
-  registerHooks,
-  showToast,
-  undo,
-  updateHistoryButtons,
+  APP, apiGet, apiPost, bindImeGuard, commitChange, escAttr, findItem, flushSyncScene,
+  getBc, getCurFig, getScene, humanError, initMotionScale, isImeEvent, isLatestSeq,
+  isLocked, nextSeq, pushHistory, redo, registerHooks, showToast, undo, updateHistoryButtons,
 } from "/js/state.js";
 import { registerRenderCallbacks, renderCanvas, serializeCleanSvg } from "/js/svg-render.js";
+import { initTouchGestures, registerTouchCallbacks } from "/js/touch-gestures.js";
 import {
-  activateFormatPainter,
-  deleteSelected,
-  duplicateSelected,
-  exitFormatPainter,
-  groupSelected,
-  setTool,
-  ungroupSelected,
+  activateFormatPainter, alignDistributeSelected, canExplodeBlock, deleteSelected,
+  duplicateSelected, exitFormatPainter, explodeSelectedBlock, groupSelected, setTool, ungroupSelected,
 } from "/js/wps-commands.js";
 
 function renderSidebarAll() {
   renderSidebar();
   updateMobileSelectionBar();
+  renderRibbonDesignPalettes();
 }
 
 registerHooks({ renderCanvas, renderSidebar: renderSidebarAll, renderAiDrawerMeta });
@@ -99,6 +49,7 @@ registerTouchCallbacks({ clientToSvg, applyCanvasTransform, openInlineTextEditor
 const POPOVERS = [
   { menuId: "shapeMenu", btnId: "btnShapeTool" },
   { menuId: "connMenu", btnId: "btnConnTool" },
+  { menuId: "alignMenu", btnId: "btnAlignMenu" },
   { menuId: "exportMenu", btnId: "btnExportMenu" },
   { menuId: "helpMenu", btnId: "btnHelpPop" },
 ];
@@ -121,10 +72,33 @@ function togglePopover(menuId, btnId) {
   const willOpen = !m.classList.contains("open");
   closeAllPopovers();
   closeContextMenu();
-  if (willOpen) {
-    m.classList.add("open");
-    b.setAttribute("aria-expanded", "true");
-  }
+  if (willOpen) { m.classList.add("open"); b.setAttribute("aria-expanded", "true"); }
+}
+
+function switchRibbonTab(tabId) {
+  APP.ribbonTab = tabId;
+  closeAllPopovers();
+  document.querySelectorAll("[data-rtab]").forEach((t) => {
+    const act = t.dataset.rtab === tabId;
+    t.classList.toggle("active", act);
+    t.setAttribute("aria-selected", String(act));
+  });
+  document.querySelectorAll("[data-rpanel]").forEach((p) => {
+    p.classList.toggle("active", p.dataset.rpanel === tabId);
+  });
+}
+
+function renderRibbonDesignPalettes() {
+  const host = document.getElementById("ribPaletteBar");
+  const fig = getCurFig();
+  if (!host || !fig) return;
+  const sc = getScene(fig.id);
+  host.innerHTML = GLOBAL_PALETTES.slice(0, 6).map((p) => `<button type="button" class="rib-pal-pill ${sc.paletteId === p.id ? "active" : ""}" data-rpal="${p.id}"><span class="rib-pal-dots">${p.dots.map((d) => `<i style="background:${d}"></i>`).join("")}</span><span>${p.name.replace(" 色盲友好", "")}</span></button>`).join("");
+  host.querySelectorAll("[data-rpal]").forEach((b) => b.onclick = () => {
+    pushHistory();
+    sc.paletteId = b.dataset.rpal;
+    commitChange();
+  });
 }
 
 function renderShapePicker() {
@@ -146,7 +120,7 @@ function renderShapePicker() {
     closeAllPopovers();
     if (APP.mobileSheetOpen) setMobileSheetOpen(false);
     setTool("shape");
-    showToast(`已选“${b.innerText.trim()}”，在画布拖拽绘制`);
+    showToast(`已选“${b.innerText.trim()}”，在画布拖拽绘制（按 Shift 等比）`);
   });
 }
 
@@ -178,23 +152,19 @@ async function bootApp() {
 }
 
 registerCopilotCallbacks({ bootApp });
-registerMobileUiCallbacks({
-  togglePopover,
-  closeAllPopovers,
-  renderShapePicker,
-  setTool,
-  openInlineTextEditor,
-  deleteSelected,
-  fitViewport,
-  bootApp,
-});
+registerMobileUiCallbacks({ togglePopover, closeAllPopovers, renderShapePicker, setTool, openInlineTextEditor, deleteSelected, fitViewport, bootApp });
 
 function initUI() {
   initMotionScale();
   renderShapePicker();
   initMathModal();
   initChartModal();
+  initColorStudio();
 
+  // WPS Ribbon Tabs
+  document.querySelectorAll("[data-rtab]").forEach((t) => t.onclick = () => switchRibbonTab(t.dataset.rtab));
+
+  // Connector Picker
   document.getElementById("connPickerGrid").innerHTML = CONNECTOR_STYLES.map((c) => `<button type="button" class="pick-tile ${APP.activeConn === c.id ? "active" : ""}" data-pick-conn="${c.id}">${c.icon}<span>${c.name}</span></button>`).join("");
   document.querySelectorAll("[data-pick-conn]").forEach((b) => b.onclick = () => {
     APP.activeConn = b.dataset.pickConn;
@@ -210,12 +180,79 @@ function initUI() {
     if (!e.target.closest("#ctxMenu")) closeContextMenu();
   });
 
+  // Home Ribbon Controls
   document.getElementById("btnShapeTool").onclick = (e) => { e.stopPropagation(); renderShapePicker(); togglePopover("shapeMenu", "btnShapeTool"); };
   document.getElementById("btnConnTool").onclick = (e) => { e.stopPropagation(); togglePopover("connMenu", "btnConnTool"); };
+  document.getElementById("btnAlignMenu").onclick = (e) => { e.stopPropagation(); togglePopover("alignMenu", "btnAlignMenu"); };
   document.getElementById("btnExportMenu").onclick = (e) => { e.stopPropagation(); togglePopover("exportMenu", "btnExportMenu"); };
   document.getElementById("btnHelpPop").onclick = (e) => { e.stopPropagation(); togglePopover("helpMenu", "btnHelpPop"); };
   document.getElementById("btnMathTool").onclick = () => { closeAllPopovers(); openMathModal(null); };
   document.getElementById("btnChartTool").onclick = () => { closeAllPopovers(); openChartModal(null); };
+  document.querySelectorAll("[data-ral]").forEach((b) => b.onclick = () => { closeAllPopovers(); alignDistributeSelected(b.dataset.ral); });
+  document.getElementById("btnRibGroup").onclick = () => groupSelected();
+  document.getElementById("btnRibExplode").onclick = () => {
+    if (APP.selectedIds.length === 1 && canExplodeBlock(APP.selectedIds[0])) explodeSelectedBlock(APP.selectedIds[0]);
+    else showToast("请先选中一个复合图形小板块");
+  };
+  document.getElementById("btnEyedropTool").onclick = () => {
+    pickColorWithEyedropper((hex) => {
+      if (!APP.selectedIds.length) { navigator.clipboard?.writeText(hex); return; }
+      const fig = getCurFig();
+      if (!fig) return;
+      pushHistory();
+      for (const id of APP.selectedIds) {
+        if (isLocked(id, fig)) continue;
+        const it = findItem(id, fig);
+        if (!it) continue;
+        if (it.isAdded) { it.fillHex = hex; it.strokeHex = hex; if (it.kind === "text" || it.addType === "connector") it.colorHex = hex; }
+        else if (!it.isAiRegion) getBc(fig.id, id).colorHex = hex;
+      }
+      commitChange();
+    });
+  };
+
+  // Insert Ribbon Shortcuts
+  document.querySelectorAll("[data-open-sgrp]").forEach((b) => b.onclick = (e) => {
+    e.stopPropagation();
+    APP.activeShapeGroup = b.dataset.openSgrp;
+    switchRibbonTab("home");
+    renderShapePicker();
+    togglePopover("shapeMenu", "btnShapeTool");
+  });
+  document.getElementById("btnInsTable3").onclick = () => { APP.activeShape = "table3"; setTool("shape"); showToast("已选“三线表”，在画布拖拽绘制"); };
+  document.getElementById("btnInsSubfig").onclick = () => insertAutoSubfigBadge();
+  document.getElementById("btnInsChart").onclick = () => openChartModal(null);
+  document.getElementById("btnInsMath").onclick = () => openMathModal(null);
+
+  // Design Ribbon Controls
+  document.getElementById("btnRibBgColor").onclick = (e) => {
+    const fig = getCurFig();
+    if (!fig) return;
+    const sc = getScene(fig.id);
+    openColorStudio(e.currentTarget, {
+      title: "自定义画布底色", hex: sc.canvasBgHex || "#FFFFFF", allowNone: true,
+      onApply: (hex) => { pushHistory(); sc.canvasTransparent = !hex; sc.canvasBgHex = hex || ""; commitChange(); },
+    });
+  };
+  document.getElementById("btnRibTransBg").onclick = () => {
+    const fig = getCurFig();
+    if (!fig) return;
+    const sc = getScene(fig.id);
+    pushHistory(); sc.canvasTransparent = !sc.canvasTransparent; commitChange();
+  };
+  document.getElementById("btnRibDocColors").onclick = () => {
+    APP.selectedIds = []; APP.sideTab = "props";
+    renderCanvas(); renderSidebarAll();
+    showToast("请在右侧“本图已用色”点击任意颜色即可批量替换");
+  };
+
+  // View Ribbon & Vision Mode Controls
+  document.querySelectorAll("[data-vmode]").forEach((b) => b.onclick = () => {
+    APP.visionMode = b.dataset.vmode;
+    APP.grayscale = APP.visionMode === "grayscale";
+    renderCanvas();
+  });
+  document.getElementById("btnViewPair").onclick = () => openPairModal();
 
   document.querySelectorAll("[data-tool]").forEach((b) => b.onclick = () => { closeAllPopovers(); setTool(b.dataset.tool); });
 
@@ -229,8 +266,7 @@ function initUI() {
     else if (!r.cancelled) showToast(humanError(r, "切换目录失败"));
   };
   document.getElementById("figureSelect").onchange = (e) => {
-    APP.figId = e.target.value;
-    APP.selectedIds = [];
+    APP.figId = e.target.value; APP.selectedIds = [];
     renderCanvas(); renderSidebarAll(); renderAiDrawerMeta(); updateHistoryButtons();
     requestAnimationFrame(fitViewport);
   };
@@ -241,21 +277,18 @@ function initUI() {
   const cmp = document.getElementById("btnCompare");
   cmp.addEventListener("pointerdown", () => { APP.compareOrig = true; renderCanvas(); });
   window.addEventListener("pointerup", () => { if (APP.compareOrig) { APP.compareOrig = false; renderCanvas(); } });
-  document.getElementById("btnGray").onclick = () => { APP.grayscale = !APP.grayscale; renderCanvas(); };
+
+  // WPS Bottom Statusbar Zoom Controls + Mobile Fit
   document.getElementById("btnZoomOut").onclick = () => { APP.zoom = Math.max(0.25, APP.zoom - 0.12); applyCanvasTransform(); updateFloatBar(); };
   document.getElementById("btnZoomIn").onclick = () => { APP.zoom = Math.min(3.5, APP.zoom + 0.12); applyCanvasTransform(); updateFloatBar(); };
+  document.getElementById("sbZoomRange").oninput = (e) => { APP.zoom = Math.max(0.25, Math.min(3.5, Number(e.target.value) / 100)); applyCanvasTransform(); updateFloatBar(); };
   document.getElementById("btnZoomFit").onclick = fitViewport;
+  document.getElementById("btnMobileFit").onclick = fitViewport;
 
   document.getElementById("btnOverlapBadge").onclick = () => {
     if (!APP.overlapPairs.length) { showToast("当前没有文字或公式重叠"); return; }
-    if (APP.showOverlaps) {
-      runQuickLocalFix("fix_overlap");
-      APP.showOverlaps = false;
-    } else {
-      APP.showOverlaps = true;
-      renderCanvas();
-      showToast(`已标红 ${APP.overlapPairs.length} 处重叠，再点一次即可自动散开`);
-    }
+    if (APP.showOverlaps) { runQuickLocalFix("fix_overlap"); APP.showOverlaps = false; }
+    else { APP.showOverlaps = true; renderCanvas(); showToast(`已标红 ${APP.overlapPairs.length} 处重叠，再点一次自动散开`); }
   };
 
   document.querySelectorAll("[data-stab]").forEach((t) => t.onclick = () => { APP.sideTab = t.dataset.stab; renderSidebarAll(); });
@@ -268,12 +301,8 @@ function initUI() {
     if (isImeEvent(ev, aiPromptInp)) return;
     if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); runInAppAi(); }
   });
+  document.getElementById("aiContextDetails").addEventListener("toggle", (ev) => { if (ev.target.open) refreshAiContextPreview(); });
 
-  document.getElementById("aiContextDetails").addEventListener("toggle", (ev) => {
-    if (ev.target.open) refreshAiContextPreview();
-  });
-
-  // 0.1s Instant Local Deterministic AI Quick Chips
   document.querySelectorAll("[data-qaction]").forEach((b) => b.onclick = () => runQuickLocalFix(b.dataset.qaction));
   document.getElementById("btnRunInAppAi").onclick = () => runInAppAi();
   document.getElementById("btnCancelAi").onclick = () => cancelInAppAi();
@@ -285,18 +314,15 @@ function initUI() {
   };
   document.getElementById("btnAiRollback").onclick = async () => {
     const r = await apiPost("/api/ops", { figId: APP.figId, actor: "human", note: "回滚上次 AI 改动", ops: [{ op: "rollback" }] });
-    if (r.ok) { await bootApp(); showToast("已撤回上次 AI 改动"); }
-    else showToast("没有可撤回的 AI 改动");
+    if (r.ok) { await bootApp(); showToast("已撤回上次 AI 改动"); } else showToast("没有可撤回的 AI 改动");
   };
 
-  // Export Menu Actions
   document.getElementById("miPubPng").onclick = () => { closeAllPopovers(); doExportPublication("png"); };
   document.getElementById("miPubPptx").onclick = () => { closeAllPopovers(); doExportPublication("pptx"); };
   document.getElementById("miFastSvg").onclick = () => { closeAllPopovers(); dlBlob(new Blob([serializeCleanSvg()], { type: "image/svg+xml;charset=utf-8" }), `${getCurFig()?.name || "fig"}_edited.svg`); showToast("已保存 SVG"); };
   document.getElementById("miFastPng").onclick = () => { closeAllPopovers(); doExportFastPng(); };
   document.getElementById("miLearnReview").onclick = async () => {
-    closeAllPopovers();
-    await flushSyncScene(false);
+    closeAllPopovers(); await flushSyncScene(false);
     const tr = await apiGet(`/api/trace?fig=${encodeURIComponent(APP.figId)}`);
     if (!tr.ok && tr.code) { showToast(humanError(tr)); return; }
     APP.lastLessons = tr.lessons || [];
@@ -308,7 +334,6 @@ function initUI() {
     APP.selectedIds = []; commitChange(); showToast("已还原初稿");
   };
 
-  // Learning Review Modal Buttons
   document.getElementById("btnCloseReview").onclick = closeLearningReviewModal;
   document.getElementById("btnSkipLearn").onclick = closeLearningReviewModal;
   document.getElementById("reviewModal").addEventListener("click", (e) => { if (e.target.id === "reviewModal") closeLearningReviewModal(); });
@@ -326,20 +351,17 @@ function initUI() {
     });
     const r = await apiPost("/api/learn", { figId: APP.figId, decisions: decs });
     if (r.ok) {
-      APP.memories = r.memories || APP.memories;
-      renderAiDrawerMeta();
-      closeLearningReviewModal();
-      const s = r.saved || {};
-      showToast(`已保存：项目 ${s.project || 0} · 个人 ${s.user_pref || 0} · Skill ${s.skill_proposal || 0}`);
+      APP.memories = r.memories || APP.memories; renderAiDrawerMeta(); closeLearningReviewModal();
+      const s = r.saved || {}; showToast(`已保存：项目 ${s.project || 0} · 个人 ${s.user_pref || 0} · Skill ${s.skill_proposal || 0}`);
     } else showToast(humanError(r));
   };
-
   document.getElementById("btnCopyLan").onclick = () => openPairModal();
 
   // Unified Esc Stack + Global WPS Shortcuts
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (isInlineEditorOpen()) { closeInlineTextEditor(false); return; }
+      if (isColorStudioOpen()) { closeColorStudio(); return; }
       if (isMathModalOpen()) { closeMathModal(); return; }
       if (isChartModalOpen()) { closeChartModal(); return; }
       if (isPairModalOpen()) { closePairModal(); return; }

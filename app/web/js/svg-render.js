@@ -2,7 +2,7 @@
 
 import { CANVAS_STYLES } from "/js/catalogs.js";
 import { APP, escAttr, findItem, getCurFig, getPal, getScene, hexRgba, isLocked } from "/js/state.js";
-import { ensureMarker, getManifestVecSvg, renderConnectorMarkup, renderShapeMarkup } from "/js/svg-shapes.js";
+import { buildGradientDef, ensureMarker, getManifestVecSvg, renderConnectorMarkup, renderShapeMarkup } from "/js/svg-shapes.js";
 
 let _bindElementEvents = () => {};
 let _startCornerResize = () => {};
@@ -34,14 +34,30 @@ export function composeTransform(bb, bc) {
   return parts.join(" ");
 }
 
-function applyVecRecolor(g, fillHex, strokeHex, kind, fillOp) {
+function applyVecRecolor(g, fillHex, strokeHex, kind, fillOp, svgRoot = null, gid = "", bc = null) {
   const shapes = Array.from(g.querySelectorAll("rect, path, polygon, circle, ellipse, line, polyline"))
     .filter((s) => !s.closest("text") && s.getAttribute("data-hit-pad") !== "1");
+  const fillMode = bc?.fillMode || "";
+  const strokeMode = bc?.strokeMode || "";
+  const gradUrl = (fillMode === "gradient" && svgRoot && gid)
+    ? buildGradientDef(svgRoot, `grad_${gid}`, fillHex || "#2563eb", bc?.fillHex2 || "", fillOp ?? (kind === "plate" ? 0.28 : 0.25), bc?.gradAngle ?? 90)
+    : "";
   shapes.forEach((sh, idx) => {
     const f = (sh.getAttribute("fill") || "").trim().toLowerCase();
     const s = (sh.getAttribute("stroke") || "").trim().toLowerCase();
-    if (strokeHex && s && s !== "none") { sh.setAttribute("stroke", strokeHex); sh.style.stroke = ""; }
-    if (fillHex && f && f !== "none" && !["#fff", "#ffffff", "white"].includes(f)) {
+    if (strokeMode === "none") {
+      sh.setAttribute("stroke", "none"); sh.style.stroke = "";
+    } else if (strokeHex && s && s !== "none") {
+      sh.setAttribute("stroke", strokeHex); sh.style.stroke = "";
+    }
+    if (bc?.strokeWidth > 0 && strokeMode !== "none" && s && s !== "none") {
+      sh.setAttribute("stroke-width", String(bc.strokeWidth));
+    }
+    if (fillMode === "none") {
+      sh.setAttribute("fill", "none"); sh.style.fill = "";
+    } else if (gradUrl && f && f !== "none") {
+      sh.setAttribute("fill", gradUrl); sh.style.fill = "";
+    } else if (fillHex && f && f !== "none" && !["#fff", "#ffffff", "white"].includes(f)) {
       const isEdge = kind === "plate" && idx === shapes.length - 1 && shapes.length >= 2;
       sh.setAttribute("fill", isEdge ? fillHex : hexRgba(fillHex, fillOp ?? (kind === "plate" ? 0.26 : 0.22)));
       sh.style.fill = "";
@@ -112,12 +128,15 @@ export function renderCanvas() {
     else if (bgObj.frame === "dotgrid") bgDecor = `<rect width="${vw}" height="${vh}" fill="url(#sfs_dotgrid)"/>`;
   }
 
+  const customBg = !APP.compareOrig && sc.canvasBgHex ? sc.canvasBgHex : bgObj.bg;
+  const isTransBg = !APP.compareOrig && Boolean(sc.canvasTransparent);
+  const bgRect = isTransBg ? "" : `<rect x="0" y="0" width="${vw}" height="${vh}" fill="${APP.compareOrig ? "#ffffff" : customBg}"/>`;
   svg.innerHTML = `
     <defs>
       <pattern id="sfs_dotgrid" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="9" cy="9" r="0.9" fill="#cbd5e1" opacity="0.75"/></pattern>
       ${fig.defs || ""}
     </defs>
-    <g id="backdropLayer"><rect x="0" y="0" width="${vw}" height="${vh}" fill="${APP.compareOrig ? "#ffffff" : bgObj.bg}"/>${bgDecor}</g>
+    <g id="backdropLayer">${bgRect}${bgDecor}</g>
     <g id="contentLayer">
       <g id="passiveUnderLayer" pointer-events="none">${fig.passiveUnder || ""}</g>
       <g id="atomsLayer"></g>
@@ -254,15 +273,17 @@ export function renderCanvas() {
             const rep = buildPlateReplacement(bc.styleId, rawBb, col, bc.fillOpacity);
             if (rep) { const pg = document.createElementNS(ns, "g"); pg.innerHTML = rep; g.insertBefore(pg, g.firstChild); }
           } else {
-            if (bc.colorHex || bc.strokeHex || bc.fillOpacity != null) applyVecRecolor(g, bc.colorHex || pal.primary, bc.strokeHex || bc.colorHex, "plate", bc.fillOpacity);
+            if (bc.colorHex || bc.strokeHex || bc.fillOpacity != null || bc.fillMode || bc.strokeMode || bc.strokeWidth > 0) {
+              applyVecRecolor(g, bc.colorHex || pal.primary, bc.strokeHex || bc.colorHex, "plate", bc.fillOpacity, svg, blk.id, bc);
+            }
             if (bc.rx != null && Number.isFinite(Number(bc.rx))) {
               g.querySelectorAll("rect").forEach((r) => { r.setAttribute("rx", String(bc.rx)); r.setAttribute("ry", String(bc.rx)); });
             }
             if (bc.strokeDash === "none") g.querySelectorAll("rect,path,polygon").forEach((r) => r.removeAttribute("stroke-dasharray"));
             else if (bc.strokeDash) g.querySelectorAll("rect,path,polygon").forEach((r) => r.setAttribute("stroke-dasharray", bc.strokeDash));
           }
-        } else if (bc.colorHex || bc.strokeHex) {
-          applyVecRecolor(g, bc.colorHex, bc.strokeHex || bc.colorHex, blk.kind, bc.fillOpacity);
+        } else if (bc.colorHex || bc.strokeHex || bc.fillMode || bc.strokeMode) {
+          applyVecRecolor(g, bc.colorHex, bc.strokeHex || bc.colorHex, blk.kind, bc.fillOpacity, svg, blk.id, bc);
         }
 
         if (bc.rasterTone && bc.rasterTone !== "orig") {
@@ -407,10 +428,23 @@ export function renderCanvas() {
 
   if (!APP.compareOrig && APP.selectedIds.length) renderSelectionOverlay(ovHost, fig);
 
-  document.getElementById("artboard").classList.toggle("grayscale", APP.grayscale);
+  const art = document.getElementById("artboard");
+  if (art) {
+    art.classList.toggle("grayscale", APP.grayscale || APP.visionMode === "grayscale");
+    art.classList.toggle("is-transparent", !APP.compareOrig && Boolean(sc.canvasTransparent));
+    art.setAttribute("data-vision", APP.grayscale ? "grayscale" : (APP.visionMode || "normal"));
+  }
   const btnGray = document.getElementById("btnGray");
-  btnGray?.classList.toggle("active", APP.grayscale);
-  btnGray?.setAttribute("aria-pressed", String(APP.grayscale));
+  btnGray?.classList.toggle("active", APP.grayscale || APP.visionMode === "grayscale");
+  btnGray?.setAttribute("aria-pressed", String(APP.grayscale || APP.visionMode === "grayscale"));
+  document.querySelectorAll("[data-vmode]").forEach((b) => b.classList.toggle("active", b.dataset.vmode === (APP.grayscale ? "grayscale" : APP.visionMode)));
+  const vLbl = document.getElementById("sbVisionTag");
+  if (vLbl) {
+    const vm = APP.grayscale ? "grayscale" : (APP.visionMode || "normal");
+    const vNames = { normal: "", grayscale: "黑白打印", deuteranopia: "绿弱色盲", protanopia: "红弱色盲", tritanopia: "蓝黄色盲" };
+    vLbl.textContent = vNames[vm] || "";
+    vLbl.classList.toggle("is-hidden", !vNames[vm]);
+  }
   const btnSnap = document.getElementById("btnSnapToggle");
   btnSnap?.classList.toggle("active", APP.snapEnabled);
   btnSnap?.setAttribute("aria-pressed", String(APP.snapEnabled));

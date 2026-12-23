@@ -4,29 +4,10 @@ import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { closeContextMenu, openContextMenu, updateFloatBar } from "/js/context-menu.js";
 import { openMathModal } from "/js/math-modal.js";
-import { checkTouchDoubleTap, isMultiTouchActive } from "/js/touch-gestures.js";
-import {
-  APP,
-  bindImeGuard,
-  commitChange,
-  expandWithGroups,
-  findItem,
-  getBc,
-  getCurFig,
-  getScene,
-  hexRgba,
-  isImeEvent,
-  isLocked,
-  pushHistory,
-  showToast,
-} from "/js/state.js";
+import { APP, bindImeGuard, commitChange, expandWithGroups, findItem, getBc, getCurFig, getScene, hexRgba, isImeEvent, isLocked, pushHistory, showToast } from "/js/state.js";
 import { composeTransform, renderCanvas } from "/js/svg-render.js";
-import {
-  applyBrushTo,
-  duplicateSelected,
-  hitTestStackAtPoint,
-  setTool,
-} from "/js/wps-commands.js";
+import { checkTouchDoubleTap, isMultiTouchActive } from "/js/touch-gestures.js";
+import { applyBrushTo, duplicateSelected, hitTestStackAtPoint, setTool } from "/js/wps-commands.js";
 
 let _renderSidebar = () => {};
 let _toggleAiDrawer = () => {};
@@ -95,7 +76,7 @@ export function bindElementEvents(g, item) {
     const tag = document.getElementById("hoverTag");
     if (!tag) return;
     const kn = { text: "文字", formula: "公式", asset3d: "3D件", plate: "底框", module: "元件", microplot: "微图", connector: "连线", region: "AI区" }[item.kind] || "元件";
-    tag.textContent = `${item.label || item.text || "元件"} · ${kn}${isLocked(item.id) ? " 🔒" : ""}`;
+    tag.textContent = `${item.label || item.text || "元件"} · ${kn}${isLocked(item.id) ? " · 已锁定" : ""}`;
     tag.style.left = `${e.clientX + 12}px`;
     tag.style.top = `${e.clientY - 26}px`;
     tag.style.display = "block";
@@ -107,7 +88,7 @@ export function bindElementEvents(g, item) {
 
   g.addEventListener("dblclick", (e) => {
     if (isLocked(item.id)) return;
-    if (item.kind === "text") { e.stopPropagation(); openInlineTextEditor(item); }
+    if (item.kind === "text" || item.addType === "shape") { e.stopPropagation(); openInlineTextEditor(item); }
     else if (item.addType === "formula") { e.stopPropagation(); openMathModal(item); }
     else if (item.addType === "chart") { e.stopPropagation(); openChartModal(item); }
   });
@@ -362,34 +343,33 @@ export function closeInlineTextEditor(ok = false) {
 export function openInlineTextEditor(item) {
   const fig = getCurFig();
   if (!fig) return;
-  const node = document.querySelector(`.svg-atom[data-bid="${item.id}"] text`);
+  const isShapeTxt = item.addType === "shape";
+  const node = isShapeTxt
+    ? document.querySelector(`.svg-atom[data-bid="${item.id}"]`)
+    : document.querySelector(`.svg-atom[data-bid="${item.id}"] text`);
   if (!node) return;
   const r = node.getBoundingClientRect();
   const inp = document.getElementById("inlineEditor");
   bindImeGuard(inp);
   const bc = item.isAdded ? null : getBc(fig.id, item.id);
-  const curVal = item.isAdded ? item.text : (bc.textEdit != null ? bc.textEdit : (item.origText || item.label));
-
+  const curVal = isShapeTxt ? (item.innerText || "") : (item.isAdded ? item.text : (bc.textEdit != null ? bc.textEdit : (item.origText || item.label)));
   inp.value = curVal;
-  inp.style.left = `${Math.max(8, r.left - 14)}px`;
-  inp.style.top = `${Math.max(8, r.top - 6)}px`;
-  inp.style.width = `${Math.max(120, r.width + 42)}px`;
-  inp.style.fontSize = window.innerWidth <= 820 ? "16px" : `${Math.max(12, Math.min(22, Math.round(r.height * 0.85)))}px`;
+  inp.style.left = `${Math.max(8, isShapeTxt ? (r.left + r.width / 2 - 70) : (r.left - 14))}px`;
+  inp.style.top = `${Math.max(8, isShapeTxt ? (r.top + r.height / 2 - 15) : (r.top - 6))}px`;
+  inp.style.width = `${Math.max(120, Math.min(260, r.width + 42))}px`;
+  inp.style.fontSize = window.innerWidth <= 820 ? "16px" : `${Math.max(12, Math.min(20, isShapeTxt ? 13 : Math.round(r.height * 0.85)))}px`;
   inp.style.display = "block";
-  inp.focus();
-  inp.select();
+  inp.focus(); inp.select();
 
   let done = false;
   function finish(ok) {
     if (done) return;
-    done = true;
-    _activeInlineFinish = null;
-    inp.style.display = "none";
-    inp.onkeydown = null;
-    inp.onblur = null;
+    done = true; _activeInlineFinish = null;
+    inp.style.display = "none"; inp.onkeydown = null; inp.onblur = null;
     if (ok && inp.value !== curVal) {
       pushHistory();
-      if (item.isAdded) { item.text = inp.value; item.label = inp.value.slice(0, 16) || "文本框"; }
+      if (isShapeTxt) { item.innerText = inp.value; if (inp.value.trim()) item.label = inp.value.trim().slice(0, 14); }
+      else if (item.isAdded) { item.text = inp.value; item.label = inp.value.slice(0, 16) || "文本框"; }
       else bc.textEdit = inp.value;
       commitChange();
     }
@@ -522,6 +502,10 @@ export function initStageEvents() {
     const draft = document.getElementById("draftLayer");
     const om = (ev) => {
       curPt = clientToSvg(ev.clientX, ev.clientY);
+      if (APP.tool === "shape" && (ev.shiftKey || APP.activeShape === "circle" || APP.activeShape === "donut" || APP.activeShape === "pie_wedge")) {
+        const s = Math.max(Math.abs(curPt.x - startPt.x), Math.abs(curPt.y - startPt.y));
+        curPt = { x: startPt.x + Math.sign(curPt.x - startPt.x || 1) * s, y: startPt.y + Math.sign(curPt.y - startPt.y || 1) * s };
+      }
       if (!draft) return;
       if (APP.tool === "connector") {
         draft.innerHTML = `<line x1="${startPt.x}" y1="${startPt.y}" x2="${curPt.x}" y2="${curPt.y}" stroke="#2563eb" stroke-width="2" stroke-dasharray="4 2"/>`;
@@ -580,8 +564,11 @@ export function initStageEvents() {
 export function applyCanvasTransform() {
   const pan = document.getElementById("canvasPan");
   if (pan) pan.style.transform = `translate(${APP.panX.toFixed(1)}px, ${APP.panY.toFixed(1)}px) scale(${APP.zoom.toFixed(4)})`;
+  const pct = Math.round(APP.zoom * 100);
   const zv = document.getElementById("zoomVal");
-  if (zv) zv.textContent = `${Math.round(APP.zoom * 100)}%`;
+  if (zv) zv.textContent = `${pct}%`;
+  const zr = document.getElementById("sbZoomRange");
+  if (zr && document.activeElement !== zr) zr.value = String(Math.max(25, Math.min(350, pct)));
 }
 
 export function fitViewport() {
