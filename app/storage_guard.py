@@ -18,7 +18,7 @@ import uuid
 from typing import Any, Optional, Set, Tuple
 from urllib.parse import urlparse
 
-APP_VERSION = "3.3.0"
+APP_VERSION = "4.0.0"
 
 LOGGER = logging.getLogger("scifigure.storage")
 
@@ -37,6 +37,7 @@ SENSITIVE_SUFFIXES: Set[str] = {
 }
 
 SAFE_JS_NAME_RE = re.compile(r"^[a-z0-9_-]+\.js$")
+SAFE_CSS_NAME_RE = re.compile(r"^[a-z0-9_-]+\.css$")
 SAFE_ASSET_NAME_RE = re.compile(r"^[a-z0-9_-]+\.json$")
 SAFE_HOST_RE = re.compile(r"^[a-zA-Z0-9.\-:\[\]]+$")
 

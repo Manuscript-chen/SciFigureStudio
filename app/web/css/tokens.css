@@ -1,0 +1,132 @@
+/* SciFigureStudio v4.0 — Design Tokens (Light Gallery Default + Optional Dark Studio Shell) */
+@layer tokens {
+  :root {
+    --font-ui: "IBM Plex Sans", "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+    --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+
+    /* Light Gallery Surfaces */
+    --bg: #ECEEF2;
+    --chrome: #FFFFFF;
+    --panel: #F8F9FB;
+    --inset: #F1F3F6;
+    --hover: #E8ECF2;
+    --paper: #FFFFFF;
+
+    /* Borders */
+    --line: rgba(15, 23, 42, 0.085);
+    --line-strong: rgba(15, 23, 42, 0.16);
+
+    /* Typography Ink (>= 4.5:1 on white & inset) */
+    --ink: #111318;
+    --ink-2: #424956;
+    --ink-3: #596170;
+
+    /* Brand Accent & Semantic Channels */
+    --accent: #18181B;
+    --accent-hover: #2E2E36;
+    --accent-fg: #FFFFFF;
+
+    --sel-blue: #2563EB;
+    --sel-soft: rgba(37, 99, 235, 0.10);
+    --sel-soft-strong: rgba(37, 99, 235, 0.20);
+
+    --ai: #0F766E;
+    --ai-hover: #115E59;
+    --ai-fg: #FFFFFF;
+    --ai-bg: #ECFDF9;
+    --ai-bd: rgba(15, 118, 110, 0.28);
+
+    /* High-contrast Danger (>= 6.4:1 on #FEF2F2 and >= 7.0:1 on #FFFFFF) */
+    --danger: #B91C1C;
+    --danger-hover: #991B1B;
+    --danger-bg: #FEF2F2;
+    --danger-bd: rgba(185, 28, 28, 0.28);
+
+    --warn: #B45309;
+    --warn-bg: #FFFBEB;
+    --warn-bd: rgba(180, 83, 9, 0.30);
+
+    --scroll-thumb: rgba(15, 23, 42, 0.16);
+    --scroll-thumb-hover: rgba(15, 23, 42, 0.30);
+
+    /* Elevation (offset + soft blur, zero hard blocks) */
+    --sh-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --sh-dock: 0 8px 26px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+    --sh-pop: 0 14px 36px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+    --sh-modal: 0 24px 56px rgba(15, 23, 42, 0.22), 0 4px 12px rgba(15, 23, 42, 0.08);
+    --sh-artboard: 0 12px 34px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.06);
+
+    /* Radii */
+    --r-xs: 5px;
+    --r-sm: 7px;
+    --r-md: 10px;
+    --r-lg: 14px;
+    --r-xl: 18px;
+
+    /* Strict Z-Index Scale (Zero Bare Numeric z-index) */
+    --z-canvas: 1;
+    --z-hud: 14;
+    --z-dock: 24;
+    --z-float: 28;
+    --z-sidebar: 30;
+    --z-topbar: 40;
+    --z-pop: 70;
+    --z-ctx: 85;
+    --z-modal: 100;
+    --z-color: 120;
+    --z-toast: 140;
+
+    /* Unified Motion Tokens */
+    --motion-scale: 1;
+    --dur-fast: calc(130ms * var(--motion-scale));
+    --dur-med: calc(200ms * var(--motion-scale));
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  :root[data-theme="dark"] {
+    --bg: #131519;
+    --chrome: #1B1E24;
+    --panel: #171A20;
+    --inset: #232730;
+    --hover: #2C313D;
+    --paper: #FFFFFF;
+
+    --line: rgba(255, 255, 255, 0.09);
+    --line-strong: rgba(255, 255, 255, 0.18);
+
+    --ink: #F3F5F8;
+    --ink-2: #B9C1CE;
+    --ink-3: #8F99AA;
+
+    --accent: #F3F5F8;
+    --accent-hover: #DDE2EB;
+    --accent-fg: #111318;
+
+    --sel-blue: #60A5FA;
+    --sel-soft: rgba(96, 165, 250, 0.16);
+    --sel-soft-strong: rgba(96, 165, 250, 0.28);
+
+    --ai: #2DD4BF;
+    --ai-hover: #5EEAD4;
+    --ai-fg: #0D1F1D;
+    --ai-bg: rgba(15, 118, 110, 0.24);
+    --ai-bd: rgba(45, 212, 191, 0.36);
+
+    --danger: #FCA5A5;
+    --danger-hover: #FECACA;
+    --danger-bg: rgba(185, 28, 28, 0.24);
+    --danger-bd: rgba(248, 113, 113, 0.38);
+
+    --warn: #FCD34D;
+    --warn-bg: rgba(180, 83, 9, 0.24);
+    --warn-bd: rgba(252, 211, 77, 0.36);
+
+    --scroll-thumb: rgba(255, 255, 255, 0.18);
+    --scroll-thumb-hover: rgba(255, 255, 255, 0.32);
+
+    --sh-dock: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --sh-pop: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.09);
+    --sh-modal: 0 28px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.10);
+    --sh-artboard: 0 18px 46px rgba(0, 0, 0, 0.52);
+  }
+}

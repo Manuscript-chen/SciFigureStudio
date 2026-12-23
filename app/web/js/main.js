@@ -1,4 +1,4 @@
-/* SciFigureStudio v2.0.0 Bootstrap: Own-Brand Clean Ribbon, 130+ Shapes, 200+ Icons, WordArt, 16 Charts, Templates, AI Chat & Same-Type Swap */
+/* SciFigureStudio v4.0 Bootstrap: Direction A Floating-Dock Studio, Crafted Sub-Windows, Split AI & Same-Type Swap */
 
 import {
   cancelInAppAi, closeLearningReviewModal, connectLiveEvents, disconnectLiveEvents, dlBlob,
@@ -6,10 +6,10 @@ import {
   openLearningReviewModal, refreshAiContextPreview, registerCopilotCallbacks,
   renderAiDrawerMeta, runInAppAi, runQuickLocalFix, setAiBusyUi, toggleAiChatWide, toggleAiDrawer,
 } from "/js/ai-copilot.js";
-import { CONNECTOR_STYLES, GLOBAL_PALETTES, SHAPES_CATALOG } from "/js/catalogs.js";
+import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { closeChartModal, initChartModal, insertAutoSubfigBadge, isChartModalOpen, openChartModal } from "/js/chart-modal.js";
 import { closeQuickDropdown, initQuickDropdowns, isQuickDropOpen } from "/js/color-dropdown.js";
-import { closeColorStudio, initColorStudio, isColorStudioOpen, openColorStudio, pickColorWithEyedropper } from "/js/color-studio.js";
+import { closeColorStudio, initColorStudio, isColorStudioOpen, pickColorWithEyedropper } from "/js/color-studio.js";
 import { closeContextMenu, isContextMenuOpen, registerContextMenuCallbacks, updateFloatBar } from "/js/context-menu.js";
 import { closeIconModal, ensureIconPacksLoaded, initIconStudio, isIconModalOpen, openIconStudio, registerIconStudioCallbacks } from "/js/icon-library.js";
 import { registerSwapCallbacks } from "/js/inspector-swap.js";
@@ -34,30 +34,51 @@ import { registerRenderCallbacks, renderCanvas, serializeCleanSvg } from "/js/sv
 import { closeTemplateModal, initTemplateStudio, isTemplateModalOpen, openTemplateStudio, registerTemplateStudioCallbacks } from "/js/template-studio.js";
 import { TEXTBOX_PRESETS, WORDART_PRESETS, insertTextboxPreset, insertWordArtPreset, renderWordArtSwatchSvg } from "/js/textbox-wordart.js";
 import { initTouchGestures, registerTouchCallbacks } from "/js/touch-gestures.js";
+import { closeCustomDropdowns, isCustomDropdownOpen, mountCustomDropdown } from "/js/ui-dropdown.js";
 import {
-  activateFormatPainter, alignDistributeSelected, canExplodeBlock, deleteSelected,
-  duplicateSelected, exitFormatPainter, explodeSelectedBlock, groupSelected, setTool, ungroupSelected,
+  activateFormatPainter, alignDistributeSelected, deleteSelected,
+  duplicateSelected, exitFormatPainter, groupSelected, setTool, ungroupSelected,
 } from "/js/wps-commands.js";
 import {
   closeSettingsModal, initWpsChrome, isSettingsModalOpen, registerWpsChromeCallbacks,
-  renderLeftSlidePane, renderWpsDocTabs, syncRibbonFormatBar,
+  renderLeftSlidePane, renderWpsDocTabs,
 } from "/js/wps-ribbon.js";
+
+let _mobFigDrop = null;
+let _shapeCatFilter = "all";
+
+function syncMobileFigDropdown() {
+  const host = document.getElementById("mobFigDropWrap");
+  if (!host) return;
+  const opts = (APP.payload?.figures || []).map((f) => ({ value: f.id, label: f.name }));
+  if (!_mobFigDrop) {
+    _mobFigDrop = mountCustomDropdown(host, {
+      id: "mobFigDropBtn",
+      ariaLabel: "切换图稿",
+      options: opts,
+      value: APP.figId,
+      onChange: (fid) => switchFigureById(fid),
+    });
+  } else {
+    _mobFigDrop.setOptions(opts, APP.figId);
+  }
+}
 
 function renderSidebarAll() {
   renderSidebar();
   updateMobileSelectionBar();
-  renderRibbonDesignPalettes();
   renderWpsDocTabs();
   renderLeftSlidePane();
-  syncRibbonFormatBar();
+  syncMobileFigDropdown();
 }
 
 function switchFigureById(figId) {
   APP.figId = figId;
-  const sel = document.getElementById("figureSelect");
-  if (sel) sel.value = figId;
   APP.selectedIds = [];
-  renderCanvas(); renderSidebarAll(); renderAiDrawerMeta(); updateHistoryButtons();
+  renderCanvas();
+  renderSidebarAll();
+  renderAiDrawerMeta();
+  updateHistoryButtons();
   requestAnimationFrame(fitViewport);
 }
 
@@ -66,8 +87,6 @@ async function createBlankFigure(name = "新建科研画布", width = 900, heigh
   if (!res.ok || !res.figure) { showToast(humanError(res, "新建画布失败")); return null; }
   APP.payload.figures = [...(APP.payload.figures || []), res.figure];
   APP.scenes[res.figure.id] = res.scene || getScene(res.figure.id);
-  const sel = document.getElementById("figureSelect");
-  if (sel) sel.innerHTML = APP.payload.figures.map((f) => `<option value="${escAttr(f.id)}">${escAttr(f.name)}</option>`).join("");
   switchFigureById(res.figure.id);
   return res.figure;
 }
@@ -84,11 +103,11 @@ registerTouchCallbacks({ clientToSvg, applyCanvasTransform, openInlineTextEditor
 registerWpsChromeCallbacks({ onSwitchFig: switchFigureById, onFitViewport: fitViewport, onCreateBlankFig: () => createBlankFigure() });
 
 const POPOVERS = [
-  { menuId: "shapeMenu", btnId: "btnShapeTool" },
-  { menuId: "textboxMenu", btnId: "btnTextboxMenu" },
-  { menuId: "connMenu", btnId: "btnConnTool" },
-  { menuId: "alignMenu", btnId: "btnAlignMenu" },
-  { menuId: "exportMenu", btnId: "btnExportMenu" },
+  { menuId: "shapeMenu", btnId: "btnShapeTool", preferUp: true },
+  { menuId: "textboxMenu", btnId: "btnTextboxMenu", preferUp: true },
+  { menuId: "connMenu", btnId: "btnConnTool", preferUp: true },
+  { menuId: "alignMenu", btnId: "btnAlignMenu", preferUp: false },
+  { menuId: "exportMenu", btnId: "btnExportMenu", preferUp: false },
 ];
 
 function closeAllPopovers() {
@@ -96,45 +115,51 @@ function closeAllPopovers() {
   for (const p of POPOVERS) {
     const m = document.getElementById(p.menuId);
     const b = document.getElementById(p.btnId);
-    if (m?.classList.contains("open")) { m.classList.remove("open"); closedAny = true; }
+    if (m?.classList.contains("open")) { m.classList.remove("open"); m.setAttribute("aria-hidden", "true"); closedAny = true; }
     b?.setAttribute("aria-expanded", "false");
   }
   return closedAny;
+}
+
+function positionPopover(menuEl, btnEl, preferUp) {
+  if (window.innerWidth <= 820 && menuEl.classList.contains("dock-popover")) {
+    menuEl.style.left = ""; menuEl.style.top = ""; menuEl.style.bottom = "";
+    return;
+  }
+  const r = btnEl.getBoundingClientRect();
+  const mw = menuEl.offsetWidth || 240;
+  const mh = menuEl.offsetHeight || 260;
+  const margin = 12;
+  let left = r.left + r.width / 2 - mw / 2;
+  if (!preferUp) left = r.right - mw;
+  left = Math.max(margin, Math.min(window.innerWidth - mw - margin, left));
+
+  let top = preferUp ? (r.top - mh - 10) : (r.bottom + 8);
+  if (preferUp && top < 54) top = Math.max(54, window.innerHeight - mh - 74);
+  if (!preferUp && top + mh > window.innerHeight - margin) top = Math.max(54, r.top - mh - 8);
+
+  menuEl.style.left = `${Math.round(left)}px`;
+  menuEl.style.top = `${Math.round(top)}px`;
+  menuEl.style.bottom = "auto";
 }
 
 function togglePopover(menuId, btnId) {
   const m = document.getElementById(menuId);
   const b = document.getElementById(btnId);
   if (!m || !b) return;
+  const spec = POPOVERS.find((x) => x.menuId === menuId) || { preferUp: false };
   const willOpen = !m.classList.contains("open");
   closeAllPopovers();
   closeContextMenu();
   closeQuickDropdown();
-  if (willOpen) { m.classList.add("open"); b.setAttribute("aria-expanded", "true"); }
-}
-
-function switchRibbonTab(tabId) {
-  APP.ribbonTab = tabId;
-  closeAllPopovers();
-  document.querySelectorAll("[data-rtab]").forEach((t) => {
-    const act = t.dataset.rtab === tabId;
-    t.classList.toggle("active", act);
-    t.setAttribute("aria-selected", String(act));
-  });
-  document.querySelectorAll("[data-rpanel]").forEach((p) => {
-    p.classList.toggle("active", p.dataset.rpanel === tabId);
-  });
-}
-
-function renderRibbonDesignPalettes() {
-  const host = document.getElementById("ribPaletteBar");
-  const fig = getCurFig();
-  if (!host || !fig) return;
-  const sc = getScene(fig.id);
-  host.innerHTML = GLOBAL_PALETTES.slice(0, 6).map((p) => `<button type="button" class="rib-pal-pill ${sc.paletteId === p.id ? "active" : ""}" data-rpal="${p.id}"><span class="pal-strip">${p.dots.map((d) => `<i style="background:${d}"></i>`).join("")}</span><span>${p.name.replace(" 色盲友好", "")}</span></button>`).join("");
-  host.querySelectorAll("[data-rpal]").forEach((b) => b.onclick = () => {
-    pushHistory(); sc.paletteId = b.dataset.rpal; commitChange();
-  });
+  closeCustomDropdowns();
+  if (willOpen) {
+    m.classList.add("open");
+    m.setAttribute("aria-hidden", "false");
+    b.setAttribute("aria-expanded", "true");
+    positionPopover(m, b, spec.preferUp);
+    requestAnimationFrame(() => positionPopover(m, b, spec.preferUp));
+  }
 }
 
 function getShapeCellIcon(item) {
@@ -147,19 +172,41 @@ function getShapeCellIcon(item) {
 function renderShapePicker() {
   const host = document.getElementById("shapeGalleryHost");
   const saHost = document.getElementById("smartArtHost");
+  const pillsHost = document.getElementById("shapeCatPills");
   if (!host) return;
 
-  host.innerHTML = FULL_SHAPE_SECTIONS.map((sec) => `
-    <div class="sh-sec">
-      <div class="sh-sec-title">${escAttr(sec.name)}（${sec.items.length}）</div>
-      <div class="sh-dense-grid">
-        ${sec.items.map((it) => `<button type="button" class="sh-cell ${sec.kind === "shape" && APP.activeShape === it.id ? "active" : ""}" data-shkind="${sec.kind}" data-shid="${escAttr(it.id)}" title="${escAttr(it.name)}" aria-label="${escAttr(it.name)}">${getShapeCellIcon(it)}</button>`).join("")}
-      </div>
-    </div>`).join("");
+  if (pillsHost) {
+    const cats = [{ id: "all", name: "全部" }, ...FULL_SHAPE_SECTIONS.map((s) => ({ id: s.name, name: s.name }))];
+    pillsHost.innerHTML = cats.map((c) => `<button type="button" class="ic-tab ${_shapeCatFilter === c.id ? "active" : ""}" data-shcat="${escAttr(c.id)}">${escAttr(c.name)}</button>`).join("");
+    pillsHost.querySelectorAll("[data-shcat]").forEach((b) => {
+      b.onclick = () => { _shapeCatFilter = b.dataset.shcat; renderShapePicker(); };
+    });
+  }
+
+  const q = (document.getElementById("shapeSearchInp")?.value || "").trim().toLowerCase();
+  const visibleSections = FULL_SHAPE_SECTIONS.map((sec) => {
+    if (_shapeCatFilter !== "all" && sec.name !== _shapeCatFilter) return null;
+    const items = q ? sec.items.filter((it) => (it.name + " " + it.id).toLowerCase().includes(q)) : sec.items;
+    return items.length ? { ...sec, items } : null;
+  }).filter(Boolean);
+
+  host.innerHTML = visibleSections.length
+    ? visibleSections.map((sec) => `
+      <div class="sh-sec">
+        <div class="sh-sec-title">${escAttr(sec.name)}（${sec.items.length}）</div>
+        <div class="sh-dense-grid">
+          ${sec.items.map((it) => `<button type="button" class="sh-cell ${sec.kind === "shape" && APP.activeShape === it.id ? "active" : ""}" data-shkind="${sec.kind}" data-shid="${escAttr(it.id)}" aria-label="${escAttr(it.name)}">
+            ${getShapeCellIcon(it)}
+            <span class="sh-cell-lbl">${escAttr(it.name)}</span>
+          </button>`).join("")}
+        </div>
+      </div>`).join("")
+    : `<div class="sec-sub" style="padding:18px;text-align:center;">未找到匹配形状，换个关键词试试</div>`;
 
   host.querySelectorAll(".sh-cell").forEach((b) => {
     b.onclick = () => {
       const kind = b.dataset.shkind, id = b.dataset.shid;
+      const lbl = b.getAttribute("aria-label") || "形状";
       closeAllPopovers();
       if (APP.mobileSheetOpen) setMobileSheetOpen(false);
       if (kind === "connector") {
@@ -172,14 +219,14 @@ function renderShapePicker() {
           startM: cObj.startM || (baseConn === "bi_arrow" ? "arrow" : "none"),
           endM: cObj.endM ?? "arrow",
           dash: cObj.dash || (baseConn === "dashed_arrow" ? "6,4" : "none"),
-          name: cObj.name || b.getAttribute("aria-label") || "连线",
+          name: cObj.name || lbl,
         };
         setTool("connector");
         showToast(`已选“${APP.activeConnCfg.name}”，在画布拖拽绘制`);
       } else {
         APP.activeShape = id;
         setTool("shape");
-        showToast(`已选“${b.getAttribute("aria-label")}”，点击或拖拽画布绘制`);
+        showToast(`已选“${lbl}”，点击或拖拽画布绘制`);
       }
     };
   });
@@ -205,7 +252,7 @@ function renderTextboxDropdown() {
   if (waHost) {
     waHost.innerHTML = WORDART_PRESETS.map((w) => `<button type="button" class="wa-card" data-ins-wa="${w.id}">
       ${renderWordArtSwatchSvg(w, "drop")}
-      <span class="wa-lbl">${w.name}</span>
+      <span class="wa-lbl">${escAttr(w.name)}</span>
     </button>`).join("");
     waHost.querySelectorAll("[data-ins-wa]").forEach((b) => {
       b.onclick = () => { closeAllPopovers(); insertWordArtPreset(b.dataset.insWa); };
@@ -229,18 +276,21 @@ async function bootApp() {
   if (projLbl) projLbl.textContent = projName.slice(0, 12);
   updateMobilePairBanner();
 
-  const sel = document.getElementById("figureSelect");
   const figs = APP.payload.figures || [];
-  sel.innerHTML = figs.map((f) => `<option value="${escAttr(f.id)}">${escAttr(f.name)}</option>`).join("");
   APP.figId = data.activeFigId || (figs[0]?.id || "");
-  sel.value = APP.figId;
   APP.selectedIds = [];
-  renderCanvas(); renderSidebarAll(); renderAiDrawerMeta(); updateHistoryButtons();
+  renderCanvas();
+  renderSidebarAll();
+  renderAiDrawerMeta();
+  updateHistoryButtons();
   requestAnimationFrame(fitViewport);
 }
 
-registerCopilotCallbacks({ bootApp });
-registerMobileUiCallbacks({ togglePopover, closeAllPopovers, renderShapePicker, setTool, openInlineTextEditor, deleteSelected, fitViewport, bootApp });
+registerCopilotCallbacks({ bootApp, onFitViewport: fitViewport });
+registerMobileUiCallbacks({
+  togglePopover, closeAllPopovers, renderShapePicker, setTool,
+  openInlineTextEditor, deleteSelected, fitViewport, bootApp,
+});
 
 function initUI() {
   initMotionScale();
@@ -254,7 +304,11 @@ function initUI() {
   initChartModal();
   initColorStudio();
 
-  document.querySelectorAll("[data-rtab]").forEach((t) => t.onclick = () => switchRibbonTab(t.dataset.rtab));
+  const shapeSearch = document.getElementById("shapeSearchInp");
+  if (shapeSearch) {
+    bindImeGuard(shapeSearch);
+    shapeSearch.addEventListener("input", renderShapePicker);
+  }
 
   document.getElementById("connPickerGrid").innerHTML = CONNECTOR_STYLES.map((c) => `<button type="button" class="pick-tile ${APP.activeConn === c.id ? "active" : ""}" data-pick-conn="${c.id}">${c.icon}<span>${c.name}</span></button>`).join("");
   document.querySelectorAll("[data-pick-conn]").forEach((b) => b.onclick = () => {
@@ -276,29 +330,35 @@ function initUI() {
   });
 
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".pop-wrap")) closeAllPopovers();
+    if (!e.target.closest(".pop-wrap") && !e.target.closest(".pop-menu")) closeAllPopovers();
     if (!e.target.closest("#ctxMenu")) closeContextMenu();
   });
 
-  // Popovers & Studio Modals
+  // Floating Dock & Header Popovers
   document.getElementById("btnShapeTool").onclick = (e) => { e.stopPropagation(); renderShapePicker(); togglePopover("shapeMenu", "btnShapeTool"); };
   document.getElementById("btnTextboxMenu").onclick = (e) => { e.stopPropagation(); togglePopover("textboxMenu", "btnTextboxMenu"); };
   document.getElementById("btnConnTool").onclick = (e) => { e.stopPropagation(); togglePopover("connMenu", "btnConnTool"); };
   document.getElementById("btnAlignMenu").onclick = (e) => { e.stopPropagation(); togglePopover("alignMenu", "btnAlignMenu"); };
   document.getElementById("btnExportMenu").onclick = (e) => { e.stopPropagation(); togglePopover("exportMenu", "btnExportMenu"); };
+  document.getElementById("btnDrawCustomTextbox")?.addEventListener("click", () => {
+    closeAllPopovers();
+    setTool("text");
+    showToast("在画布拖拽框出任意尺寸即可创建自定义文本框");
+  });
   document.getElementById("btnIconStudio").onclick = () => { closeAllPopovers(); openIconStudio(); };
   document.getElementById("btnTemplateStudio").onclick = () => { closeAllPopovers(); openTemplateStudio("all"); };
   document.getElementById("btnMathTool").onclick = () => { closeAllPopovers(); openMathModal(null); };
   document.getElementById("btnChartTool").onclick = () => { closeAllPopovers(); openChartModal(null); };
   document.getElementById("btnInsSubfig").onclick = () => { closeAllPopovers(); insertAutoSubfigBadge(); };
-  document.getElementById("btnOpenSwapPanel").onclick = () => { APP.sideTab = "swap"; renderSidebarAll(); showToast("已切到同型互换，点选画布任意元素即可精准替换"); };
+  document.getElementById("btnOpenSwapPanel").onclick = () => {
+    closeAllPopovers();
+    APP.sideTab = "swap";
+    renderSidebarAll();
+    showToast("已切到同型互换，点选画布任意元素即可替换");
+  };
 
   document.querySelectorAll("[data-ral]").forEach((b) => b.onclick = () => { closeAllPopovers(); alignDistributeSelected(b.dataset.ral); });
-  document.getElementById("btnRibGroup").onclick = () => groupSelected();
-  document.getElementById("btnRibExplode").onclick = () => {
-    if (APP.selectedIds.length === 1 && canExplodeBlock(APP.selectedIds[0])) explodeSelectedBlock(APP.selectedIds[0]);
-    else showToast("请先选中一个复合图形小板块");
-  };
+
   document.getElementById("btnEyedropTool").onclick = () => {
     pickColorWithEyedropper((hex) => {
       if (!APP.selectedIds.length) { navigator.clipboard?.writeText(hex); return; }
@@ -316,29 +376,7 @@ function initUI() {
     });
   };
 
-  // Design Ribbon Controls
-  document.getElementById("btnRibBgColor").onclick = (e) => {
-    const fig = getCurFig();
-    if (!fig) return;
-    const sc = getScene(fig.id);
-    openColorStudio(e.currentTarget, {
-      title: "自定义画布底色", hex: sc.canvasBgHex || "#FFFFFF", allowNone: true,
-      onApply: (hex) => { pushHistory(); sc.canvasTransparent = !hex; sc.canvasBgHex = hex || ""; commitChange(); },
-    });
-  };
-  document.getElementById("btnRibTransBg").onclick = () => {
-    const fig = getCurFig();
-    if (!fig) return;
-    const sc = getScene(fig.id);
-    pushHistory(); sc.canvasTransparent = !sc.canvasTransparent; commitChange();
-  };
-  document.getElementById("btnRibDocColors").onclick = () => {
-    APP.selectedIds = []; APP.sideTab = "props";
-    renderCanvas(); renderSidebarAll();
-    showToast("请在右侧“本图已用色”点击任意颜色即可批量替换");
-  };
-
-  // Settings Vision Modes & Tools
+  // Vision Modes & Tools
   document.querySelectorAll("[data-vmode]").forEach((b) => b.onclick = () => {
     APP.visionMode = b.dataset.vmode;
     APP.grayscale = APP.visionMode === "grayscale";
@@ -360,19 +398,16 @@ function initUI() {
     dlBlob(new Blob([serializeCleanSvg()], { type: "image/svg+xml;charset=utf-8" }), `${getCurFig()?.name || "fig"}_edited.svg`);
     showToast("已保存 SVG");
   });
-  document.getElementById("figureSelect").onchange = (e) => switchFigureById(e.target.value);
   document.getElementById("btnUndo").onclick = undo;
   document.getElementById("btnRedo").onclick = redo;
-  document.getElementById("btnUndoMob")?.addEventListener("click", undo);
-  document.getElementById("btnRedoMob")?.addEventListener("click", redo);
 
   const cmp = document.getElementById("btnCompare");
-  cmp?.addEventListener("pointerdown", () => { closeSettingsModal(); APP.compareOrig = true; renderCanvas(); });
+  cmp?.addEventListener("pointerdown", () => { APP.compareOrig = true; renderCanvas(); });
   window.addEventListener("pointerup", () => { if (APP.compareOrig) { APP.compareOrig = false; renderCanvas(); } });
 
   document.getElementById("btnZoomOut").onclick = () => { APP.zoom = Math.max(0.25, APP.zoom - 0.12); applyCanvasTransform(); updateFloatBar(); };
   document.getElementById("btnZoomIn").onclick = () => { APP.zoom = Math.min(3.5, APP.zoom + 0.12); applyCanvasTransform(); updateFloatBar(); };
-  document.getElementById("sbZoomRange").oninput = (e) => { APP.zoom = Math.max(0.25, Math.min(3.5, Number(e.target.value) / 100)); applyCanvasTransform(); updateFloatBar(); };
+  document.getElementById("zoomVal").onclick = () => { APP.zoom = 1.0; APP.panX = 0; APP.panY = 0; applyCanvasTransform(); updateFloatBar(); };
   document.getElementById("btnZoomFit").onclick = fitViewport;
   document.getElementById("btnMobileFit").onclick = fitViewport;
 
@@ -385,8 +420,13 @@ function initUI() {
   document.querySelectorAll("[data-stab]").forEach((t) => t.onclick = () => { APP.sideTab = t.dataset.stab; renderSidebarAll(); });
   document.getElementById("btnToggleAiDrawer").onclick = () => { closeAllPopovers(); closeContextMenu(); toggleAiDrawer(); };
   document.getElementById("btnCloseAiDrawer").onclick = () => toggleAiDrawer(false);
-  document.getElementById("btnAiWideToggle")?.addEventListener("click", toggleAiChatWide);
-  document.getElementById("btnChatPickRegion")?.addEventListener("click", () => { setTool("ai_region"); showToast("在左侧画布拖出虚线框即可圈给 AI"); });
+  document.getElementById("btnAiWideToggle")?.addEventListener("click", () => toggleAiChatWide());
+  document.getElementById("btnAiBackSplit")?.addEventListener("click", () => toggleAiChatWide(false));
+  document.getElementById("btnChatPickRegion")?.addEventListener("click", () => {
+    toggleAiChatWide(false);
+    setTool("ai_region");
+    showToast("在左侧画布拖出虚线框即可圈给 AI");
+  });
 
   const aiPromptInp = document.getElementById("aiPromptInput");
   bindImeGuard(aiPromptInp);
@@ -448,6 +488,7 @@ function initUI() {
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (isInlineEditorOpen()) { closeInlineTextEditor(false); return; }
+      if (isCustomDropdownOpen()) { closeCustomDropdowns(); return; }
       if (isQuickDropOpen()) { closeQuickDropdown(); return; }
       if (isColorStudioOpen()) { closeColorStudio(); return; }
       if (isIconModalOpen()) { closeIconModal(); return; }
@@ -498,7 +539,7 @@ function initUI() {
     if (k === "v") setTool("select");
     else if (k === "p") activateFormatPainter(1);
     else if (k === "r") setTool("shape");
-    else if (k === "t") insertTextboxPreset("tb_horiz");
+    else if (k === "t") setTool("text");
     else if (k === "f") openMathModal(null);
     else if (k === "c") openChartModal(null);
     else if (k === "a") setTool("connector");
@@ -508,7 +549,7 @@ function initUI() {
   window.addEventListener("keyup", (e) => {
     if (e.code === "Space") { APP.spaceDown = false; document.getElementById("canvasStage").classList.remove("panning"); }
   });
-  window.addEventListener("resize", fitViewport);
+  window.addEventListener("resize", () => { closeAllPopovers(); fitViewport(); });
   window.addEventListener("beforeunload", () => {
     disconnectLiveEvents();
     if (APP.dirtySync) {

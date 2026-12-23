@@ -1,0 +1,250 @@
+/* SciFigureStudio v4.0 — Medium Desktop (1024px) & Independent Mobile Companion (<= 820px, U9) */
+@layer responsive {
+  /* Compact Desktop 821px - 1180px */
+  @media (max-width: 1180px) {
+    .hud-dims,
+    .live-dot,
+    .brand-sub {
+      display: none;
+    }
+    .dock-tool {
+      padding: 0 8px;
+      font-size: 11.5px;
+    }
+    .right-inspector {
+      width: 248px;
+    }
+    .ai-drawer.open {
+      width: 310px;
+    }
+  }
+
+  /* Mobile Companion View (<= 820px — Independent Touch Ergonomics, U9) */
+  @media (max-width: 820px) {
+    .desk-only,
+    .left-pane,
+    .floating-dock,
+    .canvas-zoom-hud,
+    .stage-rulers,
+    .brand-name,
+    .tb-sep {
+      display: none;
+    }
+    .mob-only {
+      display: inline-flex;
+    }
+
+    .topbar {
+      height: 50px;
+      padding: 0 8px;
+      gap: 6px;
+    }
+    .mob-fig-wrap {
+      flex: 1;
+      min-width: 0;
+      max-width: 158px;
+    }
+    .mob-fig-wrap .sfs-drop-btn {
+      height: 36px;
+      font-size: 13px;
+    }
+
+    .workspace-grid {
+      flex-direction: column;
+    }
+    .canvas-stage {
+      flex: 1;
+      width: 100%;
+      padding-bottom: 62px;
+    }
+    .canvas-hud {
+      top: 10px;
+      left: 10px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .canvas-hud .hud-desk-extra {
+      display: none;
+    }
+
+    /* Mobile Collapsible Bottom Sheet (Right Inspector repurposed cleanly) */
+    .right-inspector {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 60px;
+      width: 100%;
+      height: 56vh;
+      max-height: 440px;
+      border-left: none;
+      border-top: 1px solid var(--line-strong);
+      border-radius: var(--r-xl) var(--r-xl) 0 0;
+      box-shadow: var(--sh-modal);
+      z-index: var(--z-pop);
+      transform: translateY(115%);
+      pointer-events: none;
+      transition: transform var(--dur-med) var(--ease-out);
+    }
+    .workspace-grid.mobile-sheet-open .right-inspector {
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    /* Mobile Full-Screen AI Drawer */
+    .ai-drawer {
+      position: fixed;
+      inset: 50px 0 0 0;
+      width: 100%;
+      z-index: var(--z-modal);
+      border-left: none;
+      transform: translateY(100%);
+      transition: transform var(--dur-med) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+    }
+    .ai-drawer.open {
+      width: 100%;
+      transform: translateY(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Mobile Quick Selection Bar above Bottom Dock */
+    .mobile-sel-bar {
+      position: fixed;
+      left: 10px;
+      right: 10px;
+      bottom: 68px;
+      z-index: var(--z-float);
+      padding: 6px 8px;
+      border-radius: var(--r-md);
+      background: var(--chrome);
+      border: 1px solid var(--line-strong);
+      box-shadow: var(--sh-dock);
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .mobile-sel-bar.show {
+      display: flex;
+    }
+    .mobile-sel-summary {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+      flex: 1;
+    }
+
+    /* Mobile Bottom 7-Button Touch Dock (>= 44px touch height!) */
+    .mobile-dock {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 60px;
+      padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
+      background: var(--chrome);
+      border-top: 1px solid var(--line-strong);
+      z-index: var(--z-topbar);
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 2px;
+    }
+    .dock-btn {
+      min-height: 48px;
+      border-radius: var(--r-sm);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--ink-2);
+    }
+    .dock-btn svg {
+      width: 18px;
+      height: 18px;
+    }
+    .dock-btn.active {
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+
+    /* Mobile Dock Popovers become clean Bottom Sheets */
+    .pop-menu.dock-popover {
+      left: 8px;
+      right: 8px;
+      bottom: 68px;
+      top: auto;
+      width: auto;
+      max-height: 70vh;
+    }
+    .sh-dense-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .sa-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .wa-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* Mobile Modals & Settings Stack Cleanly */
+    .modal-mask {
+      padding: 0;
+      align-items: end;
+    }
+    .modal,
+    .modal.modal-wide,
+    .modal.modal-chart-wide,
+    .modal.modal-math,
+    .modal.modal-settings,
+    .modal.modal-pair {
+      width: 100%;
+      height: 88dvh;
+      max-height: 88dvh;
+      border-radius: var(--r-xl) var(--r-xl) 0 0;
+    }
+    .chart-modal-body,
+    .settings-body {
+      flex-direction: column;
+    }
+    .ch-sidebar,
+    .settings-nav {
+      width: 100%;
+      flex-direction: row;
+      overflow-x: auto;
+      border-right: none;
+      border-bottom: 1px solid var(--line);
+      padding: 8px 10px;
+      flex-shrink: 0;
+    }
+    .ch-cat-btn,
+    .set-nav-btn {
+      width: auto;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .chart-split {
+      grid-template-columns: 1fr;
+    }
+
+    /* U9 Mandatory Mobile Input Font Size >= 16px (Prevents iOS/Android auto-zoom!) */
+    input[type="text"],
+    input[type="number"],
+    input[type="search"],
+    textarea,
+    .in-text,
+    .in-area,
+    .in-num,
+    .cs-field input,
+    .chart-sheet-tbl input,
+    .inline-editor {
+      font-size: 16px;
+    }
+  }
+}

@@ -40,6 +40,7 @@ from scene_engine import SceneStore
 from storage_guard import (
     APP_VERSION,
     SAFE_ASSET_NAME_RE,
+    SAFE_CSS_NAME_RE,
     SAFE_JS_NAME_RE,
     is_loopback_address,
     is_valid_host_header,
@@ -422,6 +423,11 @@ def make_handler(rt: AppRuntime):
                 return self._serve_file(WEB_DIR / "index.html", "text/html; charset=utf-8")
             if path == "/styles.css":
                 return self._serve_file(WEB_DIR / "styles.css", "text/css; charset=utf-8")
+            if path.startswith("/css/"):
+                name = path[5:]
+                if not SAFE_CSS_NAME_RE.match(name):
+                    return self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Invalid stylesheet path."}, 400)
+                return self._serve_file(WEB_DIR / "css" / name, "text/css; charset=utf-8")
             if path == "/manifest.webmanifest":
                 return self._serve_file(WEB_DIR / "manifest.webmanifest", "application/manifest+json; charset=utf-8")
             if path == "/sw.js":
