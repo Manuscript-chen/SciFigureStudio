@@ -237,17 +237,24 @@ export function renderCanvas() {
             tn.setAttribute("stroke-linejoin", "round");
             tn.setAttribute("paint-order", "stroke fill");
           }
-          if ((bc.boxFill || bc.boxStroke) && rawBb) {
+          let textBb = rawBb;
+          try {
+            const nb = tn.getBBox();
+            if (nb && nb.width > 1 && nb.height > 1) textBb = nb;
+          } catch (err) { void err; }
+          if ((bc.boxFill || bc.boxStroke) && textBb) {
             const padX = 8, padY = 4;
             const bx = document.createElementNS(ns, "rect");
-            bx.setAttribute("x", String(rawBb.x - padX)); bx.setAttribute("y", String(rawBb.y - padY));
-            bx.setAttribute("width", String(rawBb.width + padX * 2)); bx.setAttribute("height", String(rawBb.height + padY * 2));
+            bx.setAttribute("x", String(textBb.x - padX)); bx.setAttribute("y", String(textBb.y - padY));
+            bx.setAttribute("width", String(textBb.width + padX * 2)); bx.setAttribute("height", String(textBb.height + padY * 2));
             bx.setAttribute("rx", String(bc.rx ?? 6));
             bx.setAttribute("fill", bc.boxFill || "#ffffff");
             bx.setAttribute("stroke", bc.boxStroke || "none");
             bx.setAttribute("stroke-width", String(bc.borderWidth ?? 1.2));
             if (bc.borderDash && bc.borderDash !== "none") bx.setAttribute("stroke-dasharray", bc.borderDash);
             g.insertBefore(bx, g.firstChild);
+            rawBb = { x: textBb.x - padX, y: textBb.y - padY, width: textBb.width + padX * 2, height: textBb.height + padY * 2 };
+            APP.rawBboxMap[blk.id] = rawBb;
           }
           if (bc.effect && bc.effect !== "none" && rawBb) {
             applyEffectAttributes(g, bc.effect, rawBb, svg, bc.boxStroke || bc.colorHex || "#1e56c5");

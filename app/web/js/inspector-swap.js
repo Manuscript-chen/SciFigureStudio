@@ -155,7 +155,7 @@ export function renderSameTypeSwapTab(body, fig) {
       <div class="sec">
         <div class="sec-hd"><span>学术标题与徽章互换（12 款）</span></div>
         <div class="wa-grid">${WORDART_PRESETS.map((w) => `
-          <button type="button" class="wa-card ${it.wordArtId === w.id ? "active" : ""}" data-swap-wa="${w.id}">
+          <button type="button" class="wa-card ${(it.wordArtId || bc?.wordArtId) === w.id ? "active" : ""}" data-swap-wa="${w.id}">
             ${renderWordArtSwatchSvg(w, "side")}
             <span class="wa-lbl">${w.name}</span>
           </button>`).join("")}</div>
@@ -201,6 +201,7 @@ export function renderSameTypeSwapTab(body, fig) {
           it.effect = wa.effect || "none"; it.bold = true;
           if (wa.fs) it.fontSize = wa.fs;
         } else if (bc) {
+          bc.wordArtId = wa.id;
           bc.colorHex = wa.fill;
           bc.boldToggle = true;
           bc.boxFill = wa.boxFill || "";
@@ -213,7 +214,7 @@ export function renderSameTypeSwapTab(body, fig) {
           bc.effect = wa.effect || "none";
         }
         commitChange();
-        showToast(`已套用艺术字“${wa.name}”`);
+        showToast(`已套用学术标题“${wa.name}”`);
       };
     });
     return;
@@ -251,7 +252,7 @@ export function renderSameTypeSwapTab(body, fig) {
       <div class="sec">
         <div class="sec-hd"><span>图表形态互换</span></div>
         <p class="sec-sub">保留当前 CSV 数据，一键切到散点、气泡、柱图、折线、面积、箱线、小提琴、饼环、瀑布或漏斗图。</p>
-        <button type="button" class="btn-sm active btn-full" id="btnSwapChart">打开 16 类图表画廊互换</button>
+        <button type="button" class="btn-sm active btn-full" id="btnSwapChart">打开 38 类图表画廊互换</button>
       </div>`;
     document.getElementById("btnSwapChart")?.addEventListener("click", () => openChartModal(it));
     return;

@@ -127,8 +127,9 @@ function renderRecommendations(res, preserveUserData = false) {
     <button type="button" class="ch-rec-chip" data-rec-id="${escAttr(r.id)}">
       <strong>${escAttr(r.name)}</strong><span>${escAttr(r.reason)}</span>
     </button>`).join("");
-  bar.innerHTML = `${profHtml}${chips}`;
+  bar.innerHTML = `${profHtml}${chips}<button type="button" class="btn-sm btn-xs" id="btnCloseChartRec" style="margin-left:auto;">收起推荐</button>`;
   bar.classList.remove("is-hidden");
+  document.getElementById("btnCloseChartRec")?.addEventListener("click", () => bar.classList.add("is-hidden"));
   bar.querySelectorAll("[data-rec-id]").forEach((b) => {
     b.onclick = () => {
       const hasCustom = preserveUserData && (document.getElementById("chartCsvInp")?.value || "").trim().length > 0;

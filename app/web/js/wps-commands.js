@@ -26,6 +26,7 @@ export function setTool(tool) {
   document.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
   document.querySelectorAll("[data-mtool]").forEach((b) => b.classList.toggle("active", b.dataset.mtool === tool));
   document.getElementById("btnShapeTool")?.classList.toggle("active", tool === "shape");
+  document.getElementById("btnTextboxMenu")?.classList.toggle("active", tool === "text");
   document.getElementById("btnConnTool")?.classList.toggle("active", tool === "connector");
   document.getElementById("mBtnShape")?.classList.toggle("active", tool === "shape");
   document.getElementById("mBtnConn")?.classList.toggle("active", tool === "connector");

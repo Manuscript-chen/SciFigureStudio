@@ -9,7 +9,7 @@
 
 | 总条目 | 已修复 | 部分修复 | 未修复 | 复发 >= 2 次（已升级门禁 / 总数） |
 | :-: | :-: | :-: | :-: | :-: |
-| 34 | 34 | 0 | 0 | 0 / 0 |
+| 42 | 42 | 0 | 0 | 0 / 0 |
 
 ## 问题明细
 
@@ -49,3 +49,11 @@
 | `BUG-032` | `app/web/assets/templates_pub.json` / `js/template-studio.js` | P2 | 1 | 非表格视觉化模板仅 8 套，覆盖不了能量流、材料剖面、基因环路、临床队列、层次树、帕累托对比与甘特里程碑等高频科研图型 | `v3.1.0` 首轮去表格化仅完成 8 套基础原型 | 扩充至 18 套互不重样的非表格视觉化顶刊模板（新增桑基流、双轨波、雷达包络、S 路线、2.5D 电池剖面、基因环路、临床队列、贝塞尔分类树、帕累托象限、甘特里程碑丝带），分类标签实时显示数量；全量 0 嵌套 `<svg>`、`human-voice` 0 命中、10 套新模板高清接触表逐一核验无重叠 | Layer 6 模板总数断言提升至 `>= 18` + `scan_ai_slop.py` 0 命中 | 已修复 |
 | `BUG-033` | `app/web/js/wps-ribbon.js` | P1 | 1 | 快速连续插入或撤销时，左侧图稿缩略图触发多次 `net::ERR_FILE_NOT_FOUND` 控制台报错 | `buildFigureThumbUrl` 立即同步调用 `URL.revokeObjectURL(prev)`，早于浏览器异步解码完成前一张 `blob:` 缩略图 | 改为延迟 3 秒异步释放旧 `blob:` URL，既避免内存泄漏又彻底消除快速编辑与撤销时的缩略图竞态报错 | Layer 6 遍历 6 组智能图形连续插入撤销并保持零控制台报错 | 已修复 |
 | `BUG-034` | `app/chart_advanced.py` / `chart_polar_3d.py` / `chart_modelviz_extra.py` / `chart_recommender.py` | P1 | 1 | 基础 16 类图表缺少高信息密度顶刊复合图（边际回归、云雨秩和、山脊、Mantel 网络、层次聚类树、Pairplot 矩阵、SHAP 环网与蜂群、泰勒图、三元相图、冲积堆叠与 3D 响应面等），且缺少意图与数据驱动选图、Excel 导入及可复现代码导出 | 首版仅面向单指标基础统计图设计，未吸收 ModelViz 顶刊复合可视化与数据驱动选图体系 | 完整吸收 `modelviz-skill-main` 全部精华：拆出 `chart_advanced.py`、`chart_polar_3d.py`、`chart_modelviz_extra.py` 与 `chart_recommender.py`，扩展至 38 类（41 预设）纯离线矢量科研图表、8 套顶刊配色，新增意图与数据结构双重智能选图（支持负面排除）、离线 CSV 与 XLSX 导入、渲染告警与 600 DPI 空白图质检及一键导出可复现 Python 脚本；22 类新增顶刊图双联高清接触表全部肉眼过审 | Layer 6 新增智能选图负面排除、可复现脚本导出与 9 分类图表库永久验收 | 已修复 |
+| `BUG-035` | `app/server.py` | P0 | 1 | 独立只读审查员发现 `do_GET` 中残留 `if path == "/api/figures/new":` 分支并引用未定义 `body`，触发即 500 崩溃 | `v3.1.0` 新增 `POST /api/figures/new` 时误粘贴残留至 `do_GET` | 删除 `do_GET` 误留分支，仅保留 `do_POST` 路由 | Layer 5 新增 `GET /api/figures/new` 返回 `404` 永久断言 | 已修复 |
+| `BUG-036` | `app/web/index.html` 与 `css/*.css` | P1 | 1 | v3.3.0 三排顶栏占屏致画布仅 39%、顶栏与右栏重复配色、存在 5 处原生 `<select>` 与默认蓝勾选框、单行 71.7KB 样式文件含低对比度红按钮与棋盘格警告 | 旧版沿用三层办公功能区与单文件打包样式 | 重建为方向 A（极简悬浮画布，画布占比 76.7%），拆分 5 份模块化 `@layer` CSS 与 `/css/` 防穿越路由，引入 `ui-dropdown.js` 消灭全部原生控件，支持浅色画廊与深色画室切换且纸面保持纯白 | Layer 4 逐文件 `@layer` 与零 `<select>` 校验 + `impeccable detect` 0 告警 | 已修复 |
+| `BUG-037` | `app/web/styles.css` 与 `css/modals.css` | P1 | 1 | `.row` 写在 `.is-hidden` 之后导致 Bioicons 换色栏与图表 CSV 表格按钮无法隐藏；取色器 RGB 框裁切三位数；深色模式开关圆点与危险按钮悬停对比度不足 | 工具层声明顺序颠倒；数字输入框带默认 spinner 且宽不足；深色模式沿用硬编码浅色悬停值 | `.is-hidden` 移至 `@layer utilities` 最末位；隐藏 RGB spinner 并扩宽至 294px；开关圆点与危险悬停改为深浅自适应令牌，白底预览卡悬停只高亮边框 | Layer 6 校验 Bioicons 下 `#iconTintWrap` 为 `display: none` 并复拍 `desktop_1440_dark_settings.png` 与取色器确认 | 已修复 |
+| `BUG-038` | `app/web/js/main.js` | P1 | 1 | 迷雾科研用户 P01 实操发现：点击形状浮层内分类胶囊直接关闭整个弹窗，搜“箭头”漏掉 10 个块状箭且浮层上飘脱节 | 分类点击同步重写 `innerHTML` 使 `e.target` 脱离 DOM，冒泡到全局点击监听触发关闭；搜索未含分组名且未重新锚定坐标 | 监听忽略已脱离 DOM 的目标节点并在切换分类与搜索时阻止冒泡及重锚定；检索同时匹配分组名并隐藏无关智能图形 | Layer 6 永久断言点击分类后 `#shapeMenu.open` 仍开启且搜“箭头”命中 `>= 10` 项 | 已修复 |
+| `BUG-039` | `app/web/js/math-modal.js` | P1 | 1 | 独立终审在 `desktop_1440_math_modal.png` 抓到输入旋转矩阵时预览框仍滞留上一条损失函数公式 | `runPreview` 发起异步请求前未清空 `_lastRendered`、未禁用确认按钮也未替换旧预览 | 请求发出前立即清空 `_lastRendered`、禁用确认键并显示渲染占位，返回后再解锁 | Layer 6 改为等待确认按钮解锁且新 SVG 渲染完成再验收与截图 | 已修复 |
+| `BUG-040` | `app/web/js/ai-copilot.js` 与 `app/scene_engine.py` | P1 | 1 | AI 共绘旧版悬浮覆盖半幅图且刷新丢失历史；设置窗上下文元信息误显 `元件 0 个 · 记忆 0 条` | 旧抽屉绝对定位且聊天记录仅存内存数组；前后端 `summary`、`projectRules` 与 `mobilePaired` 字段名不一致 | 改为右侧推让式分屏与宽屏聚焦双模式（含顶部实时微缩图），按 `figId` 本地持久化多会话；对齐后端实时元件数、记忆键名与配对态 | Layer 6 校验画布零重叠、刷新后聊天记录保留与 `#aiTechMeta` 非零元件数 | 已修复 |
+| `BUG-041` | `app/web/js/svg-render.js` 与 `inspector-swap.js` | P1 | 1 | 原图 SVG 文字执行同型互换仅改字色未渲染真实底框，改字后旧 `rawBb` 框不住新文字 | 同型互换未写入 `boxFill`/`boxStroke`/`rx`/`effect` 且渲染未在改字后重测 `getBBox()` | 同型互换完整写入框色、圆角、虚线、描边与阴影，渲染阶段改字后重测 `tn.getBBox()` 生成贴合底框与选框 | Layer 6 校验原图文字互换后画布真实生成 `<rect>` 底框 | 已修复 |
+| `BUG-042` | `app/web/js/ui-dropdown.js` 与 `css/layout.css`、`mobile.css` | P1 | 1 | 自定义下拉未转义文件名标签；手机 `390×844` 画布偏右、缺少文本框与设置入口且取色器输入字号 `< 16px` | `innerHTML` 直接拼 `o.label`；CSS Grid 居中大宽缩放容器在窄屏发生右偏移 | `ui-dropdown.js` 补全 HTML 转义；画布舞台改为 Flex 居中，手机端补齐文本框、图标、模板与 4 标签设置，全部输入统一 `16px` | Layer 6 手机 390px 居中与全部输入 `>= 16px` 自动化断言 + 实拍复核 | 已修复 |

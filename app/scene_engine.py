@@ -253,12 +253,11 @@ class SceneStore:
             f"用户要求：{instruction or '（尚未填写具体修改内容）'}"
             f"{mem_block}"
         )
+        sc_cur = self.get_scene(fig_id)
         return {
-            "figId": fig_id,
-            "figName": fig.get("name", fig_id),
-            "selectedIds": list(selected_ids),
-            "projectRulesCount": len(proj_rules),
-            "userPreferencesCount": len(user_prefs),
+            "figId": fig_id, "figName": fig.get("name", fig_id), "selectedIds": list(selected_ids),
+            "projectRulesCount": len(proj_rules), "userPreferencesCount": len(user_prefs),
+            "summary": {"blockCount": len(fig.get("blocks") or []) + len(sc_cur.get("addedItems") or []), "memoryCount": len(proj_rules) + len(user_prefs)},
             "prompt": prompt,
         }
 

@@ -101,6 +101,7 @@ export function toggleAiChatWide(force) {
   const next = typeof force === "boolean" ? force : !dr.classList.contains("is-wide");
   dr.classList.toggle("is-wide", next);
   ws?.classList.toggle("ai-wide-active", next);
+  document.body.classList.toggle("ai-wide-open", next);
   const btn = document.getElementById("btnAiWideToggle");
   if (btn) btn.textContent = next ? "分屏对照" : "宽屏对话";
   if (next) refreshWideFigureThumb();
@@ -251,10 +252,10 @@ export function renderAiDrawerMeta() {
   const sub = document.getElementById("aiSubbar");
   if (sub) {
     const ok = APP.boot?.agyAvailable;
-    const isPaired = APP.boot?.isLoopback || APP.boot?.isPaired;
+    const isPaired = Boolean(APP.boot?.isLoopback || APP.boot?.mobilePaired || APP.boot?.aiAuthorized);
     sub.textContent = !isPaired ? "请先输入电脑配对码解锁" : (ok ? "本机免额外 API 实时共绘就绪" : "本机快捷优化就绪");
   }
-  const memCount = (APP.memories?.project?.length || 0) + (APP.memories?.user_pref?.length || 0);
+  const memCount = (APP.memories?.projectRules?.length || 0) + (APP.memories?.userPreferences?.length || 0);
   const memEl = document.getElementById("settingsMemCount");
   if (memEl) memEl.textContent = `${memCount} 条`;
   if (APP.aiDrawerOpen) {
@@ -275,7 +276,9 @@ export async function refreshAiContextPreview() {
     return;
   }
   const sum = r.summary || {};
-  if (meta) meta.textContent = `模式：本机回环安全连接 · 元件 ${sum.blockCount || 0} 个 · 记忆 ${sum.memoryCount || 0} 条`;
+  const blkCnt = sum.blockCount ?? ((fig.blocks || []).length + (getScene(fig.id).addedItems || []).length);
+  const mCnt = sum.memoryCount ?? ((r.projectRulesCount || 0) + (r.userPreferencesCount || 0));
+  if (meta) meta.textContent = `模式：本机回环安全连接 · 元件 ${blkCnt} 个 · 记忆 ${mCnt} 条`;
   if (pre) pre.textContent = r.prompt || "";
 }
 

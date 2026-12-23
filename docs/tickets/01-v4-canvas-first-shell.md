@@ -1,6 +1,6 @@
 # 工单 01：方向 A 画布优先外壳与分层 CSS 拆分
 
-- **Status:** `ready`
+- **Status:** `done`
 - **关联决策**：`docs/adr/0001-v4-canvas-first-studio-and-subwindows.md`
 
 ## 写入范围

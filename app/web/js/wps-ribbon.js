@@ -158,6 +158,7 @@ export function closeSettingsModal() {
 export function openSettingsModal(initialTab = "canvas") {
   const m = document.getElementById("settingsModal");
   if (!m) return;
+  document.getElementById("toast")?.classList.remove("show");
   const snapChk = document.getElementById("chkSetSnap");
   if (snapChk) snapChk.checked = Boolean(APP.snapEnabled);
   const rulChk = document.getElementById("chkSetRulers");

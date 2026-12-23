@@ -2,6 +2,10 @@
 
 let _openDrop = null;
 
+function escHtml(s) {
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 export function closeCustomDropdowns() {
   if (!_openDrop) return;
   _openDrop.wrap.classList.remove("open");
@@ -73,7 +77,7 @@ export function mountCustomDropdown(hostEl, {
     const swHtml = Array.isArray(cur?.swatches) && cur.swatches.length
       ? `<span class="sfs-drop-sw">${cur.swatches.slice(0, 5).map((c) => `<i style="background:${c}"></i>`).join("")}</span>`
       : "";
-    btn.innerHTML = `<span class="sfs-drop-label">${swHtml}<span>${cur ? cur.label : ""}</span></span>
+    btn.innerHTML = `<span class="sfs-drop-label">${swHtml}<span>${cur ? escHtml(cur.label) : ""}</span></span>
       <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>`;
     btn.dataset.value = cur ? String(cur.value) : "";
   }
@@ -84,8 +88,8 @@ export function mountCustomDropdown(hostEl, {
       const swHtml = Array.isArray(o.swatches) && o.swatches.length
         ? `<span class="sfs-drop-sw">${o.swatches.slice(0, 5).map((c) => `<i style="background:${c}"></i>`).join("")}</span>`
         : "";
-      return `<button type="button" role="option" aria-selected="${act}" class="sfs-drop-opt ${act ? "active" : ""}" data-opt-val="${String(o.value).replace(/"/g, "&quot;")}">
-        <span>${o.label}</span>${swHtml}
+      return `<button type="button" role="option" aria-selected="${act}" class="sfs-drop-opt ${act ? "active" : ""}" data-opt-val="${escHtml(o.value)}">
+        <span>${escHtml(o.label)}</span>${swHtml}
       </button>`;
     }).join("");
     menu.querySelectorAll("[data-opt-val]").forEach((el) => {

@@ -1,6 +1,6 @@
 # 工单 02：全小窗口精修（`U13`）、自定义控件与四分组设置窗（`U14`）
 
-- **Status:** `ready`
+- **Status:** `done`
 - **关联决策**：`docs/adr/0001-v4-canvas-first-studio-and-subwindows.md`
 
 ## 写入范围

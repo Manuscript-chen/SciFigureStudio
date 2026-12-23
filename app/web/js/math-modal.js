@@ -231,6 +231,9 @@ async function runPreview() {
   }
 
   const seq = nextSeq("mathPreview");
+  _lastRendered = null;
+  if (confirmBtn) confirmBtn.disabled = true;
+  box.innerHTML = `<span class="math-empty">正在渲染纯矢量公式...</span>`;
   const res = await apiPost("/api/math/render", {
     latex,
     color: _curColor,

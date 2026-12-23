@@ -36,10 +36,11 @@
     --ai-bg: #ECFDF9;
     --ai-bd: rgba(15, 118, 110, 0.28);
 
-    /* High-contrast Danger (>= 6.4:1 on #FEF2F2 and >= 7.0:1 on #FFFFFF) */
+    /* High-contrast Danger (>= 5.9:1 on #FEF2F2 and >= 7.0:1 on #FFFFFF) */
     --danger: #B91C1C;
     --danger-hover: #991B1B;
     --danger-bg: #FEF2F2;
+    --danger-hover-bg: #FEE2E2;
     --danger-bd: rgba(185, 28, 28, 0.28);
 
     --warn: #B45309;
@@ -113,8 +114,9 @@
     --ai-bd: rgba(45, 212, 191, 0.36);
 
     --danger: #FCA5A5;
-    --danger-hover: #FECACA;
+    --danger-hover: #FEE2E2;
     --danger-bg: rgba(185, 28, 28, 0.24);
+    --danger-hover-bg: rgba(220, 38, 38, 0.40);
     --danger-bd: rgba(248, 113, 113, 0.38);
 
     --warn: #FCD34D;

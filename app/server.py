@@ -460,13 +460,6 @@ def make_handler(rt: AppRuntime):
             if path == "/api/mobile/pairing":
                 lan_url = rt._lan_url() if rt.lan_mode else ""
                 return self._send_json({"ok": True, "lanMode": rt.lan_mode, **rt.pairing.info(lan_url)})
-            if path == "/api/figures/new":
-                name = str(body.get("name") or "新建科研画布").strip()[:40] or "新建科研画布"
-                w = max(320, min(2400, int(body.get("width", 900) or 900)))
-                h = max(240, min(1800, int(body.get("height", 540) or 540)))
-                fig = rt.store.create_blank_figure(name=name, width=w, height=h)
-                rt.active_fig_id = fig["id"]
-                return self._send_json({"ok": True, "figure": fig, "scene": rt.store.get_scene(fig["id"])})
 
             if path == "/api/templates":
                 return self._send_json(rt.templates.list_all())

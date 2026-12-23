@@ -139,6 +139,7 @@
           <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
         </button>
       </div>
+      <button type="button" class="hud-btn mob-only" id="mBtnTextbox">文本框</button>
       <button type="button" class="hud-btn mob-only" id="btnMobileFit">适配</button>
       <span class="vision-chip is-hidden" id="sbVisionTag"></span>
     </div>
@@ -210,7 +211,7 @@
     <!-- Bottom-Right Zoom & Status Mini HUD -->
     <div class="canvas-zoom-hud" aria-label="画布缩放与状态">
       <button type="button" class="hud-btn" id="btnZoomOut" title="缩小" aria-label="缩小">−</button>
-      <button type="button" class="zoom-val-btn" id="zoomVal" title="重置为 100%" aria-label="缩放比例">100%</button>
+      <button type="button" class="zoom-val-btn" id="zoomVal" aria-label="重置缩放为 100%">100%</button>
       <button type="button" class="hud-btn" id="btnZoomIn" title="放大" aria-label="放大">+</button>
       <button type="button" class="hud-btn" id="btnZoomFit">适配</button>
       <span class="hud-dims" id="sbDims">900 × 540</span>
@@ -235,7 +236,7 @@
         <span class="ai-subbar" id="aiSubbar">本机免额外 API 实时共绘就绪</span>
       </div>
       <div class="row">
-        <button type="button" class="btn-sm btn-xs" id="btnAiWideToggle">宽屏对话</button>
+        <button type="button" class="btn-sm btn-xs desk-only" id="btnAiWideToggle">宽屏对话</button>
         <button type="button" class="tb-btn tb-icon-only" id="btnCloseAiDrawer" title="收起 AI 面板" aria-label="收起 AI 面板">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
@@ -252,7 +253,6 @@
         <strong id="aiWideFigName">当前图稿</strong>
         <span id="aiWideFigInfo">实时联动当前矢量画布</span>
       </div>
-      <button type="button" class="btn-sm btn-xs" id="btnAiBackSplit">返回分屏对照</button>
     </div>
 
     <!-- Mobile LAN PIN Pairing Banner (Shown only when remote phone needs unlock) -->
@@ -365,7 +365,10 @@
   <div class="pop-hd">
     <div class="pop-hd-top">
       <strong>形状与智能图形</strong>
-      <span class="sec-sub">点选后在画布点击或拖拽绘制</span>
+      <div class="row">
+        <span class="sec-sub desk-only">点选后在画布点击或拖拽绘制</span>
+        <button type="button" class="tb-btn tb-icon-only" data-close-pop="1" aria-label="关闭形状菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
     </div>
     <input type="search" class="in-text" id="shapeSearchInp" placeholder="搜索形状或科研模块（如圆柱、箭头、漏斗、脑图、流程图）..." />
     <div class="ic-cat-bar" id="shapeCatPills"></div>
@@ -381,7 +384,10 @@
   <div class="pop-hd">
     <div class="pop-hd-top">
       <strong>文本框与学术标题</strong>
-      <span class="sec-sub">支持拖拽定尺寸与全属性自定义</span>
+      <div class="row">
+        <span class="sec-sub desk-only">支持拖拽定尺寸与全属性自定义</span>
+        <button type="button" class="tb-btn tb-icon-only" data-close-pop="1" aria-label="关闭文本框菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
     </div>
     <div class="tb-hero-actions">
       <button type="button" class="tb-btn primary" id="btnDrawCustomTextbox" style="flex:1;">画布拖画自定义文本框</button>
@@ -535,7 +541,7 @@
           <div class="chart-form">
             <div class="row">
               <input type="text" class="in-text" id="chartTitleInp" placeholder="图标题（可留空）" aria-label="图标题" />
-              <div id="chartPaletteWrap" style="width:184px;flex-shrink:0;"></div>
+              <div id="chartPaletteWrap" style="width:214px;flex-shrink:0;"></div>
             </div>
             <div class="row">
               <input type="text" class="in-text" id="chartXInp" placeholder="X 轴标签" aria-label="X 轴标签" />
@@ -677,14 +683,14 @@
               </div>
               <label class="sfs-switch"><input type="checkbox" id="chkSetSnap" checked /><span class="sfs-switch-track"></span></label>
             </div>
-            <div class="set-item">
+            <div class="set-item desk-only">
               <div class="set-item-txt">
                 <strong>显示画布刻度标尺</strong>
                 <span>在画布顶部与左侧显示精排刻度参考边条</span>
               </div>
               <label class="sfs-switch"><input type="checkbox" id="chkSetRulers" /><span class="sfs-switch-track"></span></label>
             </div>
-            <div class="set-item">
+            <div class="set-item desk-only">
               <div class="set-item-txt">
                 <strong>常驻展开左侧图稿与图层栏</strong>
                 <span>收起时可通过顶栏按钮随时打开，保留更大画布视野</span>

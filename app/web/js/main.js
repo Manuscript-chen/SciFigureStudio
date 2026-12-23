@@ -179,14 +179,14 @@ function renderShapePicker() {
     const cats = [{ id: "all", name: "全部" }, ...FULL_SHAPE_SECTIONS.map((s) => ({ id: s.name, name: s.name }))];
     pillsHost.innerHTML = cats.map((c) => `<button type="button" class="ic-tab ${_shapeCatFilter === c.id ? "active" : ""}" data-shcat="${escAttr(c.id)}">${escAttr(c.name)}</button>`).join("");
     pillsHost.querySelectorAll("[data-shcat]").forEach((b) => {
-      b.onclick = () => { _shapeCatFilter = b.dataset.shcat; renderShapePicker(); };
+      b.onclick = (ev) => { ev.stopPropagation(); _shapeCatFilter = b.dataset.shcat; renderShapePicker(); };
     });
   }
 
   const q = (document.getElementById("shapeSearchInp")?.value || "").trim().toLowerCase();
   const visibleSections = FULL_SHAPE_SECTIONS.map((sec) => {
     if (_shapeCatFilter !== "all" && sec.name !== _shapeCatFilter) return null;
-    const items = q ? sec.items.filter((it) => (it.name + " " + it.id).toLowerCase().includes(q)) : sec.items;
+    const items = q ? sec.items.filter((it) => (it.name + " " + it.id + " " + sec.name).toLowerCase().includes(q)) : sec.items;
     return items.length ? { ...sec, items } : null;
   }).filter(Boolean);
 
@@ -232,11 +232,18 @@ function renderShapePicker() {
   });
 
   if (saHost) {
+    const saItems = q ? SMARTART_PRESETS.filter((p) => (p.name + " 智能图形 结构").toLowerCase().includes(q)) : SMARTART_PRESETS;
+    saHost.classList.toggle("is-hidden", !saItems.length);
     saHost.innerHTML = `<div class="sa-hd">智能图形（一键生成可拆改结构）</div>
-      <div class="sa-grid">${SMARTART_PRESETS.map((p) => `<button type="button" class="sa-btn" data-sa="${p.id}">${p.icon}<span>${p.name}</span></button>`).join("")}</div>`;
+      <div class="sa-grid">${saItems.map((p) => `<button type="button" class="sa-btn" data-sa="${p.id}">${p.icon}<span>${p.name}</span></button>`).join("")}</div>`;
     saHost.querySelectorAll("[data-sa]").forEach((b) => {
       b.onclick = () => { closeAllPopovers(); insertSmartArt(b.dataset.sa); };
     });
+  }
+  const shapeMenuEl = document.getElementById("shapeMenu");
+  const shapeBtnEl = document.getElementById("btnShapeTool");
+  if (shapeMenuEl?.classList.contains("open") && shapeBtnEl) {
+    requestAnimationFrame(() => positionPopover(shapeMenuEl, shapeBtnEl, true));
   }
 }
 
@@ -330,8 +337,16 @@ function initUI() {
   });
 
   document.addEventListener("click", (e) => {
+    if (!e.target.isConnected) return;
     if (!e.target.closest(".pop-wrap") && !e.target.closest(".pop-menu")) closeAllPopovers();
     if (!e.target.closest("#ctxMenu")) closeContextMenu();
+  });
+  document.querySelectorAll("[data-close-pop]").forEach((b) => {
+    b.onclick = (e) => { e.stopPropagation(); closeAllPopovers(); };
+  });
+  document.getElementById("mBtnTextbox")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePopover("textboxMenu", "btnTextboxMenu");
   });
 
   // Floating Dock & Header Popovers
@@ -345,10 +360,10 @@ function initUI() {
     setTool("text");
     showToast("在画布拖拽框出任意尺寸即可创建自定义文本框");
   });
-  document.getElementById("btnIconStudio").onclick = () => { closeAllPopovers(); openIconStudio(); };
-  document.getElementById("btnTemplateStudio").onclick = () => { closeAllPopovers(); openTemplateStudio("all"); };
-  document.getElementById("btnMathTool").onclick = () => { closeAllPopovers(); openMathModal(null); };
-  document.getElementById("btnChartTool").onclick = () => { closeAllPopovers(); openChartModal(null); };
+  document.getElementById("btnIconStudio").onclick = () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openIconStudio(); };
+  document.getElementById("btnTemplateStudio").onclick = () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openTemplateStudio("all"); };
+  document.getElementById("btnMathTool").onclick = () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openMathModal(null); };
+  document.getElementById("btnChartTool").onclick = () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openChartModal(null); };
   document.getElementById("btnInsSubfig").onclick = () => { closeAllPopovers(); insertAutoSubfigBadge(); };
   document.getElementById("btnOpenSwapPanel").onclick = () => {
     closeAllPopovers();

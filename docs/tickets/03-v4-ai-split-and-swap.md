@@ -1,6 +1,6 @@
 # 工单 03：AI 双模式分屏与持久化、同型互换增强与移动伴侣端
 
-- **Status:** `ready`
+- **Status:** `done`
 - **关联决策**：`docs/adr/0001-v4-canvas-first-studio-and-subwindows.md`
 
 ## 写入范围

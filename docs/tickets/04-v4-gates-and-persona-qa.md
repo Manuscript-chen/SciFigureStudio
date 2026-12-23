@@ -1,6 +1,6 @@
 # 工单 04：`U1`–`U14` 门禁升级、两遍零抖动 E2E 与盲态真人压测
 
-- **Status:** `ready`
+- **Status:** `done`
 - **关联决策**：`docs/adr/0001-v4-canvas-first-studio-and-subwindows.md`
 
 ## 写入范围

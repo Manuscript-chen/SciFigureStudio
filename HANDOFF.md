@@ -1,22 +1,21 @@
 # 科研图匠（SciFigureStudio）· 项目交接总览
 
-本文件是仓库的唯一快速交接入口，记录当前已核验的 `v3.3.0` 代码基线、设计体系、安全边界与一键验收命令。
+本文件是仓库的唯一快速交接入口，记录当前已核验的 `v4.0.0` 代码基线、设计体系、安全边界、盲态真人压测结论与一键验收命令。
 
 ## 1. 一句话定位
 
-采用极简中性工作台界面（对标 Figma、Keynote 与 Linear）的本地桌面 + 手机 PWA 科研绘图软件（零外部 API 密钥）：内置真实离线开源专业图库（211 枚 MIT Lucide 线性图标 + 40 幅 Bioicons 顶刊彩色科研插图）、18 套零表格视觉化顶刊模板（支持新建空白画布套用与自定义模板）、12 款高审美学术标题与指标徽章、91 种实测无错科研形状与连线（带实时绘制预览）、6 组精确几何智能图形、**38 类（41 预设）完整吸收 ModelViz 体系的离线纯矢量科研图表**（含意图与数据结构双重智能选图、CSV 与 Excel 直接导入、可复现 Python 代码导出及图像空白质检）、9 分类纯矢量数学公式编辑器、一级同型互换与独立多轮 AI 共绘对话，支持一键导出 600 DPI 彩灰稿与原生可拆改 PPTX。
+采用“极简悬浮画布”方向 A 架构的本地桌面与手机 PWA 科研绘图软件（零外部 API 密钥）：46px 单行顶栏、画布底部悬浮单行工具坞与 `76.7%` 默认画布视野，支持浅色画廊与深色画室外壳切换（纸面始终纯白），内置离线专业图库（211 枚 MIT Lucide 线性图标与 40 幅 Bioicons 顶刊彩色科研插图）、18 套视觉化顶刊模板、12 款学术标题与徽章、91 种实测无错科研形状与连线、6 组智能图形、38 类离线纯矢量科研图表（含可视化单元格表格编辑器与 CSV 双向同步、意图与数据智能选图、Excel 导入及可复现 Python 脚本导出）、9 分类矢量数学公式编辑器、一级同型互换（覆盖原图 SVG 文字真实底框、圆角、边框与阴影）、右侧推让式分屏与宽屏聚焦双模式 AI 共绘（按图稿本地持久化多会话记录）、四分组即改即存设置窗，以及一键导出 600 DPI 彩灰稿与原生可拆改 PPTX。
 
-## 2. 当前实测基线（`v3.3.0` 已核验）
+## 2. 当前实测基线（`v4.0.0` 已核验）
 
 | 维度 | 现行真实状态 | 核验来源 |
 | --- | --- | --- |
-| **当前版本** | `v3.3.0` | `GET /api/health` |
-| **设计文档** | `PRODUCT.md`（产品边界与用户确认方向）、`DESIGN.md`（瑞士极简黑白灰令牌与无套娃面板规范） | 仓库根目录 |
-| **后端模块（15 个）** | `storage_guard.py`、`templates_store.py`、`mobile_pairing.py`、`chart_renderer.py` + `chart_advanced.py` + `chart_polar_3d.py` + `chart_modelviz_extra.py`（38 类 41 预设纯矢量科研图表 + 8 套学术色板 + 渲染告警收集）、`chart_recommender.py`（ModelViz 式意图与数据双重选图、负面排除、离线 CSV 与 XLSX 导入、可复现 Python 脚本导出及 PNG 像素方差空白质检）、`math_renderer.py`、`learning_memory.py`、`scene_engine.py`、`server.py`（新增 `/api/chart/recommend`、`/api/chart/import-file`、`/api/chart/export-code`）、`publisher.py`（接入 600 DPI 导出空白图质检）、`studio_tools.py`、`mcp_server.py`（全部 <= 850 行，0 静默吞错） | `scripts/preflight.py` Layer 1–2 |
-| **离线专业素材包（3 份）** | `app/web/assets/lucide_pro.json`（211 枚 MIT Lucide）、`app/web/assets/bioicons_pro.json`（40 幅去嵌套净化的 Bioicons 与 Servier 彩色科研插图）、`app/web/assets/templates_pub.json`（18 套非表格视觉化顶刊模板，内置真图 WYSIWYG 缩略图，0 嵌套 `<svg>`） | `scripts/preflight.py` Layer 6 |
-| **前端与 PWA（27 模块）** | `index.html`、`styles.css`（6 层 `@layer`、`#18181B` 深墨主色、1px 细线无套娃面板、0 `!important`、0 裸 `z-index`）、`manifest.webmanifest`、`sw.js`（`v330` 缓存清理）+ `js/` 下 27 个模块（新增 `chart-catalog.js`、`chart-catalog-adv.js` 承接 41 预设与智能选图交互，全部 <= 600 行） | `scripts/preflight.py` Layer 1–4 |
-| **安全边界** | 默认仅监听 `127.0.0.1`；`--lan` 两级鉴权；`/assets/` 仅允许白名单 JSON 文件名；Bioicons 矢量插入剥离 `<svg>`、`<style>` 与 `<script>` 并按实例前缀隔离内部 `id`；表格导入限制 8MB 且仅解析白名单格式 | `scripts/preflight.py` Layer 5–6 |
-| **文案与视觉** | `human-voice` 前端、模板与文档 0 命中；Impeccable 钩子 0 告警；91 种形状与连线、6 组智能图形、全部 38 类 41 预设科研图表（含 22 类 ModelViz 顶刊复合图）及 18 套视觉化模板全部高分辨率审图通过；桌面 1440×900、中屏 1024×768、手机 390×844 及 600 DPI 与 PPTX 真导出核验通过 | `scan_ai_slop.py` + 高分辨率审图 |
+| **当前版本** | `v4.0.0` | `GET /api/health` |
+| **设计契约与治理** | `PRODUCT.md`、`DESIGN.md`、`docs/BENCHMARK_TEARDOWN.md`、`docs/adr/0001-v4-canvas-first-studio-and-subwindows.md`、`docs/tickets/`（01–04 全部关闭）、`.githooks/pre-commit`（已通过 `git config core.hooksPath .githooks` 启用） | 仓库根目录与 `docs/` |
+| **后端模块（15 个）** | 全部 `<= 850` 行、零静默吞错；`storage_guard.py` 新增 `SAFE_CSS_NAME_RE`，`server.py` 新增 `/css/` 防穿越路由并清除 `do_GET` 死分支，`scene_engine.py` 补充 AI 上下文实时元件与记忆计数 | `scripts/preflight.py` Layer 1–5 |
+| **前端与分层 CSS** | `styles.css`（8 层 `@layer` 声明与工具层）+ `css/tokens.css`、`css/layout.css`、`css/components.css`、`css/modals.css`、`css/mobile.css`（逐文件 `@layer` 校验，零 `!important`、零裸 `z-index`、零棋盘格、`impeccable detect` 0 告警）；`js/` 全部 `<= 600` 行，新增 `ui-dropdown.js`（消灭全部原生 `<select>` 与默认蓝勾选框）与 `chart-sheet.js`（表格与 CSV 双向同步）；`sw.js` 升级至 `scifigure-shell-v400` | `scripts/preflight.py` Layer 1–4 + `impeccable detect` |
+| **全视口 `U1`–`U14` 与负向探针** | 桌面 `1440×900`（浅色与深色画室，画布占比 `76.7%`，页签抖动 `0px`）、中宽 `1024×768`、手机 `390×844`（全部输入 `>= 16px`、画布居中、支持形状与文本框及设置）连续两遍全量 E2E 通过，6 项负向探针 6/6 拦截 | `scripts/preflight.py --negative-probes`（2x） |
+| **盲态真人压测与独立终审** | `qa_persona_lab/` 建立隔离迷雾实验室并通过 `audit_qa_lab.py --self-test`；无源码迷雾研究生 P01 完成 7 项实操（11 条台账通过防假演员审计）并挖出形状分类误关与箭头搜索漏项；独立只读审查员挖出 1 项 P0 与 7 项 P1，已全部修净并锁入永久门禁 | `qa_persona_lab/runs/p01_ledger.json` + 终审复拍 |
 
 ## 3. 常用命令
 
@@ -25,4 +24,5 @@ python app/server.py --port 8788
 python app/server.py --port 8788 --lan
 python scripts/preflight.py --fast
 python scripts/preflight.py --negative-probes
+python qa_persona_lab/audit_qa_lab.py --self-test
 ```
