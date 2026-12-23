@@ -1,8 +1,8 @@
 """Offline pure-vector publication-grade scientific chart renderer for SciFigureStudio.
 
-Supports 10 academic chart types rendered via thread-safe OO matplotlib + numpy into
-self-contained flat <g> SVG paths (zero nested <svg>, zero global <style> pollution,
-vector glyph outlines so Chinese & math labels never lose fonts in 600 DPI PNG / PPTX).
+Renders 16 academic chart types (Nature / Science / GraphPad Prism / Economist styling) via
+thread-safe OO matplotlib + numpy into self-contained flat <g> SVG paths (zero nested <svg>,
+zero global <style> pollution, vector glyph outlines for crisp 600 DPI PNG & native PPTX).
 """
 from __future__ import annotations
 
@@ -17,43 +17,35 @@ from typing import Any, Dict, List, Tuple
 
 import numpy as np
 
+from chart_advanced import ADVANCED_CHART_TYPES, render_advanced_into_figure
+
 LOGGER = logging.getLogger("scifigure.chart")
 _CHART_LOCK = threading.Lock()
 
 PALETTES: Dict[str, List[str]] = {
-    "npg": ["#3C5488", "#00A087", "#E64B35", "#4DBBD5", "#F39B7F", "#8491B4"],
-    "okabe_ito": ["#0072B2", "#009E73", "#E69F00", "#D55E00", "#56B4E9", "#CC79A7"],
-    "ieee": ["#1D4ED8", "#0F766E", "#D97706", "#DC2626", "#475569", "#0284C7"],
-    "science": ["#3B4992", "#008B45", "#EE0000", "#631879", "#008280", "#BB0021"],
-    "viridis": ["#31688E", "#35B779", "#440154", "#FDE725", "#21918C", "#5EC962"],
+    "npg": ["#2B4C7E", "#0F8B8D", "#D95D39", "#5C9EAD", "#E8AA42", "#6C7A89"],
+    "modelviz": ["#6A8D92", "#C9A66B", "#B77B72", "#8C9D82", "#7E7A9E", "#5A6B7C"],
+    "earth_teal": ["#264653", "#2A9D8F", "#E9C46A", "#F4A261", "#E76F51", "#6D597A"],
+    "warm_rose": ["#D87A80", "#E8A86E", "#6BB8A1", "#6F9FD1", "#9B7EB8", "#8D99AE"],
+    "okabe_ito": ["#0072B2", "#009E73", "#D55E00", "#E69F00", "#56B4E9", "#CC79A7"],
+    "ieee": ["#1E3A5F", "#0F766E", "#C85A32", "#475569", "#2563EB", "#D97706"],
+    "science": ["#3B4992", "#008B45", "#D62828", "#6C3483", "#008280", "#E07A5F"],
+    "viridis": ["#2A788E", "#22A884", "#440154", "#7AD151", "#414487", "#E6B800"],
 }
 
 CMAPS: Dict[str, str] = {
-    "npg": "YlGnBu",
-    "okabe_ito": "cividis",
-    "ieee": "Blues",
-    "science": "RdBu_r",
-    "viridis": "viridis",
+    "npg": "YlGnBu", "modelviz": "BrBG", "earth_teal": "BrBG", "warm_rose": "coolwarm",
+    "okabe_ito": "cividis", "ieee": "Blues", "science": "RdBu_r", "viridis": "viridis",
 }
 
 VALID_CHART_TYPES = {
-    "scatter",
-    "bar_err",
-    "line_band",
-    "box_jitter",
-    "violin",
-    "heatmap",
-    "radar",
-    "roc",
-    "hist_kde",
-    "waveform",
-    "pie",
-    "hbar",
-    "area",
-    "bubble",
-    "waterfall",
-    "funnel",
-}
+    "scatter", "bar_err", "line_band", "box_jitter", "violin", "heatmap", "radar",
+    "roc", "hist_kde", "waveform", "pie", "hbar", "area", "bubble", "waterfall", "funnel",
+} | ADVANCED_CHART_TYPES
+
+_ERR_KEYS = ("sd", "err", "std", "ci", "sem", "误差", "标准差", "置信", "波动")
+_THR_KEYS = ("thr", "threshold", "limit", "门限", "阈值")
+_WIN_KEYS = ("highlight", "window", "gate", "mask", "高亮", "窗口", "区间")
 
 
 def _namespace_svg_ids(svg_body: str, prefix: str) -> str:
@@ -90,33 +82,85 @@ def _to_float(val: str) -> float:
     return float(str(val).strip())
 
 
+def _is_dark_hex(hex_col: str) -> bool:
+    h = hex_col.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    if len(h) != 6:
+        return True
+    r, g, b = int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0
+    lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return lum < 0.52
+
+
+def _smooth_curve(xs: np.ndarray, ys: np.ndarray, n_pts: int = 160) -> Tuple[np.ndarray, np.ndarray]:
+    """Pure-numpy monotone cubic Hermite (PCHIP-like) interpolation for smooth, overshoot-free curves."""
+    if len(xs) < 3 or np.any(np.diff(xs) <= 0):
+        return xs, ys
+    n = len(xs)
+    dx = np.diff(xs)
+    dy = np.diff(ys)
+    slopes = dy / dx
+    m = np.zeros(n, dtype=float)
+    m[0] = slopes[0]
+    m[-1] = slopes[-1]
+    for i in range(1, n - 1):
+        if slopes[i - 1] * slopes[i] > 0:
+            w1 = 2 * dx[i] + dx[i - 1]
+            w2 = dx[i] + 2 * dx[i - 1]
+            m[i] = (w1 + w2) / (w1 / slopes[i - 1] + w2 / slopes[i])
+        else:
+            m[i] = 0.0
+    x_new = np.linspace(float(xs[0]), float(xs[-1]), n_pts)
+    y_new = np.empty_like(x_new)
+    idx = np.clip(np.searchsorted(xs, x_new, side="right") - 1, 0, n - 2)
+    h = dx[idx]
+    t = (x_new - xs[idx]) / h
+    t2 = t * t
+    t3 = t2 * t
+    h00 = 2 * t3 - 3 * t2 + 1
+    h10 = t3 - 2 * t2 + t
+    h01 = -2 * t3 + 3 * t2
+    h11 = t3 - t2
+    y_new = h00 * ys[idx] + h10 * h * m[idx] + h01 * ys[idx + 1] + h11 * h * m[idx + 1]
+    return x_new, y_new
+
+
 def _gaussian_kde(xs: np.ndarray, grid: np.ndarray) -> np.ndarray:
     n = len(xs)
     if n < 2:
         return np.zeros_like(grid)
-    std = float(np.std(xs, ddof=1))
-    if std <= 1e-9:
-        std = 1.0
+    std = float(np.std(xs, ddof=1)) or 1.0
     bw = max(1.06 * std * (n ** -0.2), 1e-6)
     diff = (grid[:, None] - xs[None, :]) / bw
     return np.mean(np.exp(-0.5 * diff * diff), axis=1) / (bw * math.sqrt(2.0 * math.pi))
 
 
-def _style_axes(ax: Any, title: str, xlabel: str, ylabel: str, *, clean_spines: bool, show_grid: bool, font_size: float) -> None:
+def _style_axes(
+    ax: Any,
+    title: str,
+    xlabel: str,
+    ylabel: str,
+    *,
+    clean_spines: bool,
+    show_grid: bool,
+    font_size: float,
+    grid_axis: str = "y",
+) -> None:
     if title:
-        ax.set_title(title, fontsize=font_size + 1.2, fontweight="bold", color="#0f172a", pad=7)
+        ax.set_title(title, fontsize=font_size + 1.4, fontweight="bold", color="#111827", pad=10)
     if xlabel:
-        ax.set_xlabel(xlabel, fontsize=font_size, color="#1e293b", labelpad=4)
+        ax.set_xlabel(xlabel, fontsize=font_size - 0.2, color="#334155", labelpad=5, fontweight="medium")
     if ylabel:
-        ax.set_ylabel(ylabel, fontsize=font_size, color="#1e293b", labelpad=4)
-    ax.tick_params(colors="#334155", labelsize=max(7.5, font_size - 1.0), width=0.85, length=3.2)
+        ax.set_ylabel(ylabel, fontsize=font_size - 0.2, color="#334155", labelpad=5, fontweight="medium")
+    ax.tick_params(colors="#475569", labelsize=max(7.4, font_size - 1.1), width=0.8, length=3.0, direction="out")
     for sp_name, sp in ax.spines.items():
-        sp.set_color("#334155")
-        sp.set_linewidth(0.9)
+        sp.set_color("#64748b")
+        sp.set_linewidth(0.85)
         if clean_spines and sp_name in ("top", "right"):
             sp.set_visible(False)
     if show_grid:
-        ax.grid(True, linestyle="--", linewidth=0.55, color="#cbd5e1", alpha=0.85)
+        ax.grid(True, axis=grid_axis, linestyle="-", linewidth=0.55, color="#e2e8f0", alpha=0.95)
         ax.set_axisbelow(True)
 
 
@@ -139,7 +183,10 @@ def _draw_scatter(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
     markers = ["o", "s", "^", "D", "v", "P"]
     for idx, (gname, (xs, ys)) in enumerate(groups.items()):
         c = colors[idx % len(colors)]
-        ax.scatter(xs, ys, s=34, color=c, alpha=0.88, edgecolors="#ffffff", linewidths=0.7, marker=markers[idx % len(markers)], label=gname, zorder=3)
+        ax.scatter(
+            xs, ys, s=42, color=c, alpha=0.9, edgecolors="#ffffff", linewidths=0.9,
+            marker=markers[idx % len(markers)], label=gname, zorder=4,
+        )
         all_x.extend(xs)
         all_y.extend(ys)
 
@@ -148,7 +195,7 @@ def _draw_scatter(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
         ya = np.asarray(all_y, dtype=float)
         if np.std(xa) > 1e-9:
             slope, intercept = np.polyfit(xa, ya, 1)
-            xline = np.linspace(float(np.min(xa)), float(np.max(xa)), 60)
+            xline = np.linspace(float(np.min(xa)), float(np.max(xa)), 80)
             yline = slope * xline + intercept
             yhat = slope * xa + intercept
             ss_res = float(np.sum((ya - yhat) ** 2))
@@ -156,12 +203,16 @@ def _draw_scatter(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
             r2 = max(0.0, 1.0 - ss_res / ss_tot)
             se = math.sqrt(ss_res / max(len(xa) - 2, 1))
             band = 1.96 * se * np.sqrt(1.0 / len(xa) + ((xline - np.mean(xa)) ** 2) / max(float(np.sum((xa - np.mean(xa)) ** 2)), 1e-9))
-            ax.plot(xline, yline, color="#0f172a", linewidth=1.4, linestyle="--", zorder=2)
-            ax.fill_between(xline, yline - band, yline + band, color="#94a3b8", alpha=0.18, zorder=1)
-            ax.text(0.04, 0.93, f"$R^2 = {r2:.3f}$", transform=ax.transAxes, fontsize=max(8.0, opts["fontSize"] - 0.5), color="#0f172a", fontweight="bold", va="top")
-
+            ax.plot(xline, yline, color="#1e293b", linewidth=1.45, linestyle="--", zorder=3)
+            ax.fill_between(xline, yline - band, yline + band, color=colors[0], alpha=0.12, edgecolor="none", zorder=2)
+            ax.text(
+                0.04, 0.94, f"$R^2 = {r2:.3f}$", transform=ax.transAxes,
+                fontsize=max(8.0, opts["fontSize"] - 0.6), color="#111827", fontweight="bold", va="top",
+                bbox={"boxstyle": "round,pad=0.28", "facecolor": "#f8fafc", "edgecolor": "#e2e8f0", "linewidth": 0.7},
+            )
+    ax.margins(x=0.08, y=0.10)
     if opts.get("showLegend", True) and len(groups) > 1:
-        ax.legend(frameon=False, fontsize=max(7.5, opts["fontSize"] - 1.2), loc="lower right")
+        ax.legend(frameon=False, fontsize=max(7.4, opts["fontSize"] - 1.3), loc="lower right", handletextpad=0.35)
 
 
 def _draw_bar_err(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
@@ -180,57 +231,63 @@ def _draw_bar_err(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
     x = np.arange(len(labels))
     bar_colors = [colors[i % len(colors)] for i in range(len(labels))]
     ax.bar(
-        x, vals, yerr=errs if any(errs) else None, width=0.56,
-        color=bar_colors, edgecolor="#0f172a", linewidth=0.75, alpha=0.9,
-        capsize=3.5, error_kw={"elinewidth": 1.05, "ecolor": "#0f172a", "capthick": 1.0}, zorder=3,
+        x, vals, yerr=errs if any(errs) else None, width=0.52,
+        color=bar_colors, edgecolor="none", alpha=0.90,
+        capsize=3.2, error_kw={"elinewidth": 1.0, "ecolor": "#334155", "capthick": 0.95}, zorder=3,
     )
-    ax.set_xticks(x)
-    ax.set_xticklabels(labels)
-
     ymax = max(v + e for v, e in zip(vals, errs))
     ymin = min(0.0, min(v - e for v, e in zip(vals, errs)))
     span = max(ymax - ymin, 1.0)
+    for xi, v, e in zip(x, vals, errs):
+        ax.text(xi, v + e + span * 0.025, f"{v:g}", ha="center", va="bottom", fontsize=max(7.2, opts["fontSize"] - 1.5), color="#334155", fontweight="bold")
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels)
+
     if opts.get("showSig", True) and len(vals) >= 2:
-        # GraphPad Prism-style significance bracket comparing first vs highest bar
         best_i = int(np.argmax(vals))
         ref_i = 0 if best_i != 0 else 1
-        y_br = ymax + span * 0.08
-        h_br = span * 0.04
-        ax.plot([ref_i, ref_i, best_i, best_i], [y_br, y_br + h_br, y_br + h_br, y_br], color="#0f172a", linewidth=1.0)
-        ax.text((ref_i + best_i) / 2.0, y_br + h_br + span * 0.01, "***", ha="center", va="bottom", fontsize=opts["fontSize"] + 1.0, fontweight="bold", color="#0f172a")
-        ax.set_ylim(ymin, ymax + span * 0.25)
+        y_br = ymax + span * 0.13
+        h_br = span * 0.035
+        ax.plot([ref_i, ref_i, best_i, best_i], [y_br, y_br + h_br, y_br + h_br, y_br], color="#475569", linewidth=0.95)
+        ax.text((ref_i + best_i) / 2.0, y_br + h_br + span * 0.008, "***", ha="center", va="bottom", fontsize=opts["fontSize"] + 0.4, fontweight="bold", color="#111827")
+        ax.set_ylim(ymin, ymax + span * 0.30)
     else:
-        ax.set_ylim(ymin, ymax + span * 0.14)
+        ax.set_ylim(ymin, ymax + span * 0.18)
 
 
 def _draw_line_band(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
     if len(headers) < 2:
-        raise ValueError("折线图需要至少 2 列（x, y1[, sd1, y2, sd2...]）。")
-    xs = [_to_float(r[0]) for r in rows if len(r) >= 2]
-    # Detect paired (mean, sd) columns when header includes 'sd'/'err' or alternating pairs
+        raise ValueError("折线图需要至少 2 列（x, y1[, 误差1, y2, 误差2...]）。")
+    xs = np.asarray([_to_float(r[0]) for r in rows if len(r) >= 2], dtype=float)
     col_idx = 1
     series_i = 0
     markers = ["o", "s", "^", "D"]
     while col_idx < len(headers):
-        name = headers[col_idx]
+        raw_name = headers[col_idx]
+        clean_name = re.sub(r"(均值|平均|mean)$", "", raw_name, flags=re.I).strip() or raw_name
         ys = np.asarray([_to_float(r[col_idx]) for r in rows if len(r) > col_idx], dtype=float)
         sds = None
-        if col_idx + 1 < len(headers) and any(k in headers[col_idx + 1].lower() for k in ("sd", "err", "std", "ci")):
+        if col_idx + 1 < len(headers) and any(k in headers[col_idx + 1].lower() for k in _ERR_KEYS):
             sds = np.asarray([abs(_to_float(r[col_idx + 1])) for r in rows if len(r) > col_idx + 1], dtype=float)
             col_idx += 2
         else:
             col_idx += 1
         c = colors[series_i % len(colors)]
-        ax.plot(xs[:len(ys)], ys, color=c, linewidth=1.9, marker=markers[series_i % len(markers)], markersize=4.0, label=name, zorder=3)
+        x_cur = xs[:len(ys)]
+        sx, sy = _smooth_curve(x_cur, ys, 140)
+        ax.plot(sx, sy, color=c, linewidth=2.1, label=clean_name, zorder=3)
+        ax.scatter(x_cur, ys, s=28, color=c, marker=markers[series_i % len(markers)], edgecolors="#ffffff", linewidths=0.85, zorder=4)
         if sds is not None and len(sds) == len(ys):
-            ax.fill_between(xs[:len(ys)], ys - sds, ys + sds, color=c, alpha=0.18, zorder=2)
+            _, s_lo = _smooth_curve(x_cur, ys - sds, 140)
+            _, s_hi = _smooth_curve(x_cur, ys + sds, 140)
+            ax.fill_between(sx, s_lo, s_hi, color=c, alpha=0.16, edgecolor="none", zorder=2)
         series_i += 1
+    ax.margins(x=0.05, y=0.10)
     if opts.get("showLegend", True) and series_i >= 1:
-        ax.legend(frameon=False, fontsize=max(7.5, opts["fontSize"] - 1.2), loc="best")
+        ax.legend(frameon=False, fontsize=max(7.4, opts["fontSize"] - 1.2), loc="lower right")
 
 
 def _extract_group_columns(headers: List[str], rows: List[List[str]]) -> Tuple[List[str], List[np.ndarray]]:
-    # Support wide table (col1=GroupA, col2=GroupB...) OR long table (group, value)
     if len(headers) == 2:
         try:
             _to_float(rows[0][0])
@@ -244,14 +301,10 @@ def _extract_group_columns(headers: List[str], rows: List[List[str]]) -> Tuple[L
                     grp.setdefault(r[0], []).append(_to_float(r[1]))
             names = list(grp.keys())
             return names, [np.asarray(grp[k], dtype=float) for k in names]
-
-    names = []
-    arrays = []
+    names: List[str] = []
+    arrays: List[np.ndarray] = []
     for ci, h in enumerate(headers):
-        vals = []
-        for r in rows:
-            if ci < len(r) and r[ci] != "":
-                vals.append(_to_float(r[ci]))
+        vals = [_to_float(r[ci]) for r in rows if ci < len(r) and r[ci] != ""]
         if vals:
             names.append(h or f"组{ci + 1}")
             arrays.append(np.asarray(vals, dtype=float))
@@ -264,38 +317,44 @@ def _draw_box_jitter(ax: Any, headers: List[str], rows: List[List[str]], colors:
     names, arrays = _extract_group_columns(headers, rows)
     pos = np.arange(1, len(names) + 1)
     bp = ax.boxplot(
-        arrays, positions=pos, widths=0.46, patch_artist=True, showfliers=False,
-        medianprops={"color": "#0f172a", "linewidth": 1.6},
-        whiskerprops={"color": "#334155", "linewidth": 1.0},
-        capprops={"color": "#334155", "linewidth": 1.0},
-        boxprops={"linewidth": 1.0, "edgecolor": "#334155"},
+        arrays, positions=pos, widths=0.44, patch_artist=True, showfliers=False,
+        medianprops={"color": "#111827", "linewidth": 1.8},
+        whiskerprops={"color": "#64748b", "linewidth": 1.0},
+        capprops={"color": "#64748b", "linewidth": 1.0},
+        boxprops={"linewidth": 1.1},
     )
     rng = np.random.default_rng(42)
     for i, (patch, arr) in enumerate(zip(bp["boxes"], arrays)):
         c = colors[i % len(colors)]
         patch.set_facecolor(c)
-        patch.set_alpha(0.32)
-        jit = pos[i] + rng.uniform(-0.14, 0.14, size=len(arr))
-        ax.scatter(jit, arr, s=20, color=c, edgecolors="#ffffff", linewidths=0.5, alpha=0.9, zorder=4)
+        patch.set_edgecolor(c)
+        patch.set_alpha(0.24)
+        jit = pos[i] + rng.uniform(-0.13, 0.13, size=len(arr))
+        ax.scatter(jit, arr, s=24, color=c, edgecolors="#ffffff", linewidths=0.65, alpha=0.92, zorder=4)
     ax.set_xticks(pos)
     ax.set_xticklabels(names)
+    ax.margins(y=0.12)
 
 
 def _draw_violin(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
     names, arrays = _extract_group_columns(headers, rows)
     pos = np.arange(1, len(names) + 1)
     vp = ax.violinplot(arrays, positions=pos, widths=0.62, showmeans=False, showmedians=False, showextrema=False)
+    rng = np.random.default_rng(7)
     for i, (body, arr) in enumerate(zip(vp["bodies"], arrays)):
         c = colors[i % len(colors)]
         body.set_facecolor(c)
-        body.set_edgecolor("#1e293b")
-        body.set_linewidth(0.85)
-        body.set_alpha(0.45)
+        body.set_edgecolor(c)
+        body.set_linewidth(1.1)
+        body.set_alpha(0.30)
         q1, med, q3 = np.percentile(arr, [25, 50, 75])
-        ax.vlines(pos[i], q1, q3, color="#0f172a", linewidth=3.4, zorder=4)
-        ax.scatter([pos[i]], [med], color="#ffffff", edgecolor="#0f172a", s=24, linewidth=1.0, zorder=5)
+        ax.vlines(pos[i], q1, q3, color="#1e293b", linewidth=3.4, capstyle="round", zorder=4)
+        ax.scatter([pos[i]], [med], color="#ffffff", edgecolor="#1e293b", s=28, linewidth=1.2, zorder=5)
+        jit = pos[i] + rng.uniform(-0.08, 0.08, size=len(arr))
+        ax.scatter(jit, arr, s=11, color=c, alpha=0.55, edgecolors="none", zorder=3)
     ax.set_xticks(pos)
     ax.set_xticklabels(names)
+    ax.margins(y=0.12)
 
 
 def _draw_heatmap(fig: Any, ax: Any, headers: List[str], rows: List[List[str]], cmap_name: str, opts: Dict[str, Any]) -> None:
@@ -310,11 +369,19 @@ def _draw_heatmap(fig: Any, ax: Any, headers: List[str], rows: List[List[str]], 
     if not mat_rows:
         raise ValueError("热力图需要行标签和数值矩阵。")
     mat = np.asarray(mat_rows, dtype=float)
+    all_int = bool(np.all(np.abs(mat - np.round(mat)) < 1e-6))
     im = ax.imshow(mat, cmap=cmap_name, aspect="auto")
     ax.set_xticks(np.arange(len(col_labels)))
     ax.set_xticklabels(col_labels)
     ax.set_yticks(np.arange(len(row_labels)))
     ax.set_yticklabels(row_labels)
+    ax.set_xticks(np.arange(len(col_labels) + 1) - 0.5, minor=True)
+    ax.set_yticks(np.arange(len(row_labels) + 1) - 0.5, minor=True)
+    ax.grid(which="minor", color="#ffffff", linestyle="-", linewidth=1.8)
+    ax.tick_params(which="minor", bottom=False, left=False)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+
     vmin, vmax = float(np.min(mat)), float(np.max(mat))
     mid = (vmin + vmax) / 2.0
     dark_low = cmap_name in ("viridis", "cividis")
@@ -327,11 +394,13 @@ def _draw_heatmap(fig: Any, ax: Any, headers: List[str], rows: List[List[str]], 
                 use_white = val < mid
             else:
                 use_white = val > mid
-            txt_col = "#ffffff" if use_white else "#0f172a"
-            ax.text(ci, ri, f"{val:.2f}" if abs(val) < 10 else f"{val:.0f}", ha="center", va="center", color=txt_col, fontsize=max(7.2, opts["fontSize"] - 1.2), fontweight="bold")
+            txt_col = "#ffffff" if use_white else "#111827"
+            fmt = f"{int(round(val))}" if all_int else f"{val:.2f}"
+            ax.text(ci, ri, fmt, ha="center", va="center", color=txt_col, fontsize=max(7.4, opts["fontSize"] - 1.1), fontweight="bold")
     if opts.get("showLegend", True):
-        cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-        cbar.ax.tick_params(labelsize=max(7.0, opts["fontSize"] - 1.5))
+        cbar = fig.colorbar(im, ax=ax, fraction=0.044, pad=0.04)
+        cbar.outline.set_visible(False)
+        cbar.ax.tick_params(labelsize=max(7.0, opts["fontSize"] - 1.6), width=0.6, length=2.5, colors="#475569")
 
 
 def _draw_radar(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
@@ -344,31 +413,42 @@ def _draw_radar(ax: Any, headers: List[str], rows: List[List[str]], colors: List
     ax.set_theta_offset(np.pi / 2)
     ax.set_theta_direction(-1)
     ax.set_xticks(angles[:-1])
-    ax.set_xticklabels(metrics, fontsize=max(7.5, opts["fontSize"] - 0.8), color="#1e293b")
-    ax.tick_params(axis="y", labelsize=max(6.8, opts["fontSize"] - 2.0), colors="#64748b")
-    ax.grid(color="#cbd5e1", linestyle="--", linewidth=0.6)
-    ax.spines["polar"].set_color("#94a3b8")
+    ax.set_xticklabels(metrics, fontsize=max(7.5, opts["fontSize"] - 0.9), color="#1e293b", fontweight="medium")
+    ax.tick_params(axis="x", pad=5)
+    ax.set_yticklabels([])
+    ax.grid(color="#e2e8f0", linestyle="-", linewidth=0.75)
+    ax.spines["polar"].set_color("#cbd5e1")
+    ax.spines["polar"].set_linewidth(0.85)
 
+    all_vals: List[float] = []
     for si, sname in enumerate(series_names):
         vals = [_to_float(r[si + 1]) for r in rows if len(r) > si + 1]
+        all_vals.extend(vals)
         vals += vals[:1]
         c = colors[si % len(colors)]
-        ax.plot(angles, vals, color=c, linewidth=1.8, label=sname)
-        ax.fill(angles, vals, color=c, alpha=0.16)
+        ax.plot(angles, vals, color=c, linewidth=2.0, marker="o", markersize=4.2, markeredgecolor="#ffffff", markeredgewidth=0.7, label=sname, zorder=3)
+        ax.fill(angles, vals, color=c, alpha=0.14, zorder=2)
+    if all_vals:
+        hi = max(all_vals)
+        top = math.ceil(hi / 20.0) * 20.0 if hi > 20 else hi * 1.15
+        ax.set_ylim(0, top)
+        ax.set_yticks([top * 0.25, top * 0.50, top * 0.75, top])
     if opts.get("showLegend", True):
-        ax.legend(frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.5), loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=min(len(series_names), 3))
+        ax.legend(frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.4), loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=min(len(series_names), 3))
 
 
 def _draw_roc(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
     if len(headers) < 2:
         raise ValueError("ROC 曲线需要至少 2 列（FPR, 模型1_TPR[, 模型2_TPR...]）。")
     fpr = np.asarray([_to_float(r[0]) for r in rows if len(r) >= 2], dtype=float)
-    ax.plot([0, 1], [0, 1], linestyle="--", linewidth=1.0, color="#94a3b8", label="Random (0.50)")
+    ax.plot([0, 1], [0, 1], linestyle="--", linewidth=0.95, color="#94a3b8", label="Random (0.50)", zorder=2)
     for si, name in enumerate(headers[1:]):
         tpr = np.asarray([_to_float(r[si + 1]) for r in rows if len(r) > si + 1], dtype=float)
         auc = float(np.trapezoid(tpr, fpr)) if hasattr(np, "trapezoid") else float(np.trapz(tpr, fpr))
         c = colors[si % len(colors)]
-        ax.plot(fpr[:len(tpr)], tpr, color=c, linewidth=2.0, label=f"{name} (AUC={auc:.3f})")
+        ax.plot(fpr[:len(tpr)], tpr, color=c, linewidth=2.1, label=f"{name} (AUC={auc:.3f})", zorder=4)
+        if si == 0:
+            ax.fill_between(fpr[:len(tpr)], 0, tpr, color=c, alpha=0.09, edgecolor="none", zorder=1)
     ax.set_xlim(-0.02, 1.02)
     ax.set_ylim(-0.02, 1.04)
     if opts.get("showLegend", True):
@@ -379,33 +459,76 @@ def _draw_hist_kde(ax: Any, headers: List[str], rows: List[List[str]], colors: L
     names, arrays = _extract_group_columns(headers, rows)
     for i, (name, arr) in enumerate(zip(names, arrays)):
         c = colors[i % len(colors)]
-        ax.hist(arr, bins=min(16, max(6, len(arr) // 2)), density=True, color=c, alpha=0.28, edgecolor=c, linewidth=0.8, label=name)
+        nbins = min(14, max(6, int(round(math.sqrt(len(arr)) * 1.6))))
+        ax.hist(arr, bins=nbins, density=True, color=c, alpha=0.30, edgecolor="#ffffff", linewidth=1.1, label=name, zorder=2)
         lo, hi = float(np.min(arr)), float(np.max(arr))
-        pad = (hi - lo) * 0.15 or 1.0
-        grid = np.linspace(lo - pad, hi + pad, 120)
-        ax.plot(grid, _gaussian_kde(arr, grid), color=c, linewidth=1.9)
+        pad = (hi - lo) * 0.16 or 1.0
+        grid = np.linspace(lo - pad, hi + pad, 160)
+        kde = _gaussian_kde(arr, grid)
+        ax.plot(grid, kde, color=c, linewidth=2.1, zorder=4)
     if opts.get("showSig", True):
         med = float(np.median(arrays[0]))
-        ax.axvline(med, color="#dc2626", linestyle="--", linewidth=1.1)
+        ax.axvline(med, color=colors[2 % len(colors)], linestyle="--", linewidth=1.25, zorder=5)
+        ax.text(
+            med, ax.get_ylim()[1] * 0.94, f" 中位 {med:.2f}", ha="left", va="top",
+            fontsize=max(7.2, opts["fontSize"] - 1.5), color=colors[2 % len(colors)], fontweight="bold",
+        )
+    ax.margins(x=0.05, y=0.10)
     if opts.get("showLegend", True) and len(names) > 1:
-        ax.legend(frameon=False, fontsize=max(7.5, opts["fontSize"] - 1.2), loc="upper right")
+        ax.legend(frameon=False, fontsize=max(7.4, opts["fontSize"] - 1.2), loc="upper right")
 
 
 def _draw_waveform(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
     if len(headers) < 2:
         raise ValueError("波形微图需要至少 2 列（时间 t, 信号幅值）。")
     ts = np.asarray([_to_float(r[0]) for r in rows if len(r) >= 2], dtype=float)
-    for si, name in enumerate(headers[1:]):
-        ys = np.asarray([_to_float(r[si + 1]) for r in rows if len(r) > si + 1], dtype=float)
+    thr_vals: np.ndarray | None = None
+    win_vals: np.ndarray | None = None
+    sig_cols: List[Tuple[str, np.ndarray]] = []
+    for ci, name in enumerate(headers[1:], start=1):
+        arr = np.asarray([_to_float(r[ci]) for r in rows if len(r) > ci], dtype=float)
+        low = name.lower()
+        if any(k in low for k in _THR_KEYS):
+            thr_vals = arr
+        elif any(k in low for k in _WIN_KEYS):
+            win_vals = arr
+        else:
+            sig_cols.append((name, arr))
+    if not sig_cols:
+        sig_cols.append((headers[1], np.asarray([_to_float(r[1]) for r in rows if len(r) >= 2], dtype=float)))
+
+    # Shade contiguous trigger highlight intervals cleanly
+    if opts.get("showSig", True):
+        if win_vals is not None and len(win_vals) == len(ts):
+            in_win = False
+            w_start = ts[0]
+            labeled = False
+            for idx, flag in enumerate(win_vals):
+                if flag > 0.5 and not in_win:
+                    in_win = True
+                    w_start = ts[idx] - (ts[1] - ts[0]) * 0.25 if len(ts) > 1 else ts[idx]
+                elif flag <= 0.5 and in_win:
+                    in_win = False
+                    w_end = ts[idx - 1] + (ts[1] - ts[0]) * 0.25 if len(ts) > 1 else ts[idx - 1]
+                    ax.axvspan(w_start, w_end, color=colors[1], alpha=0.13, label=None if labeled else "触发窗", zorder=1)
+                    labeled = True
+            if in_win:
+                ax.axvspan(w_start, ts[-1], color=colors[1], alpha=0.13, label=None if labeled else "触发窗", zorder=1)
+        elif len(ts) >= 4:
+            ax.axvspan(float(np.percentile(ts, 28)), float(np.percentile(ts, 60)), color=colors[1], alpha=0.12, label="触发窗", zorder=1)
+
+    for si, (name, ys) in enumerate(sig_cols):
         c = colors[si % len(colors)]
-        ax.plot(ts[:len(ys)], ys, color=c, linewidth=1.6, label=name, zorder=3)
+        sx, sy = _smooth_curve(ts[:len(ys)], ys, 180)
+        ax.plot(sx, sy, color=c, linewidth=2.0, label=name, zorder=4)
         if si == 0:
-            ax.fill_between(ts[:len(ys)], 0, ys, color=c, alpha=0.14, zorder=2)
-    if opts.get("showSig", True) and len(ts) >= 4:
-        t0, t1 = float(np.percentile(ts, 28)), float(np.percentile(ts, 62))
-        ax.axvspan(t0, t1, color="#dbeafe", alpha=0.55, zorder=1)
-        ax.axhline(float(np.percentile([_to_float(r[1]) for r in rows if len(r) >= 2], 75)), color="#dc2626", linestyle="--", linewidth=1.0)
-    if opts.get("showLegend", True) and len(headers) > 2:
+            ax.fill_between(sx, 0, sy, color=c, alpha=0.13, edgecolor="none", zorder=2)
+
+    if opts.get("showSig", True):
+        thr = float(np.mean(thr_vals)) if thr_vals is not None and len(thr_vals) else float(np.percentile(sig_cols[0][1], 75))
+        ax.axhline(thr, color=colors[2 % len(colors)], linestyle="--", linewidth=1.25, label=f"门限 ({thr:.2f})", zorder=3)
+    ax.margins(x=0.04, y=0.14)
+    if opts.get("showLegend", True):
         ax.legend(frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.4), loc="upper right")
 
 
@@ -415,17 +538,28 @@ def _draw_pie(ax: Any, headers: List[str], rows: List[List[str]], colors: List[s
     if not vals or sum(vals) <= 0:
         raise ValueError("饼图需要至少一行正数数据：类别,数值")
     donut = opts.get("variant") == "donut"
-    wedge_kw = {"width": 0.44, "edgecolor": "#ffffff", "linewidth": 1.4} if donut else {"edgecolor": "#ffffff", "linewidth": 1.4}
-    ax.pie(
+    slice_cols = [colors[i % len(colors)] for i in range(len(vals))]
+    wedge_kw = {"width": 0.38, "edgecolor": "#ffffff", "linewidth": 1.8} if donut else {"edgecolor": "#ffffff", "linewidth": 1.8}
+    wedges, texts, autotexts = ax.pie(
         vals,
         labels=labels,
-        colors=[colors[i % len(colors)] for i in range(len(vals))],
-        autopct="%1.1f%%",
+        colors=slice_cols,
+        autopct=lambda p: f"{p:.0f}%" if p >= 8 else "",
         startangle=90,
-        pctdistance=0.76 if donut else 0.65,
+        counterclock=False,
+        labeldistance=1.14,
+        pctdistance=0.80 if donut else 0.62,
         wedgeprops=wedge_kw,
-        textprops={"fontsize": opts["fontSize"] - 0.8, "color": "#1e293b"},
+        textprops={"fontsize": max(7.4, opts["fontSize"] - 1.2), "color": "#334155"},
     )
+    for idx, at in enumerate(autotexts):
+        at.set_color("#ffffff" if _is_dark_hex(slice_cols[idx]) else "#111827")
+        at.set_fontweight("bold")
+        at.set_fontsize(max(7.0, opts["fontSize"] - 1.5))
+    if donut:
+        tot = sum(vals)
+        ax.text(0, 0.05, f"{tot:g}", ha="center", va="center", fontsize=opts["fontSize"] + 2.4, fontweight="bold", color="#111827")
+        ax.text(0, -0.18, "总计", ha="center", va="center", fontsize=max(7.0, opts["fontSize"] - 1.8), color="#64748b")
     ax.set_aspect("equal")
 
 
@@ -435,35 +569,47 @@ def _draw_hbar(ax: Any, headers: List[str], rows: List[List[str]], colors: List[
     if not vals:
         raise ValueError("条形图需要两列：名称,数值")
     ys = np.arange(len(labels))
+    vmax = max(vals) if max(vals) > 0 else 1.0
     lollipop = opts.get("variant") == "lollipop"
     if lollipop:
-        ax.hlines(ys, 0, vals, color=colors[0], linewidth=2.2, alpha=0.85)
-        ax.scatter(vals, ys, color=[colors[i % len(colors)] for i in range(len(vals))], s=48, zorder=4, edgecolors="#ffffff", linewidths=0.8)
+        for yi, v in zip(ys, vals):
+            c = colors[int(yi) % len(colors)]
+            ax.hlines(yi, 0, v, color=c, linewidth=2.2, alpha=0.55, zorder=2)
+            ax.scatter([v], [yi], color=c, s=56, zorder=4, edgecolors="#ffffff", linewidths=1.0)
+            ax.text(v + vmax * 0.055, yi, f"{v:g}", va="center", ha="left", fontsize=max(7.4, opts["fontSize"] - 1.1), color="#1e293b", fontweight="bold")
+        ax.set_xlim(0, vmax * 1.24)
     else:
-        ax.barh(ys, vals, height=0.58, color=[colors[i % len(colors)] for i in range(len(vals))], alpha=0.9, edgecolor="#ffffff", linewidth=0.7)
-    for y, v in zip(ys, vals):
-        ax.text(v + max(abs(v) * 0.03, 0.4), y, f"{v:g}", va="center", ha="left", fontsize=opts["fontSize"] - 1.0, color="#334155")
+        ax.barh(ys, vals, height=0.52, color=[colors[i % len(colors)] for i in range(len(vals))], alpha=0.90, edgecolor="none", zorder=3)
+        for yi, v in zip(ys, vals):
+            ax.text(v + vmax * 0.03, yi, f"{v:g}", va="center", ha="left", fontsize=max(7.4, opts["fontSize"] - 1.1), color="#1e293b", fontweight="bold")
+        ax.set_xlim(0, vmax * 1.20)
     ax.set_yticks(ys)
     ax.set_yticklabels(labels)
     ax.invert_yaxis()
-    ax.set_xlim(0, max(vals) * 1.18 if max(vals) > 0 else 1)
 
 
 def _draw_area(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
-    xs = [_to_float(r[0]) for r in rows]
+    xs = np.asarray([_to_float(r[0]) for r in rows], dtype=float)
     ncols = min(len(headers) - 1, 5)
     if ncols < 1:
         raise ValueError("面积图至少需要两列：X,系列1")
-    series = [np.array([_to_float(r[c + 1]) for r in rows], dtype=float) for c in range(ncols)]
+    series = [np.asarray([_to_float(r[c + 1]) for r in rows], dtype=float) for c in range(ncols)]
     if opts.get("variant") == "stacked":
-        ax.stackplot(xs, *series, labels=headers[1:1 + ncols], colors=colors[:ncols], alpha=0.72, edgecolor="#ffffff", linewidth=0.8)
+        sx_list, sy_list = [], []
+        for ys in series:
+            sx, sy = _smooth_curve(xs, ys, 140)
+            sx_list.append(sx)
+            sy_list.append(np.maximum(0.0, sy))
+        ax.stackplot(sx_list[0], *sy_list, labels=headers[1:1 + ncols], colors=colors[:ncols], alpha=0.76, edgecolor="#ffffff", linewidth=1.0)
     else:
         for i, ys in enumerate(series):
             c = colors[i % len(colors)]
-            ax.plot(xs, ys, color=c, linewidth=1.8, label=headers[i + 1])
-            ax.fill_between(xs, 0, ys, color=c, alpha=0.22)
+            sx, sy = _smooth_curve(xs, ys, 160)
+            ax.plot(sx, sy, color=c, linewidth=2.1, label=headers[i + 1], zorder=3)
+            ax.fill_between(sx, 0, sy, color=c, alpha=0.18, edgecolor="none", zorder=2)
+    ax.margins(x=0.03, y=0.10)
     if opts["showLegend"]:
-        ax.legend(frameon=False, fontsize=opts["fontSize"] - 1.0, loc="upper left")
+        ax.legend(frameon=False, fontsize=max(7.4, opts["fontSize"] - 1.2), loc="upper left")
 
 
 def _draw_bubble(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
@@ -482,10 +628,14 @@ def _draw_bubble(ax: Any, headers: List[str], rows: List[List[str]], colors: Lis
     s_max = max(all_s) if all_s else 1.0
     for idx, (g, (xs, ys, ss)) in enumerate(groups.items()):
         c = colors[idx % len(colors)]
-        sizes = [32 + (v / s_max) * 260 for v in ss]
-        ax.scatter(xs, ys, s=sizes, color=c, alpha=0.58, edgecolors=c, linewidths=1.3, label=g)
+        sizes = [45 + (v / s_max) * 260 for v in ss]
+        ax.scatter(xs, ys, s=sizes, color=c, alpha=0.54, edgecolors=c, linewidths=1.4, label=g, zorder=3)
+    ax.margins(x=0.16, y=0.22)
     if opts["showLegend"] and len(groups) > 1:
-        ax.legend(frameon=False, fontsize=opts["fontSize"] - 1.0, markerscale=0.55)
+        ax.legend(
+            frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.4), markerscale=0.45,
+            loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=min(len(groups), 3), handletextpad=0.3, columnspacing=0.9,
+        )
 
 
 def _draw_waterfall(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
@@ -496,45 +646,77 @@ def _draw_waterfall(ax: Any, headers: List[str], rows: List[List[str]], colors: 
     bottoms: List[float] = []
     heights: List[float] = []
     bar_cols: List[str] = []
+    is_total: List[bool] = []
+    tops: List[float] = []
     running = 0.0
     for i, d in enumerate(deltas):
+        tot_flag = i == len(deltas) - 1 and ("总" in labels[i] or "合计" in labels[i] or "final" in labels[i].lower())
+        is_total.append(tot_flag)
         if i == 0:
             bottoms.append(0.0)
             heights.append(d)
-            bar_cols.append(colors[0])
+            bar_cols.append("#64748b")
             running = d
-        elif i == len(deltas) - 1 and ("总" in labels[i] or "合计" in labels[i] or "final" in labels[i].lower()):
+            tops.append(running)
+        elif tot_flag:
             bottoms.append(0.0)
             heights.append(running)
             bar_cols.append(colors[0])
+            tops.append(running)
         else:
             bottoms.append(running if d >= 0 else running + d)
             heights.append(abs(d))
             bar_cols.append(colors[1] if d >= 0 else colors[2 % len(colors)])
             running += d
+            tops.append(running)
+
     xs = np.arange(len(labels))
-    ax.bar(xs, heights, bottom=bottoms, width=0.56, color=bar_cols, alpha=0.9, edgecolor="#ffffff", linewidth=0.8)
-    for x, b, h, d in zip(xs, bottoms, heights, deltas):
-        ax.text(x, b + h + max(abs(h) * 0.04, 0.5), f"{d:+g}" if x > 0 else f"{d:g}", ha="center", va="bottom", fontsize=opts["fontSize"] - 1.0, color="#1e293b")
+    w = 0.50
+    ax.bar(xs, heights, bottom=bottoms, width=w, color=bar_cols, alpha=0.90, edgecolor="none", zorder=3)
+    for i in range(len(labels) - 1):
+        ax.plot([xs[i] + w / 2, xs[i + 1] - w / 2], [tops[i], tops[i]], color="#94a3b8", linestyle=":", linewidth=1.0, zorder=2)
+    ymax = max(b + h for b, h in zip(bottoms, heights))
+    for i, (x, b, h, d) in enumerate(zip(xs, bottoms, heights, deltas)):
+        lbl_txt = f"{tops[i]:g}" if (i == 0 or is_total[i]) else f"{d:+g}"
+        ax.text(x, b + h + ymax * 0.03, lbl_txt, ha="center", va="bottom", fontsize=max(7.2, opts["fontSize"] - 1.3), color="#1e293b", fontweight="bold")
     ax.set_xticks(xs)
-    ax.set_xticklabels(labels)
+    short_lbls = [lb[:2] + "\n" + lb[2:] if len(lb) >= 4 and len(labels) >= 5 else lb for lb in labels]
+    ax.set_xticklabels(short_lbls, fontsize=max(7.0, opts["fontSize"] - 1.5))
+    ax.set_ylim(0, ymax * 1.18)
 
 
 def _draw_funnel(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
+    from matplotlib.patches import Polygon
+
     labels = [r[0] for r in rows if len(r) >= 2]
     vals = [max(0.0, _to_float(r[1])) for r in rows if len(r) >= 2]
     if not vals or max(vals) <= 0:
         raise ValueError("漏斗图需要两列正数：阶段,数量")
     vmax = max(vals)
     n = len(vals)
+    cx = 0.38
+    max_w = 0.68
+    widths = [max(0.18, (v / vmax) * max_w) for v in vals]
+    seg_h = 0.84
     for i, (lbl, v) in enumerate(zip(labels, vals)):
-        w = (v / vmax) * 0.9
-        y = n - 1 - i
-        ax.barh(y, w, left=(1.0 - w) / 2.0, height=0.72, color=colors[i % len(colors)], alpha=0.88, edgecolor="#ffffff", linewidth=1.2)
+        y_top = n - i
+        y_bot = y_top - seg_h
+        w_top = widths[i]
+        w_bot = widths[i + 1] if i + 1 < n else max(0.12, w_top * 0.72)
+        poly = Polygon(
+            [(cx - w_top / 2, y_top), (cx + w_top / 2, y_top), (cx + w_bot / 2, y_bot), (cx - w_bot / 2, y_bot)],
+            closed=True, facecolor=colors[i % len(colors)], edgecolor="#ffffff", linewidth=1.6, alpha=0.90, zorder=3,
+        )
+        ax.add_patch(poly)
+        ym = (y_top + y_bot) / 2.0
         pct = (v / vals[0]) * 100.0 if vals[0] > 0 else 100.0
-        ax.text(0.5, y, f"{lbl}  {v:g} ({pct:.0f}%)", ha="center", va="center", fontsize=opts["fontSize"] - 0.6, fontweight="bold", color="#ffffff" if w > 0.36 else "#1e293b")
-    ax.set_xlim(0, 1)
-    ax.set_ylim(-0.6, n - 0.4)
+        txt_col = "#ffffff" if _is_dark_hex(colors[i % len(colors)]) else "#111827"
+        ax.text(cx, ym, f"{v:g}", ha="center", va="center", fontsize=max(7.4, opts["fontSize"] - 1.0), fontweight="bold", color=txt_col, zorder=5)
+        edge_r = cx + (w_top + w_bot) / 4.0 + 0.015
+        ax.plot([edge_r, 0.74], [ym, ym], color="#cbd5e1", linewidth=0.9, zorder=2)
+        ax.text(0.76, ym, f"{lbl} ({pct:.0f}%)", ha="left", va="center", fontsize=max(7.2, opts["fontSize"] - 1.3), color="#1e293b", fontweight="medium", zorder=5)
+    ax.set_xlim(0.0, 1.08)
+    ax.set_ylim(0.05, n + 0.15)
     ax.axis("off")
 
 
@@ -590,57 +772,46 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
             else:
                 fig.patch.set_facecolor("#ffffff")
 
-            ax = fig.add_subplot(111, projection="polar") if chart_type == "radar" else fig.add_subplot(111)
-            if transparent:
-                ax.patch.set_alpha(0.0)
+            if chart_type in ADVANCED_CHART_TYPES:
+                adv_opts = {
+                    **opts, "title": title, "xlabel": xlabel, "ylabel": ylabel,
+                    "cleanSpines": clean_spines, "showGrid": show_grid, "transparent": transparent,
+                }
+                render_advanced_into_figure(fig, chart_type, headers, rows, colors, cmap_name, adv_opts)
+                if chart_type in ("marginal_scatter", "pcoa_ellipse"):
+                    fig.subplots_adjust(left=0.14, right=0.96, bottom=0.14, top=0.90 if title else 0.96)
+                elif chart_type not in ("chord_network", "surface_3d"):
+                    fig.tight_layout(pad=0.65)
             else:
-                ax.patch.set_facecolor("#ffffff")
-
-            if chart_type == "scatter":
-                _draw_scatter(ax, headers, rows, colors, opts)
-            elif chart_type == "bar_err":
-                _draw_bar_err(ax, headers, rows, colors, opts)
-            elif chart_type == "line_band":
-                _draw_line_band(ax, headers, rows, colors, opts)
-            elif chart_type == "box_jitter":
-                _draw_box_jitter(ax, headers, rows, colors, opts)
-            elif chart_type == "violin":
-                _draw_violin(ax, headers, rows, colors, opts)
-            elif chart_type == "heatmap":
-                _draw_heatmap(fig, ax, headers, rows, cmap_name, opts)
-            elif chart_type == "radar":
-                _draw_radar(ax, headers, rows, colors, opts)
-            elif chart_type == "roc":
-                _draw_roc(ax, headers, rows, colors, opts)
-            elif chart_type == "hist_kde":
-                _draw_hist_kde(ax, headers, rows, colors, opts)
-            elif chart_type == "waveform":
-                _draw_waveform(ax, headers, rows, colors, opts)
-            elif chart_type == "pie":
-                _draw_pie(ax, headers, rows, colors, opts)
-            elif chart_type == "hbar":
-                _draw_hbar(ax, headers, rows, colors, opts)
-            elif chart_type == "area":
-                _draw_area(ax, headers, rows, colors, opts)
-            elif chart_type == "bubble":
-                _draw_bubble(ax, headers, rows, colors, opts)
-            elif chart_type == "waterfall":
-                _draw_waterfall(ax, headers, rows, colors, opts)
-            elif chart_type == "funnel":
-                _draw_funnel(ax, headers, rows, colors, opts)
-
-            if chart_type in ("radar", "pie", "funnel"):
-                if title:
-                    ax.set_title(title, fontsize=font_size + 1.0, fontweight="bold", color="#0f172a", pad=10)
-            else:
-                _style_axes(
-                    ax, title, xlabel, ylabel,
-                    clean_spines=(clean_spines and chart_type != "heatmap"),
-                    show_grid=(show_grid and chart_type != "heatmap"),
-                    font_size=font_size,
-                )
-
-            fig.tight_layout(pad=0.55)
+                ax = fig.add_subplot(111, projection="polar") if chart_type == "radar" else fig.add_subplot(111)
+                ax.patch.set_alpha(0.0 if transparent else 1.0)
+                if not transparent:
+                    ax.patch.set_facecolor("#ffffff")
+                draw_map = {
+                    "scatter": _draw_scatter, "bar_err": _draw_bar_err, "line_band": _draw_line_band,
+                    "box_jitter": _draw_box_jitter, "violin": _draw_violin, "radar": _draw_radar,
+                    "roc": _draw_roc, "hist_kde": _draw_hist_kde, "waveform": _draw_waveform,
+                    "pie": _draw_pie, "hbar": _draw_hbar, "area": _draw_area,
+                    "bubble": _draw_bubble, "waterfall": _draw_waterfall, "funnel": _draw_funnel,
+                }
+                if chart_type == "heatmap":
+                    _draw_heatmap(fig, ax, headers, rows, cmap_name, opts)
+                else:
+                    draw_map[chart_type](ax, headers, rows, colors, opts)
+                if chart_type in ("radar", "pie", "funnel"):
+                    if title:
+                        ax.set_title(title, fontsize=font_size + 1.2, fontweight="bold", color="#111827", pad=12 if chart_type == "radar" else 8)
+                else:
+                    g_axis = "both" if chart_type in ("scatter", "bubble", "roc") else ("x" if chart_type == "hbar" else "y")
+                    _style_axes(
+                        ax, title if chart_type != "bubble" else "", xlabel, ylabel,
+                        clean_spines=(clean_spines and chart_type != "heatmap"),
+                        show_grid=(show_grid and chart_type != "heatmap"),
+                        font_size=font_size, grid_axis=g_axis,
+                    )
+                    if chart_type == "bubble" and title:
+                        ax.set_title(title, fontsize=font_size + 1.4, fontweight="bold", color="#111827", pad=22)
+                fig.tight_layout(pad=0.65)
             buf = io.BytesIO()
             fig.savefig(buf, format="svg", transparent=transparent)
             raw = buf.getvalue().decode("utf-8")
@@ -669,14 +840,8 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
         inner = re.sub(r"</svg>\s*$", "", inner, count=1).strip()
 
         return {
-            "ok": True,
-            "chartType": chart_type,
-            "svg": svg,
-            "innerGroup": inner,
-            "rawW": rw,
-            "rawH": rh,
-            "width": round(width_px, 1),
-            "height": round(height_px, 1),
+            "ok": True, "chartType": chart_type, "svg": svg, "innerGroup": inner,
+            "rawW": rw, "rawH": rh, "width": round(width_px, 1), "height": round(height_px, 1),
         }
     except (ValueError, RuntimeError, IndexError, TypeError) as exc:
         LOGGER.warning("Chart render failed (%s): %s", chart_type, exc)

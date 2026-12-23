@@ -32,7 +32,7 @@ function buildFigureThumbUrl(fig, isActive) {
     svgStr = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="${vb}"><defs>${fig.defs || ""}</defs><rect width="100%" height="100%" fill="#ffffff"/>${fig.passiveUnder || ""}${body}${fig.passiveOver || ""}</svg>`;
   }
   const prev = _thumbCache.get(fig.id);
-  if (prev) URL.revokeObjectURL(prev);
+  if (prev) setTimeout(() => URL.revokeObjectURL(prev), 3000);
   const url = URL.createObjectURL(new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" }));
   _thumbCache.set(fig.id, url);
   return url;

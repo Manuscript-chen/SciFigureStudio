@@ -210,56 +210,183 @@ export function insertSmartArt(presetId) {
   if (!fig) return;
   const sc = getScene(fig.id);
   const vw = fig.width || 900, vh = fig.height || 540;
-  const ox = Math.round(vw * 0.24), oy = Math.round(vh * 0.22);
+  const cx = Math.round(vw / 2), cy = Math.round(vh / 2);
   const ts = Date.now().toString(36).slice(-4);
   const items = [];
-  const mkShape = (idx, st, x, y, w, h, fill, stroke, txt, tc = "#111827") => ({
-    id: `add_sa_${ts}_${idx}`, isAdded: true, addType: "shape", kind: "module",
-    shapeType: st, label: txt || "智能图形", x, y, w, h,
-    fillMode: "solid", fillHex: fill, fillOpacity: 0.96, strokeMode: "solid", strokeHex: stroke, strokeWidth: 1.3, rx: 6,
-    text: txt, textColor: tc, fontSize: 12,
+  let seq = 0;
+
+  const mkShape = (st, x, y, w, h, fill, stroke, txt = "", opts = {}) => ({
+    id: `add_sa_${ts}_${seq++}`, isAdded: true, addType: "shape", kind: opts.kind || "module",
+    shapeType: st, label: opts.label || txt || "智能图形", x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h),
+    fillMode: opts.fillMode || "solid", fillHex: fill, fillOpacity: opts.op ?? 0.96,
+    strokeMode: stroke === "none" ? "none" : "solid", strokeHex: stroke === "none" ? fill : stroke,
+    strokeWidth: stroke === "none" ? 0 : (opts.sw ?? 1.3), strokeDash: opts.dash || "none", rx: opts.rx ?? 7,
+    text: txt, innerText: txt, textColor: opts.tc || "#111827", fontSize: opts.fs || 12,
+    zOffset: opts.z ?? 10, locked: false,
   });
-  const mkConn = (idx, x1, y1, x2, y2, stroke = "#475569") => ({
-    id: `add_sac_${ts}_${idx}`, isAdded: true, addType: "connector", kind: "connector",
-    connStyle: "straight", label: "流程连线", x: x1, y: y1, x2, y2,
-    colorHex: stroke, strokeWidth: 1.5, strokeDash: "none", startMarker: "none", endMarker: "arrow",
+  const mkTxt = (text, x, y, w, h, opts = {}) => ({
+    id: `add_sat_${ts}_${seq++}`, isAdded: true, addType: "text", kind: "text",
+    label: text.split("\n")[0].slice(0, 14), text,
+    x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h),
+    fontFamily: "Noto Sans SC, Microsoft YaHei, sans-serif", fontSize: opts.fs || 12,
+    lineHeight: 1.35, letterSpacing: 0, bold: Boolean(opts.bold), italic: false, underline: false, strike: false,
+    textAlign: opts.align || "start", valign: "middle", colorHex: opts.color || "#111827",
+    boxFill: opts.boxFill || "", boxStroke: opts.boxStroke || "", borderWidth: opts.boxStroke ? 1 : 0,
+    rx: opts.rx || 0, padX: opts.padX ?? 4, padY: 3, zOffset: opts.z ?? 18, locked: false,
+  });
+  const mkConn = (x1, y1, x2, y2, opts = {}) => ({
+    id: `add_sac_${ts}_${seq++}`, isAdded: true, addType: "connector", kind: "connector",
+    connStyle: opts.style || "straight", label: opts.label || "结构连线",
+    x: Math.round(x1), y: Math.round(y1), x2: Math.round(x2), y2: Math.round(y2),
+    midRatio: opts.midRatio ?? 0.5, curveOffset: opts.curve ?? 28,
+    colorHex: opts.color || "#475569", strokeWidth: opts.sw ?? 1.6, strokeDash: opts.dash || "none",
+    startMarker: opts.startM || "none", endMarker: opts.endM ?? "arrow", zOffset: opts.z ?? 14, locked: false,
+  });
+  const mkRaw = (label, x, y, w, h, innerSvg, z = 8) => ({
+    id: `add_sar_${ts}_${seq++}`, isAdded: true, addType: "raw_svg", kind: "module",
+    label, svgMarkup: `<g>${innerSvg}</g>`,
+    origX: Math.round(x), origY: Math.round(y), x: Math.round(x), y: Math.round(y),
+    w: Math.round(w), h: Math.round(h), scale: 1, zOffset: z, locked: false,
   });
 
   if (presetId === "sa_list") {
-    [["01 · 感知采集", "#eff4fa", "#93b0d4"], ["02 · 特征融合", "#edf8f6", "#84c7bf"], ["03 · 决策输出", "#fdf3ee", "#e5a990"]].forEach(([t, f, s], i) => {
-      items.push(mkShape(i, "roundrect", ox + i * 144, oy + 40, 130, 70, f, s, t));
+    // 3 Stacked Structured Horizontal List Rows with Numbered Accent Badges (matches icon!)
+    const x0 = cx - 220, y0 = cy - 112;
+    const rows = [
+      ["01", "多源感知与数据采集", "同步记录视觉、声学与时序传感信号，完成去噪对齐", "#1e3a5f", "#eff4fa"],
+      ["02", "特征提取与跨模态融合", "构建统一表征空间，捕捉关键语义关联与异常变化", "#0f766e", "#edf8f6"],
+      ["03", "前置校验与可控输出", "引入阈值门控核验机制，保证响应准确且可回溯", "#c85a32", "#fdf3ee"],
+    ];
+    rows.forEach(([num, title, sub, acc, soft], i) => {
+      const ry = y0 + i * 80;
+      items.push(mkShape("roundrect", x0 + 52, ry, 388, 66, "#ffffff", "#cbd5e1", "", { rx: 8, sw: 1.1, z: 6, label: `并列卡·${title}` }));
+      items.push(mkShape("roundrect", x0, ry + 11, 44, 44, acc, acc, num, { rx: 10, tc: "#ffffff", fs: 15, z: 10, label: `序号 ${num}` }));
+      items.push(mkRaw(`色条·${num}`, x0 + 52, ry + 10, 4, 46, `<rect x="${x0 + 52}" y="${ry + 10}" width="4" height="46" rx="2" fill="${acc}"/>`, 12));
+      items.push(mkTxt(title, x0 + 68, ry + 8, 356, 22, { fs: 13.5, bold: true, color: "#111827" }));
+      items.push(mkTxt(sub, x0 + 68, ry + 34, 356, 22, { fs: 11, color: "#64748b" }));
+      items.push(mkShape("pill", x0 + 382, ry + 12, 46, 20, soft, "none", `S${i + 1}`, { tc: acc, fs: 10.5, z: 14, label: `徽标 S${i + 1}` }));
     });
   } else if (presetId === "sa_hier") {
-    items.push(mkShape(0, "roundrect", ox + 130, oy, 146, 46, "#1e3a5f", "#1e3a5f", "核心总控中枢", "#ffffff"));
-    ["分支模块 A", "分支模块 B", "分支模块 C"].forEach((t, i) => {
-      const bx = ox + i * 140;
-      items.push(mkShape(i + 1, "roundrect", bx, oy + 96, 124, 48, "#f8fafc", "#cbd5e1", t));
-      items.push(mkConn(i, ox + 203, oy + 46, bx + 62, oy + 96, "#475569"));
+    // True Orthogonal Organization Tree (Top Root + Clean Horizontal Bus Bracket + 3 Branch Cards)
+    const rootW = 190, rootH = 48, rx = cx - rootW / 2, ry = cy - 118;
+    const busY = ry + rootH + 34, childY = busY + 34, cw = 152, ch = 82, gap = 22;
+    const totalW = cw * 3 + gap * 2, startX = cx - totalW / 2;
+    const centers = [0, 1, 2].map((i) => startX + i * (cw + gap) + cw / 2);
+
+    // Crisp orthogonal bus tree lines (zero diagonal spider legs!)
+    const busSvg = `<path d="M${cx},${ry + rootH} V${busY} M${centers[0]},${busY} H${centers[2]} M${centers[0]},${busY} V${childY - 6} M${centers[1]},${busY} V${childY - 6} M${centers[2]},${busY} V${childY - 6}" fill="none" stroke="#475569" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`
+      + centers.map((bx) => `<polygon points="${bx},${childY} ${bx - 4.5},${childY - 7} ${bx + 4.5},${childY - 7}" fill="#475569"/>`).join("");
+    items.push(mkRaw("正交树干连线", centers[0] - 6, ry + rootH, totalW, childY - ry - rootH + 4, busSvg, 8));
+    items.push(mkShape("roundrect", rx, ry, rootW, rootH, "#1e3a5f", "#1e3a5f", "核心总控框架", { rx: 8, tc: "#ffffff", fs: 13.5, z: 12 }));
+
+    const branches = [
+      ["分支 A · 感知输入", "多通道传感采帧\n边缘实时降噪", "#1e3a5f", "#eff4fa"],
+      ["分支 B · 核心算法", "跨模态特征对齐\n轻量量化推理", "#0f766e", "#edf8f6"],
+      ["分支 C · 校验反馈", "确定性阈值门控\n人工复核回溯", "#c85a32", "#fdf3ee"],
+    ];
+    branches.forEach(([title, desc, acc, soft], i) => {
+      const bx = startX + i * (cw + gap);
+      items.push(mkShape("header_card", bx, childY, cw, ch, acc, acc, "", { op: 0.25, rx: 7, sw: 1.2, z: 10, label: title }));
+      items.push(mkTxt(title, bx + 6, childY + 2, cw - 12, 22, { fs: 11.5, bold: true, color: acc, align: "middle" }));
+      items.push(mkTxt(desc, bx + 8, childY + 30, cw - 16, 44, { fs: 11, color: "#475569", align: "middle" }));
+      void soft;
     });
   } else if (presetId === "sa_cycle") {
-    const pts = [[ox + 140, oy, "01 · 感知取证", "#eff4fa", "#93b0d4"], [ox + 260, oy + 96, "02 · 建模推理", "#edf8f6", "#84c7bf"], [ox + 20, oy + 96, "03 · 校验反馈", "#fdf3ee", "#e5a990"]];
-    pts.forEach(([px, py, t, f, s], i) => items.push(mkShape(i, "pill", px, py, 130, 44, f, s, t)));
-    items.push(mkConn(0, ox + 266, oy + 32, ox + 320, oy + 96, "#1e3a5f"));
-    items.push(mkConn(1, ox + 260, oy + 118, ox + 150, oy + 118, "#0f766e"));
-    items.push(mkConn(2, ox + 85, oy + 96, ox + 144, oy + 32, "#c85a32"));
+    // True 4-Node Circular Closed-Loop Ring with Smooth Tangent Curved Arrows!
+    const R = 112;
+    const guideSvg = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="#cbd5e1" stroke-width="1.3" stroke-dasharray="5 4"/>`
+      + `<circle cx="${cx}" cy="${cy}" r="42" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>`;
+    items.push(mkRaw("循环轨道环", cx - R - 4, cy - R - 4, R * 2 + 8, R * 2 + 8, guideSvg, 4));
+    items.push(mkTxt("协同\n循环", cx - 34, cy - 22, 68, 44, { fs: 12.5, bold: true, color: "#1e3a5f", align: "middle", z: 16 }));
+
+    const nodes = [
+      [cx, cy - R, "01 · 感知采集", "#1e3a5f", "#eff4fa"],
+      [cx + R + 32, cy, "02 · 建模推理", "#0f766e", "#edf8f6"],
+      [cx, cy + R, "03 · 核验评估", "#c85a32", "#fdf3ee"],
+      [cx - R - 32, cy, "04 · 迭代优化", "#475569", "#f1f5f9"],
+    ];
+    const nw = 128, nh = 42;
+    nodes.forEach(([nx, ny, title, acc, soft]) => {
+      items.push(mkShape("pill", nx - nw / 2, ny - nh / 2, nw, nh, soft, acc, title, { sw: 1.5, tc: acc, fs: 12, z: 12 }));
+    });
+    // 4 Smooth clockwise curved arcs connecting adjacent nodes around the ring
+    items.push(mkConn(cx + 68, cy - R + 10, cx + R + 22, cy - 26, { style: "curved", color: "#1e3a5f", curve: -26, label: "流向 1→2" }));
+    items.push(mkConn(cx + R + 22, cy + 26, cx + 68, cy + R - 10, { style: "curved", color: "#0f766e", curve: -26, label: "流向 2→3" }));
+    items.push(mkConn(cx - 68, cy + R - 10, cx - R - 22, cy + 26, { style: "curved", color: "#c85a32", curve: -26, label: "流向 3→4" }));
+    items.push(mkConn(cx - R - 22, cy - 26, cx - 68, cy - R + 10, { style: "curved", color: "#475569", curve: -26, label: "流向 4→1" }));
   } else if (presetId === "sa_flow") {
-    ["01 输入", "02 编码", "03 融合", "04 输出"].forEach((t, i) => {
-      const cols = [["#eff4fa", "#93b0d4"], ["#edf8f6", "#84c7bf"], ["#f0f2fa", "#a7b1de"], ["#fdf3ee", "#e5a990"]][i];
-      items.push(mkShape(i, "chevron_step", ox - 20 + i * 116, oy + 44, 112, 50, cols[0], cols[1], t));
+    // True Flush Interlocking 4-Stage Process Chevrons (Flat Left Start + Interlocking Tips + Bottom Subtitles)
+    const cw = 128, ch = 52, step = 112, startX = cx - (step * 3 + cw) / 2, fy = cy - 42;
+    const stages = [
+      ["01 数据输入", "原始采集与清洗", "#1e3a5f", "#eff4fa", "banner_tag"],
+      ["02 特征编码", "多尺度空间映射", "#0f766e", "#edf8f6", "chevron_step"],
+      ["03 融合推理", "跨模态权重交互", "#3b4992", "#f0f2fa", "chevron_step"],
+      ["04 结果输出", "置信判别与溯源", "#c85a32", "#fdf3ee", "chevron_step"],
+    ];
+    stages.forEach(([title, sub, acc, soft, st], i) => {
+      const sx = startX + i * step;
+      items.push(mkShape(st, sx, fy, cw, ch, soft, acc, title, { sw: 1.5, tc: acc, fs: 12.5, z: 10 + i }));
+      items.push(mkTxt(sub, sx + (i === 0 ? 4 : 12), fy + ch + 10, cw - 16, 22, { fs: 11, color: "#64748b", align: "middle" }));
     });
   } else if (presetId === "sa_pyramid") {
-    items.push(mkShape(0, "triangle", ox + 135, oy, 130, 56, "#1e3a5f", "#1e3a5f", "顶层决策", "#ffffff"));
-    items.push(mkShape(1, "trapezoid", ox + 90, oy + 62, 220, 52, "#edf8f6", "#84c7bf", "中层推理与调度"));
-    items.push(mkShape(2, "trapezoid", ox + 45, oy + 120, 310, 54, "#f8fafc", "#cbd5e1", "底层数据感知与硬件平台"));
-  } else {
-    [["交互应用与决策层", "#fdf3ee", "#e5a990"], ["核心算法与推理层", "#eff4fa", "#93b0d4"], ["硬件感知与通信平台", "#edf8f6", "#84c7bf"]].forEach(([t, f, s], i) => {
-      items.push(mkShape(i, "roundrect", ox + 20, oy + i * 62, 360, 48, f, s, t));
+    // Exact Mathematical Continuous-Slope 4-Tier Pyramid (ZERO Jagged Overhangs + Clean Side Leader on Apex!)
+    const W = 380, H = 248, topY = cy - H / 2 - 6, gap = 6;
+    const tiers = [
+      ["顶层战略决策", "目标定义与全局约束", "#1e3a5f", "#ffffff"],
+      ["中层协同推理", "多模态融合与权重调度", "#0f766e", "#ffffff"],
+      ["底层特征建模", "信号降噪、表征编码与对齐", "#3b82a6", "#ffffff"],
+      ["物理硬件与感知基座", "端侧传感采集与本地低延迟缓存", "#dce8f5", "#1e3a5f"],
+    ];
+    const n = tiers.length, segH = (H - gap * (n - 1)) / n;
+    tiers.forEach(([title, note, fill, tc], i) => {
+      const y0 = topY + i * (segH + gap);
+      const y1 = y0 + segH;
+      const hw0 = (W / 2) * ((y0 - topY) / H);
+      const hw1 = (W / 2) * ((y1 - topY) / H);
+      const pts = i === 0
+        ? `${cx},${y0.toFixed(1)} ${(cx + hw1).toFixed(1)},${y1.toFixed(1)} ${(cx - hw1).toFixed(1)},${y1.toFixed(1)}`
+        : `${(cx - hw0).toFixed(1)},${y0.toFixed(1)} ${(cx + hw0).toFixed(1)},${y0.toFixed(1)} ${(cx + hw1).toFixed(1)},${y1.toFixed(1)} ${(cx - hw1).toFixed(1)},${y1.toFixed(1)}`;
+      const polySvg = `<polygon points="${pts}" fill="${fill}" stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round"/>`;
+      items.push(mkRaw(`金字塔第 ${i + 1} 层`, cx - hw1, y0, hw1 * 2, segH, polySvg, 10 + i));
+      const midY = (y0 + y1) / 2;
+      if (i === 0) {
+        // Apex is narrow: put clean horizontal leader callout on right so text NEVER overflows!
+        const lx = cx + hw1 * 0.55 + 6;
+        const ldr = `<circle cx="${lx.toFixed(1)}" cy="${(midY + 6).toFixed(1)}" r="3" fill="${fill}"/><line x1="${(lx + 4).toFixed(1)}" y1="${(midY + 6).toFixed(1)}" x2="${cx + 126}" y2="${(midY + 6).toFixed(1)}" stroke="${fill}" stroke-width="1.2"/>`;
+        items.push(mkRaw("顶层引线", lx - 4, midY, 134, 14, ldr, 16));
+        items.push(mkTxt(title, cx + 132, midY - 12, 126, 20, { fs: 12.5, bold: true, color: fill }));
+        items.push(mkTxt(note, cx + 132, midY + 8, 144, 18, { fs: 10.5, color: "#64748b" }));
+      } else {
+        items.push(mkTxt(title, cx - hw1 + 14, midY - 11, hw1 * 2 - 28, 22, { fs: i === 1 ? 12 : 12.5, bold: true, color: tc, align: "middle", z: 20 }));
+      }
     });
+  } else {
+    // True 2.5D Three-Tier Floating Perspective Architecture with Vertical Connectors & Layer Indices
+    const deckW = 420, deckH = 68, lip = 8, dx = 22, x0 = cx - deckW / 2 + 24;
+    const decks = [
+      [cy - 116, "L3", "应用与决策层", ["状态可视化", "人工复核", "低延迟响应"], "#fdf3ee", "#f0c8b6", "#c85a32"],
+      [cy - 20, "L2", "算法与推理层", ["特征对齐", "注意力融合", "确定性门控"], "#eff4fa", "#bed4ec", "#1e3a5f"],
+      [cy + 76, "L1", "感知与硬件层", ["多路传感", "本地缓存", "边缘算力"], "#edf8f6", "#b6e2da", "#0f766e"],
+    ];
+    decks.forEach(([dy, code, lname, chips, topF, lipF, acc], idx) => {
+      const slabSvg = `<polygon points="${x0 + dx},${dy} ${x0 + deckW - dx},${dy} ${x0 + deckW},${dy + deckH - lip} ${x0},${dy + deckH - lip}" fill="${topF}" stroke="${acc}" stroke-width="1.25" stroke-linejoin="round"/>`
+        + `<polygon points="${x0},${dy + deckH - lip} ${x0 + deckW},${dy + deckH - lip} ${x0 + deckW},${dy + deckH} ${x0},${dy + deckH}" fill="${lipF}" stroke="${acc}" stroke-width="1.1" stroke-linejoin="round"/>`;
+      items.push(mkRaw(`立体层·${lname}`, x0, dy, deckW, deckH, slabSvg, 6 + idx));
+      items.push(mkTxt(code, x0 - 124, dy + 12, 30, 24, { fs: 15.5, bold: true, color: acc }));
+      items.push(mkTxt(lname, x0 - 94, dy + 14, 88, 22, { fs: 12, bold: true, color: "#111827" }));
+      chips.forEach((chLbl, ci) => {
+        const chx = x0 + 44 + ci * 116;
+        items.push(mkShape("roundrect", chx, dy + 16, 102, 30, "#ffffff", acc, chLbl, { rx: 5, sw: 1.1, tc: "#111827", fs: 11, z: 12 + idx }));
+      });
+    });
+    // Vertical bidirectional inter-layer arrows
+    items.push(mkConn(x0 + deckW / 2, cy + 74, x0 + deckW / 2, cy + 50, { color: "#0f766e", sw: 1.6, label: "L1→L2 上行" }));
+    items.push(mkConn(x0 + deckW / 2, cy - 22, x0 + deckW / 2, cy - 46, { color: "#1e3a5f", sw: 1.6, label: "L2→L3 上行" }));
   }
 
   pushHistory();
   items.forEach((it) => sc.addedItems.push(it));
   APP.selectedIds = items.map((x) => x.id);
   commitChange();
-  showToast(`已插入可拆改结构（共 ${items.length} 个独立元件）`);
+  showToast(`已插入可拆改智能图形（共 ${items.length} 个独立元件）`);
 }

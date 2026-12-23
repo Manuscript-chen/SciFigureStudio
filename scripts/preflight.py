@@ -750,15 +750,31 @@ def _run_playwright_probes(
             if all_sh_res["bad"] or all_sh_res["count"] < 85:
                 errs.append(f"BUG-022/024 shape render audit failed ({all_sh_res['count']} tested): {all_sh_res['bad'][:5]}")
 
-            # Publication WYSIWYG Visual Template Studio (8 non-table Nature/BioRender/CVPR/Keynote templates + blank canvas apply + custom save/delete)
+            # Publication WYSIWYG Visual Template Studio (18 non-table Nature/BioRender/CVPR/Keynote templates + blank canvas apply + custom save/delete)
             page.click("#btnTemplateStudio")
             page.wait_for_selector("#templateModal.open", timeout=4000)
             page.wait_for_selector("#tplGridHost .tpl-card", timeout=5000)
             page.wait_for_timeout(160)
-            if page.locator("#tplGridHost .tpl-card").count() < 8:
-                errs.append(f"Expected >= 8 visual publication templates, got {page.locator('#tplGridHost .tpl-card').count()}")
+            if page.locator("#tplGridHost .tpl-card").count() < 18:
+                errs.append(f"Expected >= 18 visual publication templates, got {page.locator('#tplGridHost .tpl-card').count()}")
             if screenshots_dir:
                 page.screenshot(path=str(screenshots_dir / "desktop_1440_template_studio.png"))
+            # Verify all 6 SmartArt presets insert cleanly without JS/rendering errors
+            sa_chk = page.evaluate("""async () => {
+              const { SMARTART_PRESETS, insertSmartArt } = await import('/js/shapes-extended.js');
+              const { APP, getScene, undo } = await import('/js/state.js');
+              const bad = [];
+              for (const pr of SMARTART_PRESETS) {
+                const before = (getScene(APP.figId).addedItems || []).length;
+                insertSmartArt(pr.id);
+                const after = (getScene(APP.figId).addedItems || []).length;
+                if (after <= before + 2) bad.push(pr.id);
+                undo();
+              }
+              return { count: SMARTART_PRESETS.length, bad };
+            }""")
+            if sa_chk["count"] != 6 or sa_chk["bad"]:
+                errs.append(f"SmartArt 6 presets check failed: {sa_chk}")
             page.click("#btnShowSaveTpl")
             page.wait_for_timeout(80)
             page.fill("#tplNameInp", "自动验收自定义模板")

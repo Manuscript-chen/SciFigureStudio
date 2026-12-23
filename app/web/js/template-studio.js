@@ -89,8 +89,10 @@ function renderTemplateStudio() {
   }
 
   tabsHost.innerHTML = TPL_CATS.map((c) => {
-    const extra = c.id === "custom" ? ` (${_customTemplates.length})` : "";
-    return `<button type="button" class="ic-tab ${_curCat === c.id ? "active" : ""}" data-tcat="${c.id}">${c.name}${extra}</button>`;
+    const cnt = c.id === "custom"
+      ? _customTemplates.length
+      : (c.id === "all" ? _builtinTemplates.length + _customTemplates.length : _builtinTemplates.filter((t) => t.cat === c.id).length);
+    return `<button type="button" class="ic-tab ${_curCat === c.id ? "active" : ""}" data-tcat="${c.id}">${c.name} (${cnt})</button>`;
   }).join("");
   tabsHost.querySelectorAll("[data-tcat]").forEach((b) => {
     b.onclick = () => { _curCat = b.dataset.tcat; renderTemplateStudio(); };

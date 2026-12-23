@@ -655,7 +655,7 @@
   .modal { width: 600px; max-width: 100%; max-height: 88dvh; background: #ffffff; border-radius: 12px; box-shadow: var(--shadow-md); display: flex; flex-direction: column; overflow: hidden; transform: translateY(8px) scale(0.98); transition: transform var(--dur-out) var(--ease-in); }
   .modal-math { width: 660px; }
   .modal-wide { width: 920px; }
-  .modal-chart-wide { width: 940px; }
+  .modal-chart-wide { width: 1020px; }
   .modal-settings { width: 540px; }
   .modal-pair { width: 520px; }
   .modal-mask.open .modal { transform: translateY(0) scale(1); transition: transform var(--dur-in) var(--ease-out); }
@@ -703,7 +703,7 @@
 
   /* Visual 16-Type Scientific Chart Gallery */
   .chart-modal-body { flex-direction: row; padding: 0; gap: 0; min-height: 470px; }
-  .ch-sidebar { width: 142px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--line); padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .ch-sidebar { width: 158px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--line); padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
   .ch-cat-btn { height: 31px; padding: 0 10px; border: none; border-radius: 6px; background: transparent; color: var(--ink-2); font-family: inherit; font-size: 12px; font-weight: 500; text-align: left; cursor: pointer; }
   .ch-cat-btn.active { background: var(--accent); color: #ffffff; font-weight: 600; }
   .ch-main { flex: 1; min-width: 0; padding: 14px; display: flex; flex-direction: column; gap: 11px; overflow-y: auto; }
@@ -720,8 +720,8 @@
   .chart-checks { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: 11.5px; color: var(--ink-2); }
   .chart-checks label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
   .chart-csv { min-height: 112px; font-family: "Consolas", monospace; font-size: 12px; line-height: 1.45; }
-  .chart-preview-box { min-height: 204px; padding: 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: #ffffff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-  .chart-preview-box svg { max-width: 100%; max-height: 250px; height: auto; display: block; }
+  .chart-preview-box { min-height: 248px; padding: 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: #ffffff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .chart-preview-box svg { max-width: 100%; max-height: 295px; height: auto; display: block; }
 
   .set-row { font-size: 12.5px; color: var(--ink); }
   .set-row label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
