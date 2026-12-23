@@ -33,16 +33,17 @@ function shapeIconHtml(shapeId) {
 export function renderSameTypeSwapTab(body, fig) {
   if (!APP.selectedIds.length) {
     body.innerHTML = `
-      <div class="swap-empty-card">
-        <strong>同类型精准互换</strong>
-        <p>在画布上点选任意元素，这里会自动筛选<strong>严格同类型</strong>的可替换候选，一键互换且保留原有文字、尺寸与位置：</p>
-        <ul>
-          <li>点选 <b>3D 硬件/设备图</b>：按语义互换同槽位 3D 或矢量图，支持去白底上传</li>
-          <li>点选 <b>矢量图标</b>：直接互换同分类矢量图标，保持位置与配色</li>
-          <li>点选 <b>形状/箭头/流程框</b>：在同类型形状家族间互换，不丢内部文字</li>
-          <li>点选 <b>文本框/艺术字</b>：一键互换横竖框、标注卡或 12 种艺术字风格</li>
-          <li>点选 <b>数据图表/连线</b>：切换图表样式或连线形态，数据与端点不变</li>
-        </ul>
+      <div class="sec">
+        <div class="sec-hd"><span>同类型精准互换</span><span class="sec-sub">保字保位</span></div>
+        <p class="sec-sub">点选画布上任意元素，这里会自动筛选严格同类的候选样式或素材，一键替换且保留原有文字与位置。</p>
+        <div class="swap-guide-list">
+          <div class="swap-guide-card"><strong>3D 硬件与插图</strong><span>按槽位语义互换，支持去白底上传</span></div>
+          <div class="swap-guide-card"><strong>矢量图标</strong><span>在 251 枚同分类图标中直接替换</span></div>
+          <div class="swap-guide-card"><strong>形状与流程框</strong><span>同家族互换，保留内嵌文字与配色</span></div>
+          <div class="swap-guide-card"><strong>文本框与标题</strong><span>一键切换横竖框、标注卡与学术标题</span></div>
+          <div class="swap-guide-card"><strong>数据图表</strong><span>保持原数据切换 38 类顶刊图型</span></div>
+          <div class="swap-guide-card"><strong>连线与箭头</strong><span>端点不变，一键改直线、折线或曲线</span></div>
+        </div>
       </div>`;
     return;
   }
@@ -172,7 +173,15 @@ export function renderSameTypeSwapTab(body, fig) {
           if (c.colorHex) it.colorHex = c.colorHex;
           it.wordArtFill2 = ""; it.wordArtId = "";
         } else if (bc) {
-          bc.boxFill = c.boxFill || ""; bc.boxStroke = c.boxStroke || "";
+          bc.boxFill = c.boxFill ?? "";
+          bc.boxStroke = c.boxStroke ?? "";
+          bc.borderWidth = c.borderWidth ?? 1.2;
+          bc.borderDash = c.borderDash || "none";
+          bc.rx = c.rx ?? 6;
+          bc.effect = c.effect || "none";
+          bc.boldToggle = Boolean(c.bold);
+          bc.textStrokeHex = "";
+          bc.textStrokeWidth = 0;
           if (c.colorHex) bc.colorHex = c.colorHex;
         }
         commitChange();
@@ -192,7 +201,16 @@ export function renderSameTypeSwapTab(body, fig) {
           it.effect = wa.effect || "none"; it.bold = true;
           if (wa.fs) it.fontSize = wa.fs;
         } else if (bc) {
-          bc.colorHex = wa.boxFill ? wa.boxFill : wa.fill; bc.boldToggle = true;
+          bc.colorHex = wa.fill;
+          bc.boldToggle = true;
+          bc.boxFill = wa.boxFill || "";
+          bc.boxStroke = wa.boxStroke || "";
+          bc.borderWidth = wa.boxStroke ? 1.2 : 0;
+          bc.borderDash = "none";
+          bc.rx = wa.rx ?? 6;
+          bc.textStrokeHex = wa.stroke || "";
+          bc.textStrokeWidth = wa.sw || 0;
+          bc.effect = wa.effect || "none";
         }
         commitChange();
         showToast(`已套用艺术字“${wa.name}”`);

@@ -17,6 +17,17 @@ import {
   pushHistory,
   showToast,
 } from "/js/state.js";
+import { mountCustomDropdown } from "/js/ui-dropdown.js";
+
+const MATH_FONT_SIZES = [
+  { value: "12", label: "12 pt" },
+  { value: "14", label: "14 pt" },
+  { value: "16", label: "16 pt" },
+  { value: "20", label: "20 pt" },
+  { value: "24", label: "24 pt" },
+  { value: "30", label: "30 pt" },
+];
+let _mathFsDrop = null;
 
 const WPS_MATH_GROUPS = [
   {
@@ -223,7 +234,7 @@ async function runPreview() {
   const res = await apiPost("/api/math/render", {
     latex,
     color: _curColor,
-    fontSize: Number(fsEl?.value || 16),
+    fontSize: Number(_mathFsDrop?.getValue() || 16),
   });
   if (!isLatestSeq("mathPreview", seq)) return;
   if (!res.ok) {
@@ -253,7 +264,7 @@ export function openMathModal(existingItem = null) {
   if (!modal || !inp) return;
 
   inp.value = existingItem?.latex || WPS_MATH_PRESETS[0].latex;
-  if (fsEl) fsEl.value = String(existingItem?.fontSize || 16);
+  _mathFsDrop?.setValue(String(existingItem?.fontSize || 16), true);
   _curColor = (existingItem?.colorHex || "#0F172A").toUpperCase();
   updateMathColorBtn();
   renderStructureBar();
@@ -280,8 +291,15 @@ export function initMathModal() {
   const modal = document.getElementById("mathModal");
   const inp = document.getElementById("mathInput");
   const presBar = document.getElementById("mathPresetBar");
-  const fsEl = document.getElementById("mathFontSize");
   if (!modal || !inp) return;
+
+  _mathFsDrop = mountCustomDropdown(document.getElementById("mathFontSizeWrap"), {
+    id: "mathFontSize",
+    ariaLabel: "公式字号",
+    options: MATH_FONT_SIZES,
+    value: "16",
+    onChange: () => runPreview(),
+  });
 
   bindImeGuard(inp);
   renderStructureBar();
@@ -294,7 +312,6 @@ export function initMathModal() {
   }
 
   inp.addEventListener("input", schedulePreview);
-  fsEl?.addEventListener("change", runPreview);
 
   document.getElementById("btnMathColorPick")?.addEventListener("click", (e) => {
     openColorStudio(e.currentTarget, {

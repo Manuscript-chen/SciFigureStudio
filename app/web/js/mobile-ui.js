@@ -2,8 +2,10 @@
 
 import { openChartModal } from "/js/chart-modal.js";
 import { openContextMenu } from "/js/context-menu.js";
+import { openIconStudio } from "/js/icon-library.js";
 import { openMathModal } from "/js/math-modal.js";
 import { APP, apiGet, apiPost, escAttr, findItem, getCurFig, humanError, showToast } from "/js/state.js";
+import { openTemplateStudio } from "/js/template-studio.js";
 
 let _cb = {
   togglePopover: () => {},
@@ -201,6 +203,16 @@ export function initMobileUI() {
     e.stopPropagation();
     _cb.renderShapePicker();
     _cb.togglePopover("shapeMenu", "btnShapeTool");
+  });
+
+  document.getElementById("mBtnIcon")?.addEventListener("click", () => {
+    _cb.closeAllPopovers();
+    openIconStudio();
+  });
+
+  document.getElementById("mBtnTpl")?.addEventListener("click", () => {
+    _cb.closeAllPopovers();
+    openTemplateStudio("all");
   });
 
   document.getElementById("mBtnConn")?.addEventListener("click", (e) => {

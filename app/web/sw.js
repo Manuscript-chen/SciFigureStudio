@@ -1,10 +1,15 @@
-/* Minimal Safe PWA Service Worker for SciFigureStudio.
+/* Minimal Safe PWA Service Worker for SciFigureStudio v4.0.
  * Network-first for shell assets; never caches /api/* live canvas endpoints.
  */
-const CACHE_NAME = "scifigure-shell-v330";
+const CACHE_NAME = "scifigure-shell-v400";
 const SHELL_ASSETS = [
   "/",
   "/styles.css",
+  "/css/tokens.css",
+  "/css/layout.css",
+  "/css/components.css",
+  "/css/modals.css",
+  "/css/mobile.css",
   "/manifest.webmanifest",
   "/icon.svg",
   "/icon-192.png",

@@ -6,6 +6,7 @@ import { openMathModal } from "/js/math-modal.js";
 import { APP, bindImeGuard, commitChange, expandWithGroups, findItem, getBc, getCurFig, getScene, hexRgba, isImeEvent, isLocked, pushHistory, showToast } from "/js/state.js";
 import { composeTransform, renderCanvas } from "/js/svg-render.js";
 import { buildConnectorItem, buildShapeItem, renderConnectorMarkup, renderShapeMarkup } from "/js/svg-shapes.js";
+import { buildCustomTextboxItem } from "/js/textbox-wordart.js";
 import { checkTouchDoubleTap, isMultiTouchActive } from "/js/touch-gestures.js";
 import { applyBrushTo, duplicateSelected, hitTestStackAtPoint, setTool } from "/js/wps-commands.js";
 
@@ -484,19 +485,30 @@ export function initStageEvents() {
     e.preventDefault();
 
     if (APP.tool === "text") {
-      pushHistory();
-      const nid = `add_txt_${Date.now().toString(36)}`;
-      const item = {
-        id: nid, isAdded: true, addType: "text", kind: "text", label: "新文本框",
-        x: Math.round(startPt.x - 65), y: Math.round(startPt.y - 15), w: 130, h: 30,
-        text: "新标注文字", fontFamily: "Noto Sans SC, Microsoft YaHei, sans-serif",
-        fontSize: 13, bold: true, italic: false, underline: false, textAlign: "middle",
-        colorHex: "#0f172a", whiteHalo: true, boxFill: "", boxStroke: "", rx: 5, rotate: 0, zOffset: 20, locked: false,
+      APP.dragMode = "create";
+      let curPt = startPt;
+      const draft = document.getElementById("draftLayer");
+      const om = (ev) => {
+        curPt = clientToSvg(ev.clientX, ev.clientY);
+        const x = Math.min(startPt.x, curPt.x), y = Math.min(startPt.y, curPt.y);
+        const w = Math.max(24, Math.abs(curPt.x - startPt.x)), h = Math.max(24, Math.abs(curPt.y - startPt.y));
+        if (draft) draft.innerHTML = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="6" fill="rgba(255,255,255,0.9)" stroke="#2563eb" stroke-width="1.4" stroke-dasharray="4 3"/>`;
       };
-      sc.addedItems.push(item);
-      setTool("select"); APP.selectedIds = [nid];
-      commitChange();
-      setTimeout(() => openInlineTextEditor(item), 35);
+      const ou = () => {
+        window.removeEventListener("pointermove", om); window.removeEventListener("pointerup", ou);
+        APP.dragMode = null; if (draft) draft.innerHTML = "";
+        const dragged = Math.hypot(curPt.x - startPt.x, curPt.y - startPt.y) >= 16;
+        const bw = dragged ? Math.max(72, Math.round(Math.abs(curPt.x - startPt.x))) : 156;
+        const bh = dragged ? Math.max(32, Math.round(Math.abs(curPt.y - startPt.y))) : 38;
+        const bx = dragged ? Math.round(Math.min(startPt.x, curPt.x)) : Math.round(startPt.x - bw / 2);
+        const by = dragged ? Math.round(Math.min(startPt.y, curPt.y)) : Math.round(startPt.y - bh / 2);
+        pushHistory();
+        const item = buildCustomTextboxItem(bx, by, bw, bh);
+        sc.addedItems.push(item);
+        setTool("select"); APP.selectedIds = [item.id]; commitChange();
+        setTimeout(() => openInlineTextEditor(item), 35);
+      };
+      window.addEventListener("pointermove", om); window.addEventListener("pointerup", ou);
       return;
     }
 

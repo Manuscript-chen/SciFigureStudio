@@ -231,15 +231,26 @@ export function renderCanvas() {
             tn.setAttribute("stroke", "#ffffff"); tn.setAttribute("stroke-width", "4.5");
             tn.setAttribute("stroke-linejoin", "round"); tn.setAttribute("paint-order", "stroke");
             tn.setAttribute("data-halo", "true");
+          } else if (bc.textStrokeHex) {
+            tn.setAttribute("stroke", bc.textStrokeHex);
+            tn.setAttribute("stroke-width", String(bc.textStrokeWidth || 1.6));
+            tn.setAttribute("stroke-linejoin", "round");
+            tn.setAttribute("paint-order", "stroke fill");
           }
           if ((bc.boxFill || bc.boxStroke) && rawBb) {
+            const padX = 8, padY = 4;
             const bx = document.createElementNS(ns, "rect");
-            bx.setAttribute("x", String(rawBb.x - 6)); bx.setAttribute("y", String(rawBb.y - 3));
-            bx.setAttribute("width", String(rawBb.width + 12)); bx.setAttribute("height", String(rawBb.height + 6));
-            bx.setAttribute("rx", "4");
+            bx.setAttribute("x", String(rawBb.x - padX)); bx.setAttribute("y", String(rawBb.y - padY));
+            bx.setAttribute("width", String(rawBb.width + padX * 2)); bx.setAttribute("height", String(rawBb.height + padY * 2));
+            bx.setAttribute("rx", String(bc.rx ?? 6));
             bx.setAttribute("fill", bc.boxFill || "#ffffff");
-            bx.setAttribute("stroke", bc.boxStroke || "none"); bx.setAttribute("stroke-width", "1.2");
+            bx.setAttribute("stroke", bc.boxStroke || "none");
+            bx.setAttribute("stroke-width", String(bc.borderWidth ?? 1.2));
+            if (bc.borderDash && bc.borderDash !== "none") bx.setAttribute("stroke-dasharray", bc.borderDash);
             g.insertBefore(bx, g.firstChild);
+          }
+          if (bc.effect && bc.effect !== "none" && rawBb) {
+            applyEffectAttributes(g, bc.effect, rawBb, svg, bc.boxStroke || bc.colorHex || "#1e56c5");
           }
         } else if ((bc.customAssetUri || bc.assetId) && rawBb && rawBb.width > 4) {
           const ra = (APP.payload.rasterAssets || []).find((a) => a.id === bc.assetId);

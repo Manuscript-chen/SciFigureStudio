@@ -189,6 +189,19 @@ export function renderEnhancedTextMarkup(it, svgRoot) {
   return `${boxSvg}${textSvg}${reflectSvg}`;
 }
 
+export function buildCustomTextboxItem(bx, by, bw, bh) {
+  return {
+    id: `add_txt_${Date.now().toString(36)}`,
+    isAdded: true, addType: "text", kind: "text", label: "自定义文本框",
+    x: bx, y: by, w: bw, h: bh,
+    text: "双击输入文字", fontFamily: "Noto Sans SC, Microsoft YaHei, sans-serif",
+    fontSize: 13, lineHeight: 1.38, letterSpacing: 0, bold: false, italic: false, underline: false, strike: false,
+    vertical: false, textAlign: "middle", valign: "middle",
+    colorHex: "#0f172a", whiteHalo: false, boxFill: "#ffffff", boxStroke: "#94a3b8",
+    borderWidth: 1.2, borderDash: "none", rx: 6, padX: 10, padY: 6, effect: "none", rotate: 0, zOffset: 20, locked: false,
+  };
+}
+
 export function insertTextboxPreset(presetId) {
   const fig = getCurFig();
   const pr = TEXTBOX_PRESETS.find((p) => p.id === presetId) || TEXTBOX_PRESETS[0];

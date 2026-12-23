@@ -1,9 +1,22 @@
-/* Visual 38-Type Publication Scientific Chart Gallery Modal (ModelViz Smart Recommender + CSV/Excel Import + Python Code Export) */
+/* Visual 38-Type Publication Scientific Chart Gallery Modal (ModelViz Smart Recommender + Visual Spreadsheet + Custom Palette Dropdown) */
 
 import { CHART_CATS, CHART_GALLERY } from "/js/chart-catalog.js";
+import { createChartSheetController } from "/js/chart-sheet.js";
 import { APP, apiPost, bindImeGuard, commitChange, escAttr, getCurFig, getScene, humanError, pushHistory, showToast } from "/js/state.js";
+import { mountCustomDropdown } from "/js/ui-dropdown.js";
 
 export { CHART_GALLERY };
+
+const CHART_PALETTE_OPTIONS = [
+  { value: "npg", label: "Nature · NPG", swatches: ["#E64B35", "#4DBBD5", "#00A087", "#3C5488", "#F39B7F"] },
+  { value: "modelviz", label: "ModelViz 莫兰迪", swatches: ["#4E79A7", "#76B7B2", "#E15759", "#F28E2B", "#59A14F"] },
+  { value: "earth_teal", label: "Earth 青褐双极", swatches: ["#0F766E", "#2DD4BF", "#D97706", "#B45309", "#475569"] },
+  { value: "warm_rose", label: "Nature 暖琥珀", swatches: ["#C85A32", "#E69F00", "#CC79A7", "#3C5488", "#5E8B7E"] },
+  { value: "okabe_ito", label: "Okabe-Ito 色盲友好", swatches: ["#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7"] },
+  { value: "ieee", label: "IEEE 期刊蓝青", swatches: ["#1D4ED8", "#0F766E", "#334155", "#0284C7", "#D97706"] },
+  { value: "science", label: "Science · AAAS", swatches: ["#3B4992", "#EE0000", "#008B45", "#631879", "#008280"] },
+  { value: "viridis", label: "Viridis 感知均匀", swatches: ["#440154", "#3B528B", "#21918C", "#5EC962", "#FDE725"] },
+];
 
 let _editingChartItem = null;
 let _curCat = "adv_reg";
@@ -11,6 +24,8 @@ let _curPresetId = "marginal_scatter";
 let _lastResult = null;
 let _renderTimer = null;
 let _renderSeq = 0;
+let _paletteDrop = null;
+let _sheetCtrl = null;
 
 function curPreset() {
   return CHART_GALLERY.find((p) => p.id === _curPresetId) || CHART_GALLERY[0];
@@ -70,6 +85,7 @@ function selectChartPreset(pid, resetData = false) {
     document.getElementById("chartWidthInp").value = String(p.w || 320);
     document.getElementById("chartHeightInp").value = String(p.h || 230);
     document.getElementById("chartCsvInp").value = p.csv;
+    _sheetCtrl?.refreshFromCsv();
   } else {
     document.getElementById("chartWidthInp").value = String(p.w || 320);
     document.getElementById("chartHeightInp").value = String(p.h || 230);
@@ -82,7 +98,7 @@ function readSpec() {
   return {
     chartType: p.chartType || p.id,
     variant: p.variant || "classic",
-    palette: document.getElementById("chartPaletteSel")?.value || "npg",
+    palette: _paletteDrop?.getValue() || "npg",
     title: (document.getElementById("chartTitleInp")?.value || "").trim(),
     xlabel: (document.getElementById("chartXInp")?.value || "").trim(),
     ylabel: (document.getElementById("chartYInp")?.value || "").trim(),
@@ -151,7 +167,7 @@ export function openChartModal(existingItem = null) {
   _editingChartItem = existingItem;
   const m = document.getElementById("chartModal");
   if (!m) return;
-  document.getElementById("chartModalTitle").textContent = existingItem ? "编辑纯矢量科研图表" : "顶刊科研数据图表库（38 类纯矢量 · 含 ModelViz）";
+  document.getElementById("chartModalTitle").textContent = existingItem ? "编辑纯矢量科研图表" : "顶刊科研数据图表库（38 类纯矢量）";
   document.getElementById("btnChartConfirm").textContent = existingItem ? "更新图表" : "插入画布";
   document.getElementById("chartRecBar")?.classList.add("is-hidden");
 
@@ -161,7 +177,7 @@ export function openChartModal(existingItem = null) {
       || CHART_GALLERY.find((x) => (x.chartType || x.id) === sp.chartType) || CHART_GALLERY[0];
     _curPresetId = matched.id;
     _curCat = matched.cat;
-    document.getElementById("chartPaletteSel").value = sp.palette || "npg";
+    _paletteDrop?.setValue(sp.palette || "npg", true);
     document.getElementById("chartTitleInp").value = sp.title || "";
     document.getElementById("chartXInp").value = sp.xlabel || "";
     document.getElementById("chartYInp").value = sp.ylabel || "";
@@ -174,6 +190,7 @@ export function openChartModal(existingItem = null) {
     document.getElementById("chartChkTrans").checked = Boolean(sp.transparent);
     document.getElementById("chartCsvInp").value = sp.csvData || matched.csv;
     renderChartCategoriesAndCards();
+    _sheetCtrl?.refreshFromCsv();
   } else {
     selectChartPreset(_curPresetId || "marginal_scatter", true);
   }
@@ -209,6 +226,24 @@ async function runSmartRecommend(preserveUserData = false) {
 }
 
 export function initChartModal() {
+  _paletteDrop = mountCustomDropdown(document.getElementById("chartPaletteWrap"), {
+    id: "chartPaletteSel",
+    ariaLabel: "学术配色",
+    options: CHART_PALETTE_OPTIONS,
+    value: "npg",
+    onChange: () => scheduleChartPreview(80),
+  });
+
+  _sheetCtrl = createChartSheetController({
+    wrapEl: document.getElementById("chartSheetWrap"),
+    csvEl: document.getElementById("chartCsvInp"),
+    modeSegEl: document.getElementById("chartDataModeSeg"),
+    sheetBtnsEl: document.getElementById("chartSheetBtns"),
+    addRowBtn: document.getElementById("btnSheetAddRow"),
+    addColBtn: document.getElementById("btnSheetAddCol"),
+    onSync: () => scheduleChartPreview(200),
+  });
+
   ["chartTitleInp", "chartXInp", "chartYInp", "chartCsvInp"].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -235,6 +270,7 @@ export function initChartModal() {
       fileInp.value = "";
       if (!res.ok) { showToast(res.error || "表格导入失败"); return; }
       document.getElementById("chartCsvInp").value = res.csvData || "";
+      _sheetCtrl?.refreshFromCsv();
       renderRecommendations(res, true);
       if (res.recommendations?.[0]?.id) selectChartPreset(res.recommendations[0].id, false);
       else scheduleChartPreview(60);
@@ -248,8 +284,9 @@ export function initChartModal() {
     if (!res.ok || !res.code) { showToast("生成代码失败"); return; }
     try {
       await navigator.clipboard.writeText(res.code);
-      showToast("已复制可复现 Python 绘图脚本（含当前数据与配色）");
-    } catch {
+      showToast("已复制可复现 Python 绘图脚本");
+    } catch (err) {
+      void err;
       const blob = new Blob([res.code], { type: "text/x-python;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -259,7 +296,7 @@ export function initChartModal() {
     }
   });
 
-  ["chartPaletteSel", "chartWidthInp", "chartHeightInp", "chartChkSpines", "chartChkGrid", "chartChkLegend", "chartChkSig", "chartChkTrans"].forEach((id) => {
+  ["chartWidthInp", "chartHeightInp", "chartChkSpines", "chartChkGrid", "chartChkLegend", "chartChkSig", "chartChkTrans"].forEach((id) => {
     document.getElementById(id)?.addEventListener("change", () => scheduleChartPreview(80));
   });
   document.getElementById("btnChartResetData")?.addEventListener("click", () => selectChartPreset(_curPresetId, true));

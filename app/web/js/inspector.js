@@ -7,7 +7,14 @@ import { renderSameTypeSwapTab } from "/js/inspector-swap.js";
 import { openMathModal } from "/js/math-modal.js";
 import { APP, bindImeGuard, commitChange, escAttr, findGroupOf, findItem, getBc, getCurFig, getScene, isLocked, pushHistory, showToast } from "/js/state.js";
 import { EFFECT_PRESETS } from "/js/textbox-wordart.js";
+import { mountCustomDropdown } from "/js/ui-dropdown.js";
 import { alignDistributeSelected, canExplodeBlock, deleteSelected, duplicateSelected, explodeSelectedBlock, groupSelected, nudgeZOrder, toggleLockSelected, ungroupSelected } from "/js/wps-commands.js";
+
+let _activePropDrops = [];
+function clearPropDrops() {
+  for (const d of _activePropDrops) d?.destroy?.();
+  _activePropDrops = [];
+}
 
 const LOCK_SVG = `<svg class="ico-xs" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>`;
 const UNLOCK_SVG = `<svg class="ico-xs" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 4.6-1.3"/></svg>`;
@@ -33,6 +40,7 @@ function renderEffectPicker(curEff = "none") {
 }
 
 export function renderSidebar() {
+  clearPropDrops();
   const tabId = APP.sideTab === "swap" ? "swap" : "props";
   document.querySelectorAll("[data-stab]").forEach((t) => {
     const isAct = t.dataset.stab === tabId;
@@ -248,7 +256,7 @@ function renderPropsTab(body, fig) {
       </div>
       <div class="sec">
         <div class="sec-hd"><span>字体与段落排版</span></div>
-        <select class="in-sel" id="propFont">${FONT_FAMILIES.map((f) => `<option value="${escAttr(f.id)}" ${curFont === f.id ? "selected" : ""}>${escAttr(f.name)}</option>`).join("")}</select>
+        <div id="propFontWrap"></div>
         <div class="row">
           <button type="button" class="btn-sm" id="btnFDec" style="flex:1;">A−</button>
           <button type="button" class="btn-sm" id="btnFInc" style="flex:1;">A+</button>
@@ -318,7 +326,13 @@ function renderPropsTab(body, fig) {
     bindImeGuard(ta);
     ta.addEventListener("input", () => { if (it.isAdded) it.text = ta.value; else bc.textEdit = ta.value; commitChange(true); });
     ta.addEventListener("change", () => commitChange(false));
-    document.getElementById("propFont").onchange = (e) => { pushHistory(); if (it.isAdded) it.fontFamily = e.target.value; else bc.fontFamily = e.target.value; commitChange(); };
+    _activePropDrops.push(mountCustomDropdown(document.getElementById("propFontWrap"), {
+      id: "propFont",
+      ariaLabel: "字体",
+      options: FONT_FAMILIES.map((f) => ({ value: f.id, label: f.name })),
+      value: curFont,
+      onChange: (val) => { pushHistory(); if (it.isAdded) it.fontFamily = val; else bc.fontFamily = val; commitChange(); },
+    }));
     document.getElementById("btnFDec").onclick = () => { pushHistory(); if (it.isAdded) it.fontSize = Math.max(8, (it.fontSize || 13) - 1); else bc.fontDelta = Math.max(-8, (bc.fontDelta || 0) - 1); commitChange(); };
     document.getElementById("btnFInc").onclick = () => { pushHistory(); if (it.isAdded) it.fontSize = Math.min(54, (it.fontSize || 13) + 1); else bc.fontDelta = Math.min(24, (bc.fontDelta || 0) + 1); commitChange(); };
     document.getElementById("btnFB").onclick = () => { pushHistory(); if (it.isAdded) it.bold = !it.bold; else bc.boldToggle = !bc.boldToggle; commitChange(); };
@@ -385,8 +399,8 @@ function renderPropsTab(body, fig) {
       <div class="sec">
         <div class="sec-hd"><span>起止端点箭头</span></div>
         <div class="grid-2">
-          <select class="in-sel" id="selStartM">${MARKER_OPTIONS.map((m) => `<option value="${m.id}" ${(it.startMarker || "none") === m.id ? "selected" : ""}>起: ${m.name}</option>`).join("")}</select>
-          <select class="in-sel" id="selEndM">${MARKER_OPTIONS.map((m) => `<option value="${m.id}" ${(it.endMarker || "arrow") === m.id ? "selected" : ""}>终: ${m.name}</option>`).join("")}</select>
+          <div id="selStartMWrap"></div>
+          <div id="selEndMWrap"></div>
         </div>
       </div>
       <div class="sec"><div class="sec-hd"><span>层级与操作</span></div>${renderZRow()}
@@ -399,8 +413,20 @@ function renderPropsTab(body, fig) {
     });
     document.getElementById("slCsw").oninput = (e) => { it.strokeWidth = Number(e.target.value); const v = e.target.parentElement?.querySelector(".val"); if (v) v.textContent = `${it.strokeWidth}px`; commitChange(true); };
     body.querySelectorAll("[data-cdash]").forEach((b) => b.onclick = () => { pushHistory(); it.strokeDash = b.dataset.cdash; commitChange(); });
-    document.getElementById("selStartM").onchange = (e) => { pushHistory(); it.startMarker = e.target.value; commitChange(); };
-    document.getElementById("selEndM").onchange = (e) => { pushHistory(); it.endMarker = e.target.value; commitChange(); };
+    _activePropDrops.push(mountCustomDropdown(document.getElementById("selStartMWrap"), {
+      id: "selStartM",
+      ariaLabel: "起点箭头",
+      options: MARKER_OPTIONS.map((m) => ({ value: m.id, label: `起：${m.name}` })),
+      value: it.startMarker || "none",
+      onChange: (val) => { pushHistory(); it.startMarker = val; commitChange(); },
+    }));
+    _activePropDrops.push(mountCustomDropdown(document.getElementById("selEndMWrap"), {
+      id: "selEndM",
+      ariaLabel: "终点箭头",
+      options: MARKER_OPTIONS.map((m) => ({ value: m.id, label: `终：${m.name}` })),
+      value: it.endMarker || "arrow",
+      onChange: (val) => { pushHistory(); it.endMarker = val; commitChange(); },
+    }));
     document.getElementById("btnDup").onclick = () => duplicateSelected(true);
     document.getElementById("btnDel").onclick = deleteSelected;
     return;

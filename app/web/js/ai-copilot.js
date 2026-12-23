@@ -1,4 +1,4 @@
-/* Dedicated Multi-Turn AI Conversation Workspace, SSE Live Co-Working, Fast Local Fixes & Export Review */
+/* Dedicated Push-Aside Split & Wide AI Co-Working Workspace with Local Persistent Multi-Session History */
 
 import {
   APP, apiGet, apiPost, escAttr, flushSyncScene, getCurFig, getScene,
@@ -6,20 +6,73 @@ import {
 } from "/js/state.js";
 import { serializeCleanSvg } from "/js/svg-render.js";
 
+const CHAT_STORE_PREFIX = "sfs_ai_sessions_v4:";
+
 let _bootApp = async () => {};
+let _onFitViewport = () => {};
 let _sseSource = null;
 let _aiTimer = null;
 let _aiStartMs = 0;
-let _chatMsgs = [];
+let _wideThumbUrl = "";
 
 export function registerCopilotCallbacks(cbs) {
   if (cbs.bootApp) _bootApp = cbs.bootApp;
+  if (cbs.onFitViewport) _onFitViewport = cbs.onFitViewport;
+}
+
+function storeKey(figId = APP.figId) {
+  return `${CHAT_STORE_PREFIX}${figId || "default"}`;
+}
+
+function loadStore(figId = APP.figId) {
+  const def = { activeId: "s1", sessions: [{ id: "s1", title: "会话 1", msgs: [] }] };
+  try {
+    const raw = localStorage.getItem(storeKey(figId));
+    if (!raw) return def;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.sessions) || !parsed.sessions.length) return def;
+    return parsed;
+  } catch (err) {
+    void err;
+    return def;
+  }
+}
+
+function saveStore(store, figId = APP.figId) {
+  try {
+    localStorage.setItem(storeKey(figId), JSON.stringify(store));
+  } catch (err) {
+    void err;
+  }
+}
+
+function getActiveSession(store) {
+  return store.sessions.find((s) => s.id === store.activeId) || store.sessions[0];
+}
+
+function refreshWideFigureThumb() {
+  const host = document.getElementById("aiWideThumbHost");
+  const nameEl = document.getElementById("aiWideFigName");
+  const infoEl = document.getElementById("aiWideFigInfo");
+  const fig = getCurFig();
+  if (!host || !fig) return;
+  if (nameEl) nameEl.textContent = fig.name || "当前图稿";
+  if (infoEl) {
+    const n = APP.selectedIds.length;
+    infoEl.textContent = n ? `已关联画布中 ${n} 项元素 · 实时联动` : `${Math.round(fig.width || 900)} × ${Math.round(fig.height || 540)} · 整图实时联动`;
+  }
+  const svgStr = serializeCleanSvg();
+  if (!svgStr) return;
+  if (_wideThumbUrl) setTimeout(() => URL.revokeObjectURL(_wideThumbUrl), 2500);
+  _wideThumbUrl = URL.createObjectURL(new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" }));
+  host.innerHTML = `<img src="${_wideThumbUrl}" alt="当前画布实时预览" />`;
 }
 
 export function toggleAiDrawer(force) {
   APP.aiDrawerOpen = typeof force === "boolean" ? force : !APP.aiDrawerOpen;
   const dr = document.getElementById("aiDrawer");
   const btn = document.getElementById("btnToggleAiDrawer");
+  if (!APP.aiDrawerOpen) toggleAiChatWide(false);
   dr?.classList.toggle("open", APP.aiDrawerOpen);
   dr?.setAttribute("aria-hidden", String(!APP.aiDrawerOpen));
   btn?.classList.toggle("active", APP.aiDrawerOpen);
@@ -29,6 +82,7 @@ export function toggleAiDrawer(force) {
     renderAiDrawerMeta();
     document.getElementById("aiPromptInput")?.focus();
   }
+  requestAnimationFrame(() => _onFitViewport());
 }
 
 export function openAiChatWithPrompt(presetText) {
@@ -40,28 +94,79 @@ export function openAiChatWithPrompt(presetText) {
   }
 }
 
-export function toggleAiChatWide() {
+export function toggleAiChatWide(force) {
   const dr = document.getElementById("aiDrawer");
+  const ws = document.getElementById("workspaceGrid");
   if (!dr) return;
-  const wide = dr.classList.toggle("is-wide");
+  const next = typeof force === "boolean" ? force : !dr.classList.contains("is-wide");
+  dr.classList.toggle("is-wide", next);
+  ws?.classList.toggle("ai-wide-active", next);
   const btn = document.getElementById("btnAiWideToggle");
-  if (btn) btn.textContent = wide ? "分屏对照" : "宽屏对话";
+  if (btn) btn.textContent = next ? "分屏对照" : "宽屏对话";
+  if (next) refreshWideFigureThumb();
+  else requestAnimationFrame(() => _onFitViewport());
 }
 
 function appendChatMsg(role, text, meta = {}) {
-  _chatMsgs.push({ id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role, text, ...meta });
-  if (_chatMsgs.length > 40) _chatMsgs.shift();
+  const store = loadStore();
+  const sess = getActiveSession(store);
+  sess.msgs.push({ id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role, text, ...meta });
+  if (sess.msgs.length > 50) sess.msgs.shift();
+  if (role === "user" && sess.title.startsWith("会话 ") && text.trim()) {
+    sess.title = text.trim().slice(0, 10);
+  }
+  saveStore(store);
   renderAiChatFeed();
+}
+
+function renderSessionBar(store) {
+  const bar = document.getElementById("aiSessionsBar");
+  if (!bar) return;
+  const sessHtml = store.sessions.map((s) => `<button type="button" class="ai-sess-pill ${s.id === store.activeId ? "active" : ""}" data-aisess="${escAttr(s.id)}">${escAttr(s.title)}</button>`).join("");
+  bar.innerHTML = `${sessHtml}
+    <button type="button" class="ai-sess-pill" id="btnAiNewSession">+ 新对话</button>
+    <button type="button" class="ai-sess-pill" id="btnAiClearSession">清空</button>`;
+
+  bar.querySelectorAll("[data-aisess]").forEach((b) => {
+    b.onclick = () => {
+      const st = loadStore();
+      st.activeId = b.dataset.aisess;
+      saveStore(st);
+      renderAiChatFeed();
+    };
+  });
+  document.getElementById("btnAiNewSession")?.addEventListener("click", () => {
+    const st = loadStore();
+    const n = st.sessions.length + 1;
+    const id = `s_${Date.now().toString(36)}`;
+    st.sessions.push({ id, title: `会话 ${n}`, msgs: [] });
+    if (st.sessions.length > 8) st.sessions.shift();
+    st.activeId = id;
+    saveStore(st);
+    renderAiChatFeed();
+  });
+  document.getElementById("btnAiClearSession")?.addEventListener("click", () => {
+    const st = loadStore();
+    const cur = getActiveSession(st);
+    cur.msgs = [];
+    saveStore(st);
+    renderAiChatFeed();
+    showToast("已清空当前会话");
+  });
 }
 
 export function renderAiChatFeed() {
   const host = document.getElementById("aiChatFeed");
   if (!host) return;
-  if (!_chatMsgs.length) {
+  const store = loadStore();
+  renderSessionBar(store);
+  const msgs = getActiveSession(store).msgs || [];
+
+  if (!msgs.length) {
     host.innerHTML = `
       <div class="chat-welcome">
         <div class="chat-w-title">AI 共绘对话</div>
-        <p>直接说你想怎么改图，我会读取当前画布坐标与选中项，在左侧实时动手修改；每轮改动都支持一键撤回。</p>
+        <p>直接说你想怎么改图，我会读取当前画布坐标与选中项，在左侧实时动手修改；每轮改动都支持撤回，对话记录自动保存在本地。</p>
         <div class="chat-suggests">
           <button type="button" class="chat-sug-btn" data-chat-q="fix_overlap">自动散开重叠文字与公式</button>
           <button type="button" class="chat-sug-btn" data-chat-q="fix_align">对齐选中元件并统一间距</button>
@@ -77,7 +182,7 @@ export function renderAiChatFeed() {
     return;
   }
 
-  host.innerHTML = _chatMsgs.map((m) => {
+  host.innerHTML = msgs.map((m) => {
     if (m.role === "user") {
       return `<div class="chat-msg is-user">
         ${m.target ? `<span class="chat-ctx-pill">${escAttr(m.target)}</span>` : ""}
@@ -152,6 +257,10 @@ export function renderAiDrawerMeta() {
   const memCount = (APP.memories?.project?.length || 0) + (APP.memories?.user_pref?.length || 0);
   const memEl = document.getElementById("settingsMemCount");
   if (memEl) memEl.textContent = `${memCount} 条`;
+  if (APP.aiDrawerOpen) {
+    renderAiChatFeed();
+    if (document.getElementById("aiDrawer")?.classList.contains("is-wide")) refreshWideFigureThumb();
+  }
 }
 
 export async function refreshAiContextPreview() {
@@ -280,6 +389,7 @@ export async function doExportFastPng() {
     dlBlob(blob, `${getCurFig()?.name || "fig"}_hd.png`);
     showToast("高清 PNG 已保存");
   } catch (err) {
+    void err;
     showToast("PNG 导出连接中断");
   }
 }
