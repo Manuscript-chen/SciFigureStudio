@@ -1,0 +1,14 @@
+# Runtime & browser profile caches
+.app_profile/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Personal runtime memory & test artifacts
+memory/*.json
+.tmp/
+qa_runs/
+*.log
+.DS_Store
+Thumbs.db

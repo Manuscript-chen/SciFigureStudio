@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""CLI Canvas Toolset for AI Agents (agy, gemini, claude, codex) to inspect and directly
+manipulate the live SciFigureStudio desktop canvas using WPS-isomorphic basic tools!
+
+Every call updates the running desktop window in real time and pushes an undoable checkpoint
+onto the user's Ctrl+Z stack. Zero external API keys required.
+
+Examples:
+  python studio_tools.py --server http://127.0.0.1:8788 inspect --fig fig_1
+  python studio_tools.py --server http://127.0.0.1:8788 apply --fig fig_1 --note "对齐并加折线箭" --ops '[...]'
+  python studio_tools.py --server http://127.0.0.1:8788 move --fig fig_1 --id f1_el_17 --dx 12 --dy -6
+  python studio_tools.py --server http://127.0.0.1:8788 align --fig fig_1 --mode distribute_v --ids f1_a f1_b f1_c
+  python studio_tools.py --server http://127.0.0.1:8788 add-connector --fig fig_1 --from f1_a --to f1_b --style elbow --dash 6,3
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import sys
+import urllib.error
+import urllib.request
+from typing import Any, Dict, List
+
+
+def _http_json(url: str, payload: Any = None, timeout: int = 30) -> Dict[str, Any]:
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json; charset=utf-8"} if data is not None else {},
+        method="POST" if data is not None else "GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        return {"ok": False, "http_status": exc.code, "error": body}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _resolve_fig(server: str, fig: str) -> str:
+    if fig:
+        return fig
+    st = _http_json(f"{server}/api/bootstrap")
+    figs = (st.get("payload") or {}).get("figures") or []
+    return st.get("activeFigId") or (figs[0]["id"] if figs else "")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="AI Basic Canvas Toolset for SciFigureStudio")
+    ap.add_argument("--server", default="http://127.0.0.1:8788", help="Running SciFigureStudio server URL")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_ins = sub.add_parser("inspect", help="Inspect scene graph, exact bboxes, AI tasks, and collision diagnostics")
+    p_ins.add_argument("--fig", default="", help="Figure ID (defaults to active figure)")
+
+    p_app = sub.add_parser("apply", help="Apply a batch of JSON canvas ops atomically (creates 1 Undo checkpoint)")
+    p_app.add_argument("--fig", default="")
+    p_app.add_argument("--note", default="AI 协助修改")
+    p_app.add_argument("--ops", default="", help="JSON array string of ops")
+    p_app.add_argument("--ops-file", default="", help="Path to JSON file containing ops array")
+
+    p_mv = sub.add_parser("move", help="Move an element by dx, dy")
+    p_mv.add_argument("--fig", default="")
+    p_mv.add_argument("--id", required=True)
+    p_mv.add_argument("--dx", type=float, default=0)
+    p_mv.add_argument("--dy", type=float, default=0)
+
+    p_al = sub.add_parser("align", help="Align or evenly distribute elements")
+    p_al.add_argument("--fig", default="")
+    p_al.add_argument("--mode", required=True, choices=["left", "hcenter", "right", "top", "vcenter", "bottom", "distribute_h", "distribute_v"])
+    p_al.add_argument("--ids", nargs="+", required=True)
+
+    p_tx = sub.add_parser("edit-text", help="Edit text content, halo, bold, or color")
+    p_tx.add_argument("--fig", default="")
+    p_tx.add_argument("--id", required=True)
+    p_tx.add_argument("--text", default=None)
+    p_tx.add_argument("--color", default=None)
+    p_tx.add_argument("--bold", action="store_true", default=None)
+    p_tx.add_argument("--white-halo", action="store_true", default=None)
+
+    p_cn = sub.add_parser("add-connector", help="Add straight/elbow/curved arrow connecting two elements or coords")
+    p_cn.add_argument("--fig", default="")
+    p_cn.add_argument("--from-id", dest="from_id", default="")
+    p_cn.add_argument("--to-id", dest="to_id", default="")
+    p_cn.add_argument("--x1", type=float, default=120)
+    p_cn.add_argument("--y1", type=float, default=120)
+    p_cn.add_argument("--x2", type=float, default=260)
+    p_cn.add_argument("--y2", type=float, default=180)
+    p_cn.add_argument("--style", default="elbow", choices=["straight", "elbow", "curved", "block_arrow", "double_chevron"])
+    p_cn.add_argument("--color", default="#2563eb")
+    p_cn.add_argument("--width", type=float, default=2.0)
+    p_cn.add_argument("--dash", default="none")
+    p_cn.add_argument("--start-marker", default="none")
+    p_cn.add_argument("--end-marker", default="arrow")
+
+    p_sh = sub.add_parser("add-shape", help="Add a scientific shape or wrap existing elements")
+    p_sh.add_argument("--fig", default="")
+    p_sh.add_argument("--shape", default="roundrect")
+    p_sh.add_argument("--x", type=float, default=140)
+    p_sh.add_argument("--y", type=float, default=120)
+    p_sh.add_argument("--w", type=float, default=140)
+    p_sh.add_argument("--h", type=float, default=64)
+    p_sh.add_argument("--wrap-ids", nargs="*", default=[])
+    p_sh.add_argument("--fill", default="#2563eb")
+    p_sh.add_argument("--stroke", default="#2563eb")
+    p_sh.add_argument("--dash", default="none")
+
+    p_fp = sub.add_parser("format-paint", help="Copy style from source element to target elements")
+    p_fp.add_argument("--fig", default="")
+    p_fp.add_argument("--source", required=True)
+    p_fp.add_argument("--targets", nargs="+", required=True)
+
+    p_sw = sub.add_parser("swap-asset", help="Swap an element with a manifest asset or local image file")
+    p_sw.add_argument("--fig", default="")
+    p_sw.add_argument("--id", required=True)
+    p_sw.add_argument("--asset-id", default="")
+    p_sw.add_argument("--asset-path", default="")
+    p_sw.add_argument("--name", default="")
+
+    p_rb = sub.add_parser("rollback", help="Roll back the last AI edit batch")
+    p_rb.add_argument("--fig", default="")
+
+    args = ap.parse_args()
+    srv = args.server.rstrip("/")
+    fig_id = _resolve_fig(srv, args.fig)
+
+    if args.cmd == "inspect":
+        res = _http_json(f"{srv}/api/inspect?fig={fig_id}")
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if "error" not in res else 1
+
+    ops: List[Dict[str, Any]] = []
+    note = "AI 调用画布工具"
+    if args.cmd == "apply":
+        note = args.note
+        if args.ops_file:
+            ops = json.loads(pathlib.Path(args.ops_file).read_text(encoding="utf-8"))
+        elif args.ops:
+            ops = json.loads(args.ops)
+    elif args.cmd == "move":
+        note = f"AI 移动 {args.id}"
+        ops = [{"op": "move", "id": args.id, "dx": args.dx, "dy": args.dy}]
+    elif args.cmd == "align":
+        note = f"AI 对齐分布 ({args.mode})"
+        ops = [{"op": "align_distribute", "mode": args.mode, "ids": args.ids}]
+    elif args.cmd == "edit-text":
+        note = f"AI 修改文字 {args.id}"
+        op: Dict[str, Any] = {"op": "edit_text", "id": args.id}
+        if args.text is not None:
+            op["text"] = args.text
+        if args.color is not None:
+            op["color"] = args.color
+        if args.bold is not None:
+            op["bold"] = args.bold
+        if args.white_halo is not None:
+            op["white_halo"] = args.white_halo
+        ops = [op]
+    elif args.cmd == "add-connector":
+        note = f"AI 添加{args.style}连线"
+        ops = [{
+            "op": "add_connector", "from_id": args.from_id, "to_id": args.to_id,
+            "x1": args.x1, "y1": args.y1, "x2": args.x2, "y2": args.y2,
+            "style": args.style, "color": args.color, "width": args.width,
+            "dash": args.dash, "start_marker": args.start_marker, "end_marker": args.end_marker,
+        }]
+    elif args.cmd == "add-shape":
+        note = f"AI 添加形状 {args.shape}"
+        ops = [{
+            "op": "add_shape", "shape": args.shape, "x": args.x, "y": args.y, "w": args.w, "h": args.h,
+            "wrap_ids": args.wrap_ids, "fill": args.fill, "stroke": args.stroke, "dash": args.dash,
+        }]
+    elif args.cmd == "format-paint":
+        note = f"AI 格式刷同步 {len(args.targets)} 项"
+        ops = [{"op": "format_paint", "source_id": args.source, "target_ids": args.targets}]
+    elif args.cmd == "swap-asset":
+        note = f"AI 替换素材 {args.id}"
+        ops = [{"op": "swap_asset", "id": args.id, "asset_id": args.asset_id, "asset_path": args.asset_path, "asset_name": args.name}]
+    elif args.cmd == "rollback":
+        note = "AI 回滚上一步"
+        ops = [{"op": "rollback"}]
+
+    res = _http_json(f"{srv}/api/ops", {"figId": fig_id, "actor": "ai", "note": note, "ops": ops})
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0 if res.get("ok") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
