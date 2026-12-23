@@ -538,6 +538,41 @@ class SceneStore:
             sc.setdefault("addedItems", []).append(item)
             return {"ok": True, "id": nid, "w": item["w"], "h": item["h"]}
 
+        if act == "add_chart":
+            from chart_renderer import render_chart_svg
+            nid = f"add_chart_{uuid.uuid4().hex[:7]}"
+            spec = {
+                "chartType": str(op.get("chart_type") or op.get("chartType") or "scatter"),
+                "title": str(op.get("title") or ""),
+                "xlabel": str(op.get("xlabel") or ""),
+                "ylabel": str(op.get("ylabel") or ""),
+                "palette": str(op.get("palette") or "npg"),
+                "csvData": str(op.get("csv_data") or op.get("csvData") or ""),
+                "width": float(op.get("w") or op.get("width") or 280),
+                "height": float(op.get("h") or op.get("height") or 195),
+                "cleanSpines": bool(op.get("clean_spines", True)),
+                "showGrid": bool(op.get("show_grid", True)),
+                "showLegend": bool(op.get("show_legend", True)),
+                "showSig": bool(op.get("show_sig", True)),
+                "transparent": bool(op.get("transparent", False)),
+            }
+            rendered = render_chart_svg(spec)
+            if not rendered.get("ok"):
+                return {"ok": False, "code": rendered.get("code", "ERR_CHART_DATA"), "error": rendered.get("error", "")}
+            item = {
+                "id": nid, "isAdded": True, "addType": "chart", "kind": "microplot",
+                "label": f"图表·{spec['title'] or spec['chartType']}",
+                "chartSpec": spec,
+                "svgMarkup": rendered["innerGroup"],
+                "origW": rendered["rawW"], "origH": rendered["rawH"],
+                "x": round(float(op.get("x", 200)), 1), "y": round(float(op.get("y", 130)), 1),
+                "w": rendered["width"], "h": rendered["height"],
+                "whiteBg": not spec["transparent"], "cardBorder": True,
+                "rotate": float(op.get("rotate", 0)), "zOffset": int(op.get("z_offset", 8)), "locked": False,
+            }
+            sc.setdefault("addedItems", []).append(item)
+            return {"ok": True, "id": nid, "w": item["w"], "h": item["h"]}
+
         if act == "add_shape":
             nid = f"add_shp_{uuid.uuid4().hex[:7]}"
             x, y, w, h = float(op.get("x", 160)), float(op.get("y", 140)), float(op.get("w", 140)), float(op.get("h", 70))

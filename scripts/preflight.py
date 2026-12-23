@@ -466,6 +466,17 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
             if st_mb != 400 or math_bad.get("code") != "ERR_MATH_SYNTAX":
                 errs.append(f"/api/math/render bad syntax not rejected cleanly: {st_mb} {math_bad}")
 
+            # Vector Scientific Charts (scatter, heatmap, radar + invalid CSV handling)
+            st_ch, ch_ok = _http_req(f"{srv_url}/api/chart/render", payload={
+                "chartType": "scatter", "title": "相关性", "palette": "okabe_ito",
+                "csvData": "x,y,g\n1,2,A\n2,3.9,A\n3,6.1,A\n1.5,1.2,B\n2.5,2.4,B",
+            })
+            if st_ch != 200 or not ch_ok.get("ok") or "<svg" in ch_ok.get("innerGroup", "") or "<path" not in ch_ok.get("innerGroup", ""):
+                errs.append(f"/api/chart/render scatter failed: {st_ch} {ch_ok.get('code')}")
+            st_cb, ch_bad = _http_req(f"{srv_url}/api/chart/render", payload={"chartType": "scatter", "csvData": ""})
+            if st_cb != 400 or ch_bad.get("code") != "ERR_CHART_DATA":
+                errs.append(f"/api/chart/render empty CSV not rejected cleanly: {st_cb} {ch_bad}")
+
             # 0.1s local quick fix API
             t_q0 = time.time()
             st_q, q_res = _http_req(f"{srv_url}/api/ai/quick", payload={"figId": fig_id, "action": "fix_halo", "selectedIds": []})
@@ -629,14 +640,14 @@ def _run_playwright_probes(
                 page.wait_for_timeout(180)
                 if btn_id == "btnShapeTool":
                     total_shapes = 0
-                    for g_id in ("basic", "flow", "sci3d", "callout"):
+                    for g_id in ("basic", "flow", "sci3d", "callout", "hardware", "science"):
                         page.click(f'.shape-tab[data-sgrp="{g_id}"]')
-                        page.wait_for_timeout(50)
+                        page.wait_for_timeout(45)
                         total_shapes += page.locator("#shapePickerGrid .pick-tile").count()
-                        if g_id == "sci3d" and screenshots_dir:
+                        if g_id == "hardware" and screenshots_dir:
                             page.screenshot(path=str(screenshots_dir / "desktop_1440_shape_open.png"))
-                    if total_shapes != 32:
-                        errs.append(f"Expected 32 shapes across 4 groups, got {total_shapes}")
+                    if total_shapes != 60:
+                        errs.append(f"Expected 60 shapes/icons across 6 groups, got {total_shapes}")
                 state = page.evaluate(f"""() => {{
                   const b = document.getElementById('{btn_id}');
                   const m = document.getElementById('{menu_id}');
@@ -663,6 +674,18 @@ def _run_playwright_probes(
             page.wait_for_timeout(150)
             if page.locator('#mainSvg [data-bid^="add_math_"]').count() < 1:
                 errs.append("Math formula was not inserted onto SVG canvas")
+
+            # Vector Scientific Chart Modal -> preview scatter -> insert onto canvas (verified in 600 DPI & PPTX exports!)
+            page.click("#btnChartTool")
+            page.wait_for_selector("#chartModal.open", timeout=5000)
+            page.wait_for_selector("#chartPreviewBox svg path", timeout=10000)
+            page.wait_for_timeout(200)
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_chart_modal.png"))
+            page.click("#btnChartConfirm")
+            page.wait_for_timeout(200)
+            if page.locator('#mainSvg [data-bid^="add_chart_"]').count() < 1:
+                errs.append("Scientific scatter chart was not inserted onto SVG canvas")
 
             # Right-click context menu (overlap layer picker + z-order + explode)
             comp_atom = page.locator("#mainSvg .svg-atom.kind-microplot, #mainSvg .svg-atom.kind-module").first
@@ -886,7 +909,7 @@ def _run_playwright_probes(
                 stageH: sr.height,
               };
             }""")
-            if not dock_chk["dockVis"] or dock_chk["btnCount"] != 6 or dock_chk["minH"] < 44 or dock_chk["dockRight"] > 390.5:
+            if not dock_chk["dockVis"] or dock_chk["btnCount"] != 7 or dock_chk["minH"] < 44 or dock_chk["dockRight"] > 390.5:
                 errs.append(f"Mobile touch dock failed checks: {dock_chk}")
             if dock_chk["stageH"] < 460:
                 errs.append(f"Mobile canvas stage too cramped with collapsed sheet: {dock_chk['stageH']}px")
@@ -924,9 +947,18 @@ def _run_playwright_probes(
             page_mob.keyboard.press("Escape")
             page_mob.wait_for_timeout(140)
 
-            # Mobile math formula modal
+            # Mobile math formula & scientific chart modals
             page_mob.click("#mBtnMath")
             page_mob.wait_for_selector("#mathModal.open", timeout=4000)
+            page_mob.keyboard.press("Escape")
+            page_mob.wait_for_timeout(140)
+
+            page_mob.click("#mBtnChart")
+            page_mob.wait_for_selector("#chartModal.open", timeout=4000)
+            page_mob.wait_for_selector("#chartPreviewBox svg path", timeout=10000)
+            page_mob.wait_for_timeout(180)
+            if screenshots_dir:
+                page_mob.screenshot(path=str(screenshots_dir / "mobile_390_chart_modal.png"))
             page_mob.keyboard.press("Escape")
             page_mob.wait_for_timeout(140)
 

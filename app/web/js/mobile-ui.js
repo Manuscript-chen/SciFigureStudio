@@ -1,5 +1,6 @@
 /* Mobile Companion PWA UI: Bottom Touch Dock, Collapsible Sheet, QR Pairing Modal & 6-Digit PIN Claim */
 
+import { openChartModal } from "/js/chart-modal.js";
 import { openContextMenu } from "/js/context-menu.js";
 import { openMathModal } from "/js/math-modal.js";
 import { APP, apiGet, apiPost, escAttr, findItem, getCurFig, humanError, showToast } from "/js/state.js";
@@ -81,9 +82,9 @@ export function updateMobileSelectionBar() {
     const it = findItem(APP.selectedIds[0], fig);
     const title = (it?.label || it?.text || APP.selectedIds[0]).slice(0, 14);
     sum.textContent = `${title}${APP.mobileSheetOpen ? " · 收起" : " · 调属性"}`;
-    const canEditText = Boolean(it && (it.kind === "text" || it.addType === "formula"));
+    const canEditText = Boolean(it && (it.kind === "text" || it.addType === "formula" || it.addType === "chart"));
     editBtn?.classList.toggle("is-hidden", !canEditText);
-    if (editBtn && it) editBtn.textContent = it.addType === "formula" ? "改公式" : "改字";
+    if (editBtn && it) editBtn.textContent = it.addType === "formula" ? "改公式" : (it.addType === "chart" ? "改图表" : "改字");
   } else {
     sum.textContent = `已选 ${APP.selectedIds.length} 项${APP.mobileSheetOpen ? " · 收起" : " · 调属性"}`;
     editBtn?.classList.add("is-hidden");
@@ -212,6 +213,11 @@ export function initMobileUI() {
     openMathModal(null);
   });
 
+  document.getElementById("mBtnChart")?.addEventListener("click", () => {
+    _cb.closeAllPopovers();
+    openChartModal(null);
+  });
+
   document.getElementById("mBtnSheet")?.addEventListener("click", () => {
     _cb.closeAllPopovers();
     setMobileSheetOpen(!APP.mobileSheetOpen);
@@ -236,6 +242,7 @@ export function initMobileUI() {
     const it = findItem(APP.selectedIds[0]);
     if (!it) return;
     if (it.addType === "formula") openMathModal(it);
+    else if (it.addType === "chart") openChartModal(it);
     else if (it.kind === "text") _cb.openInlineTextEditor(it);
   });
 

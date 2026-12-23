@@ -1,6 +1,7 @@
 /* Left WPS Inspector Sidebar: Zero Text Wall, Universal Z-Order, Explode Button, Formula Panel & Hierarchical Layers */
 
 import { CANVAS_STYLES, CONNECTOR_STYLES, DASH_OPTIONS, FONT_FAMILIES, GLOBAL_PALETTES, MARKER_OPTIONS, PLATE_STYLES, SHAPES_CATALOG, SWATCHES } from "/js/catalogs.js";
+import { insertAutoSubfigBadge, openChartModal } from "/js/chart-modal.js";
 import { openMathModal } from "/js/math-modal.js";
 import { APP, bindImeGuard, commitChange, escAttr, findGroupOf, findItem, getAllItems, getBc, getCurFig, getScene, isLocked, pushHistory, showToast } from "/js/state.js";
 import { renderCanvas } from "/js/svg-render.js";
@@ -24,12 +25,7 @@ function renderCustomColorRow(col, fallback) {
 }
 
 function renderZRow() {
-  return `<div class="grid-4">
-    <button type="button" class="btn-sm" data-z="front">置顶</button>
-    <button type="button" class="btn-sm" data-z="up">上移</button>
-    <button type="button" class="btn-sm" data-z="down">下移</button>
-    <button type="button" class="btn-sm" data-z="back">置底</button>
-  </div>`;
+  return `<div class="grid-4"><button type="button" class="btn-sm" data-z="front">置顶</button><button type="button" class="btn-sm" data-z="up">上移</button><button type="button" class="btn-sm" data-z="down">下移</button><button type="button" class="btn-sm" data-z="back">置底</button></div>`;
 }
 
 export function renderSidebar() {
@@ -48,9 +44,17 @@ export function renderSidebar() {
 function renderPropsTab(body, fig) {
   const sc = getScene(fig.id);
 
-  // 1. Nothing selected -> Clean Paper + Palette only (zero instructional text wall!)
+  // 1. Nothing selected -> Quick Scientific Insert + Paper + Palette (zero text wall!)
   if (!APP.selectedIds.length) {
     body.innerHTML = `
+      <div class="sec">
+        <div class="sec-hd"><span>快速插入科研构件</span></div>
+        <div class="row">
+          <button type="button" class="btn-sm" id="btnQuickChart" style="flex:1;">+ 数据图表</button>
+          <button type="button" class="btn-sm" id="btnQuickFormula" style="flex:1;">+ 公式</button>
+          <button type="button" class="btn-sm" id="btnQuickSubfig" style="flex:1;">+ 标号 (a)</button>
+        </div>
+      </div>
       <div class="sec">
         <div class="sec-hd"><span>纸底与边框</span></div>
         <div class="style-grid">${CANVAS_STYLES.map((c) => `<button type="button" class="st-card ${sc.canvasBgId === c.id ? "active" : ""}" data-cbg="${c.id}"><div class="st-thumb">${c.thumb}</div><div class="st-name">${c.name}</div></button>`).join("")}</div>
@@ -59,6 +63,9 @@ function renderPropsTab(body, fig) {
         <div class="sec-hd"><span>学术配色</span></div>
         <div class="style-grid">${GLOBAL_PALETTES.map((p) => `<button type="button" class="st-card ${sc.paletteId === p.id ? "active" : ""}" data-pal="${p.id}"><div class="st-thumb"><svg viewBox="0 0 80 34"><rect x="4" y="5" width="21" height="24" rx="3" fill="${p.dots[0]}"/><rect x="30" y="5" width="21" height="24" rx="3" fill="${p.dots[1]}"/><rect x="56" y="5" width="20" height="24" rx="3" fill="${p.dots[2]}"/></svg></div><div class="st-name">${p.name}</div></button>`).join("")}</div>
       </div>`;
+    document.getElementById("btnQuickChart").onclick = () => openChartModal(null);
+    document.getElementById("btnQuickFormula").onclick = () => openMathModal(null);
+    document.getElementById("btnQuickSubfig").onclick = () => insertAutoSubfigBadge();
     body.querySelectorAll("[data-cbg]").forEach((el) => el.onclick = () => { pushHistory(); sc.canvasBgId = el.dataset.cbg; commitChange(); });
     body.querySelectorAll("[data-pal]").forEach((el) => el.onclick = () => { pushHistory(); sc.paletteId = el.dataset.pal; commitChange(); });
     return;
@@ -166,6 +173,18 @@ function renderPropsTab(body, fig) {
     bindZRow(body);
     document.getElementById("pEditFormula").onclick = () => openMathModal(it);
     document.getElementById("pFormulaBg").onclick = () => { pushHistory(); it.whiteBg = it.whiteBg === false; commitChange(); };
+    document.getElementById("pDup").onclick = () => duplicateSelected(true);
+    document.getElementById("pDel").onclick = deleteSelected;
+    return;
+  }
+
+  // --- C0b: PURE-VECTOR SCIENTIFIC DATA CHART ---
+  if (it.addType === "chart") {
+    body.innerHTML = hdr + `<div class="sec"><div class="sec-hd"><span>科研数据图表</span><span class="sec-sub">双击画布改数据</span></div><button type="button" class="btn-sm active" id="pEditChart" style="width:100%;">编辑图表数据与配色</button><div class="row"><button type="button" class="btn-sm ${it.whiteBg !== false ? "active" : ""}" id="pChartBg" style="flex:1;">白底卡片</button><button type="button" class="btn-sm ${it.cardBorder !== false ? "active" : ""}" id="pChartBorder" style="flex:1;">细边框</button></div>${renderZRow()}<div class="row"><button type="button" class="btn-sm" id="pDup" style="flex:1;">复制</button><button type="button" class="btn-sm danger" id="pDel" style="flex:1;">删除</button></div></div>`;
+    bindHdrActions(fig, it); bindZRow(body);
+    document.getElementById("pEditChart").onclick = () => openChartModal(it);
+    document.getElementById("pChartBg").onclick = () => { pushHistory(); it.whiteBg = it.whiteBg === false; commitChange(); };
+    document.getElementById("pChartBorder").onclick = () => { pushHistory(); it.cardBorder = it.cardBorder === false; commitChange(); };
     document.getElementById("pDup").onclick = () => duplicateSelected(true);
     document.getElementById("pDel").onclick = deleteSelected;
     return;

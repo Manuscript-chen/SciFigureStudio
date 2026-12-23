@@ -18,6 +18,7 @@ import {
   setAiBusyUi,
   toggleAiDrawer,
 } from "/js/ai-copilot.js";
+import { closeChartModal, initChartModal, isChartModalOpen, openChartModal } from "/js/chart-modal.js";
 import { CONNECTOR_STYLES, SHAPE_GROUPS } from "/js/catalogs.js";
 import { closeContextMenu, isContextMenuOpen, registerContextMenuCallbacks, updateFloatBar } from "/js/context-menu.js";
 import { registerInspectorCallbacks, renderSidebar } from "/js/inspector.js";
@@ -192,6 +193,7 @@ function initUI() {
   initMotionScale();
   renderShapePicker();
   initMathModal();
+  initChartModal();
 
   document.getElementById("connPickerGrid").innerHTML = CONNECTOR_STYLES.map((c) => `<button type="button" class="pick-tile ${APP.activeConn === c.id ? "active" : ""}" data-pick-conn="${c.id}">${c.icon}<span>${c.name}</span></button>`).join("");
   document.querySelectorAll("[data-pick-conn]").forEach((b) => b.onclick = () => {
@@ -213,6 +215,7 @@ function initUI() {
   document.getElementById("btnExportMenu").onclick = (e) => { e.stopPropagation(); togglePopover("exportMenu", "btnExportMenu"); };
   document.getElementById("btnHelpPop").onclick = (e) => { e.stopPropagation(); togglePopover("helpMenu", "btnHelpPop"); };
   document.getElementById("btnMathTool").onclick = () => { closeAllPopovers(); openMathModal(null); };
+  document.getElementById("btnChartTool").onclick = () => { closeAllPopovers(); openChartModal(null); };
 
   document.querySelectorAll("[data-tool]").forEach((b) => b.onclick = () => { closeAllPopovers(); setTool(b.dataset.tool); });
 
@@ -338,6 +341,7 @@ function initUI() {
     if (e.key === "Escape") {
       if (isInlineEditorOpen()) { closeInlineTextEditor(false); return; }
       if (isMathModalOpen()) { closeMathModal(); return; }
+      if (isChartModalOpen()) { closeChartModal(); return; }
       if (isPairModalOpen()) { closePairModal(); return; }
       if (isReviewModalOpen()) { closeLearningReviewModal(); return; }
       if (isContextMenuOpen()) { closeContextMenu(); return; }
@@ -383,6 +387,7 @@ function initUI() {
     else if (k === "r") setTool("shape");
     else if (k === "t") setTool("text");
     else if (k === "f") openMathModal(null);
+    else if (k === "c") openChartModal(null);
     else if (k === "a") setTool("connector");
     else if (k === "m") setTool("ai_region");
   });

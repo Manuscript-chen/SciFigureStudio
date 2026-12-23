@@ -1,5 +1,6 @@
 /* Pure SVG Geometry Generators for 32 Scientific Shapes, Arrow Markers, Semantic Slot Matcher & White-Key */
 
+import { isSciSpecialShape, renderSciSpecialMarkup } from "/js/svg-icons.js";
 import { APP, hexRgba } from "/js/state.js";
 
 export function ensureMarker(svgRoot, type, color, isStart) {
@@ -41,6 +42,9 @@ export function renderShapeMarkup(svgRoot, item) {
   const op = fillOpacity ?? 0.14;
   const dash = strokeDash && strokeDash !== "none" ? `stroke-dasharray="${strokeDash}"` : "";
   const sw = strokeWidth ?? 1.6;
+  if (isSciSpecialShape(shapeType)) {
+    return renderSciSpecialMarkup(shapeType, x, y, w, h, fCol, op, sCol, sw);
+  }
   let fillAttr = op <= 0.005 ? "none" : hexRgba(fCol, op);
 
   if (gradient && op > 0.01) {

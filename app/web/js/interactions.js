@@ -1,6 +1,7 @@
 /* Canvas Pointer Interactions: Snap Guides, Overlap Alt-Click Cycle, Right-Click Menu, Drag, Resize & IME Editor */
 
 import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
+import { openChartModal } from "/js/chart-modal.js";
 import { closeContextMenu, openContextMenu, updateFloatBar } from "/js/context-menu.js";
 import { openMathModal } from "/js/math-modal.js";
 import { checkTouchDoubleTap, isMultiTouchActive } from "/js/touch-gestures.js";
@@ -108,6 +109,7 @@ export function bindElementEvents(g, item) {
     if (isLocked(item.id)) return;
     if (item.kind === "text") { e.stopPropagation(); openInlineTextEditor(item); }
     else if (item.addType === "formula") { e.stopPropagation(); openMathModal(item); }
+    else if (item.addType === "chart") { e.stopPropagation(); openChartModal(item); }
   });
 
   g.addEventListener("pointerdown", (e) => {
@@ -282,14 +284,11 @@ export function startCornerResize(e, id, corner) {
       target.x = Math.round(x0); target.y = Math.round(y0);
       target.w = Math.round(x1 - x0); target.h = Math.round(y1 - y0);
       renderCanvas();
-    } else if (it.addType === "formula") {
+    } else if (it.addType === "formula" || it.addType === "chart") {
       const ratio = Math.max(0.4, Math.min(3.0, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
-      const nw = Math.round(orig.w * ratio * 10) / 10;
-      const nh = Math.round(orig.h * ratio * 10) / 10;
-      it.x = Math.round((cx - nw / 2) * 10) / 10;
-      it.y = Math.round((cy - nh / 2) * 10) / 10;
-      it.w = nw; it.h = nh;
-      renderCanvas();
+      const nw = Math.round(orig.w * ratio * 10) / 10, nh = Math.round(orig.h * ratio * 10) / 10;
+      it.x = Math.round((cx - nw / 2) * 10) / 10; it.y = Math.round((cy - nh / 2) * 10) / 10;
+      it.w = nw; it.h = nh; renderCanvas();
     } else if (it.addType === "raw_svg") {
       const ratio = Math.max(0.35, Math.min(2.8, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
       it.scale = Math.round(origSc * ratio * 100) / 100;

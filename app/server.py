@@ -30,6 +30,7 @@ APP_DIR = pathlib.Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
 sys.path.insert(0, str(APP_DIR))
 
+from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
 from mobile_pairing import MobilePairingManager, render_qr_terminal
 from publisher import export_fast_png_bytes, export_native_pptx, export_publication_png
@@ -539,6 +540,10 @@ def make_handler(rt: AppRuntime):
                     color=str(body.get("color", "#0f172a")),
                     font_size=float(body.get("fontSize", 16.0) or 16.0),
                 )
+                return self._send_json(res, 200 if res.get("ok") else 400)
+
+            if path == "/api/chart/render":
+                res = render_chart_svg(body)
                 return self._send_json(res, 200 if res.get("ok") else 400)
 
             if path == "/api/export/fast_png":

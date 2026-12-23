@@ -68,6 +68,11 @@
         <span class="tb-hide-m">公式</span>
       </button>
 
+      <button class="tb-btn tb-hide-m" id="btnChartTool" type="button" aria-label="插入科研图表">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5v11h11"/><circle cx="6" cy="9.5" r="1.2"/><circle cx="9.2" cy="7.2" r="1.2"/><circle cx="12.2" cy="4.8" r="1.2"/></svg>
+        <span class="tb-hide-m">图表</span>
+      </button>
+
       <!-- Connector Popover (trigger hidden on mobile; panel reused by bottom dock) -->
       <div class="pop-wrap">
         <button class="tb-btn tb-hide-m" id="btnConnTool" data-tool-group="connector" type="button" aria-expanded="false" aria-controls="connMenu" aria-label="连线与箭头">
@@ -261,7 +266,7 @@
           <div class="help-row"><span>Alt + 拖动</span><b>快速克隆</b></div>
           <div class="help-row"><span>Ctrl + G</span><b>成组 / Shift 解组</b></div>
           <div class="help-row"><span>双击文字/公式</span><b>原位直接编辑</b></div>
-          <div class="help-row"><span>V / R / T / F / A</span><b>选择 / 形状 / 文字 / 公式 / 箭头</b></div>
+          <div class="help-row"><span>V / R / T / F / C / A</span><b>选择 / 形状 / 文字 / 公式 / 图表 / 箭头</b></div>
         </div>
       </div>
       <button type="button" class="sb-toggle" id="btnCopyLan">手机扫码配对</button>
@@ -278,6 +283,10 @@
     <button type="button" class="dock-btn" id="mBtnShape" data-mtool-group="shape">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="7.5" height="6.5" rx="1.5"/><circle cx="11.2" cy="10.8" r="3.2"/></svg>
       <span>形状</span>
+    </button>
+    <button type="button" class="dock-btn" id="mBtnChart">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5v11h11"/><circle cx="6" cy="9.5" r="1.2"/><circle cx="9.2" cy="7.2" r="1.2"/><circle cx="12.2" cy="4.8" r="1.2"/></svg>
+      <span>图表</span>
     </button>
     <button type="button" class="dock-btn" data-mtool="text">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10M8 3.5v9M5.5 12.5h5"/></svg>
@@ -332,6 +341,60 @@
       <div class="tb-zone">
         <button type="button" class="btn-sm" id="btnMathCancel">取消</button>
         <button type="button" class="tb-btn primary" id="btnMathConfirm">插入画布</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Offline Pure-Vector Scientific Chart Modal (10 Journal Chart Types) -->
+<div class="modal-mask" id="chartModal" role="dialog" aria-modal="true" aria-labelledby="chartModalTitle" aria-hidden="true">
+  <div class="modal modal-chart">
+    <div class="modal-hd">
+      <strong id="chartModalTitle">插入纯矢量科研数据图表</strong>
+      <button class="tb-btn tb-icon-only" id="btnCloseChart" type="button" title="关闭" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-bd">
+      <div class="chart-type-bar" id="chartTypeBar"></div>
+      <div class="chart-split">
+        <div class="chart-form">
+          <div class="row">
+            <input type="text" class="in-text" id="chartTitleInp" placeholder="图标题（可留空）" aria-label="图标题" />
+            <select class="in-sel" id="chartPaletteSel" style="width:142px;flex-shrink:0;" aria-label="学术配色">
+              <option value="npg">Nature / NPG</option>
+              <option value="okabe_ito">Okabe-Ito 色盲友好</option>
+              <option value="ieee">IEEE 期刊蓝青</option>
+              <option value="science">Science / AAAS</option>
+              <option value="viridis">Viridis 感知均匀</option>
+            </select>
+          </div>
+          <div class="row">
+            <input type="text" class="in-text" id="chartXInp" placeholder="X 轴标签" aria-label="X 轴标签" />
+            <input type="text" class="in-text" id="chartYInp" placeholder="Y 轴标签" aria-label="Y 轴标签" />
+          </div>
+          <div class="row">
+            <span class="sec-sub">尺寸</span>
+            <input type="number" class="in-num" id="chartWidthInp" value="290" min="180" max="600" style="width:68px;" aria-label="图表宽" />
+            <span class="sec-sub">×</span>
+            <input type="number" class="in-num" id="chartHeightInp" value="200" min="130" max="460" style="width:68px;" aria-label="图表高" />
+            <button type="button" class="btn-sm btn-xs" id="btnChartResetData" style="margin-left:auto;">重置示例</button>
+          </div>
+          <div class="chart-checks">
+            <label><input type="checkbox" id="chartChkSpines" checked /> 去顶右框</label>
+            <label><input type="checkbox" id="chartChkGrid" checked /> 网格线</label>
+            <label><input type="checkbox" id="chartChkLegend" checked /> 图例</label>
+            <label><input type="checkbox" id="chartChkSig" checked /> 拟合/显著性</label>
+            <label><input type="checkbox" id="chartChkTrans" /> 透明底</label>
+          </div>
+          <textarea class="in-area chart-csv" id="chartCsvInp" placeholder="粘贴 CSV 或直接从 Excel 复制粘贴数据..."></textarea>
+        </div>
+        <div class="chart-preview-box" id="chartPreviewBox"></div>
+      </div>
+    </div>
+    <div class="modal-ft">
+      <span class="sec-sub">纯矢量 SVG 路径 · 支持 Excel 粘贴 · 600 DPI 与 PPTX 高清</span>
+      <div class="tb-zone">
+        <button type="button" class="btn-sm" id="btnChartCancel">取消</button>
+        <button type="button" class="tb-btn primary" id="btnChartConfirm">插入画布</button>
       </div>
     </div>
   </div>

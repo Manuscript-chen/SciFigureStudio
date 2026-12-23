@@ -1,5 +1,6 @@
 /* Mobile Touch Gestures: Two-Finger Pinch-to-Zoom & Pan, 450ms Long-Press Overlap Menu, Touch Double-Tap */
 
+import { openChartModal } from "/js/chart-modal.js";
 import { closeContextMenu, openContextMenu, updateFloatBar } from "/js/context-menu.js";
 import { openMathModal } from "/js/math-modal.js";
 import { APP, isLocked } from "/js/state.js";
@@ -52,6 +53,10 @@ export function checkTouchDoubleTap(e, item) {
   }
   if (item.addType === "formula") {
     openMathModal(item);
+    return true;
+  }
+  if (item.addType === "chart") {
+    openChartModal(item);
     return true;
   }
   return false;
