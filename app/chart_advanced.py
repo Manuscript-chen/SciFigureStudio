@@ -150,26 +150,26 @@ def _draw_marginal_scatter(fig: Any, headers: List[str], rows: List[List[str]], 
             se = rmse * np.sqrt(1.0 / len(xs) + (xl - xs.mean()) ** 2 / (np.sum((xs - xs.mean()) ** 2) + 1e-9))
             ax.fill_between(xl, yl - 1.96 * se, yl + 1.96 * se, color=col, alpha=0.14, lw=0, zorder=2)
             ax.plot(xl, yl, color=col, lw=1.6, zorder=5)
-            stat_lines.append((col, f"{gname}: y={k:.2f}x+{b:.2f} | R²={r2:.3f}, RMSE={rmse:.2f}"))
+            stat_lines.append((col, f"{gname}: y={k:.2f}x+{b:.2f}, R²={r2:.3f}"))
 
     ax.set_xlim(xg[0], xg[-1])
     ax.set_ylim(yg[0], yg[-1])
     if opts["showSig"] and stat_lines:
         for si, (col, txt) in enumerate(stat_lines[:2]):
-            y_pos = 0.96 - si * 0.13
-            ax.text(0.03, y_pos, txt, transform=ax.transAxes, fontsize=max(6.4, fs - 2.1),
+            y_pos = 0.96 - si * 0.135
+            ax.text(0.03, y_pos, txt, transform=ax.transAxes, fontsize=max(5.8, fs - 2.6),
                     color=col, fontweight="bold", va="top",
-                    bbox={"boxstyle": "round,pad=0.22", "facecolor": "#ffffff", "edgecolor": col, "alpha": 0.88, "lw": 0.7})
+                    bbox={"boxstyle": "round,pad=0.2", "facecolor": "#ffffff", "edgecolor": col, "alpha": 0.9, "lw": 0.7})
     if opts["showLegend"] and len(groups) > 1:
         ax.legend(frameon=True, facecolor="#ffffff", edgecolor="#e2e8f0", framealpha=0.92,
-                  fontsize=max(6.6, fs - 1.7), loc="lower right")
+                  fontsize=max(6.4, fs - 1.9), loc="lower right")
     _clean_ax(ax, fs, clean_spines=False, grid_axis="both", show_grid=opts["showGrid"])
     ax.set_xlabel(opts["xlabel"] or headers[0], fontsize=fs - 0.5, fontweight="medium", color="#1e293b")
     ax.set_ylabel(opts["ylabel"] or headers[1], fontsize=fs - 0.5, fontweight="medium", color="#1e293b")
 
     for ma, keep in ((ax_tx, "bottom"), (ax_ry, "left")):
-        ma.set_xticks([])
-        ma.set_yticks([])
+        ma.tick_params(axis="both", which="both", bottom=False, top=False, left=False, right=False,
+                       labelbottom=False, labeltop=False, labelleft=False, labelright=False)
         for name, sp in ma.spines.items():
             sp.set_visible(name == keep)
             sp.set_color("#94a3b8")
@@ -252,8 +252,8 @@ def _draw_pcoa_ellipse(fig: Any, headers: List[str], rows: List[List[str]], colo
     ax.set_xlabel(opts["xlabel"] or headers[0], fontsize=fs - 0.5, color="#1e293b")
     ax.set_ylabel(opts["ylabel"] or headers[1], fontsize=fs - 0.5, color="#1e293b")
     for ma, keep in ((ax_tx, "bottom"), (ax_ry, "left")):
-        ma.set_xticks([])
-        ma.set_yticks([])
+        ma.tick_params(axis="both", which="both", bottom=False, top=False, left=False, right=False,
+                       labelbottom=False, labeltop=False, labelleft=False, labelright=False)
         for name, sp in ma.spines.items():
             sp.set_visible(name == keep)
             sp.set_color("#94a3b8")
@@ -600,319 +600,8 @@ def _draw_chord_network(fig: Any, headers: List[str], rows: List[List[str]], col
         ax.set_title(opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827", pad=6)
 
 
-def _draw_taylor(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap: str, opts: Dict[str, Any]) -> None:
-    """ModelViz 08_PRD_006 style: Publication Taylor Diagram (Std Dev + Correlation + Centered RMSD contours)."""
-    fs = opts["fontSize"]
-    ax = fig.add_subplot(111)
-    ax.patch.set_alpha(0.0 if opts["transparent"] else 1.0)
-    if not opts["transparent"]:
-        ax.patch.set_facecolor("#ffffff")
-
-    models = [(r[0], _to_f(r[1]), float(np.clip(_to_f(r[2]), 0.0, 1.0))) for r in rows]
-    obs_idx = next((i for i, (m, _, r) in enumerate(models) if "观测" in m or "obs" in m.lower() or abs(r - 1.0) < 1e-4), 0)
-    obs_name, obs_sd, _ = models[obs_idx]
-    max_sd = max(sd for _, sd, _ in models) * 1.24
-    # Nice rounded radius ceiling
-    step = 10 ** math.floor(math.log10(max_sd / 4.0))
-    rmax = math.ceil(max_sd / step) * step
-
-    th = np.linspace(0, math.pi / 2, 160)
-    # Concentric Std Dev arcs
-    sd_ticks = np.linspace(0, rmax, 5)[1:]
-    for rv in sd_ticks:
-        ls = "-" if abs(rv - rmax) < 1e-6 else "--"
-        col = "#94a3b8" if ls == "-" else "#cbd5e1"
-        ax.plot(rv * np.cos(th), rv * np.sin(th), color=col, lw=1.05 if ls == "-" else 0.75, ls=ls, zorder=1)
-
-    # Radial correlation rays
-    corr_ticks = [0.0, 0.2, 0.4, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99]
-    for cv in corr_ticks:
-        ang = math.acos(cv)
-        ax.plot([0, rmax * math.cos(ang)], [0, rmax * math.sin(ang)], color="#e2e8f0", lw=0.7, zorder=1)
-        lx, ly = (rmax * 1.055) * math.cos(ang), (rmax * 1.055) * math.sin(ang)
-        ax.text(lx, ly, f"{cv:g}", ha="center", va="center", fontsize=max(6.4, fs - 1.9), color="#475569")
-    ax.text(rmax * 0.78, rmax * 0.78, "相关系数 (r)", rotation=-45, ha="center", va="center",
-            fontsize=max(7.2, fs - 1.0), fontweight="bold", color="#334155")
-
-    # Concentric Centered RMSD arcs around Observation (obs_sd, 0), clipped inside quarter-circle
-    rmsd_step = rmax * 0.25
-    for k in range(1, 5):
-        rr = k * rmsd_step
-        phi = np.linspace(0, math.pi, 180)
-        rx = obs_sd + rr * np.cos(phi)
-        ry = rr * np.sin(phi)
-        mask = (rx >= 0) & (ry >= 0) & (rx * rx + ry * ry <= rmax * rmax * 0.998)
-        if np.any(mask):
-            ax.plot(rx[mask], ry[mask], color="#94a3b8", lw=0.8, ls=":", zorder=2)
-            idxs = np.where(mask)[0]
-            mid = idxs[len(idxs) // 2]
-            ax.text(rx[mid], ry[mid], f"{rr:.1f}", fontsize=max(6.0, fs - 2.3), color="#64748b",
-                    ha="center", va="bottom", bbox={"facecolor": "#ffffff", "edgecolor": "none", "pad": 0.4, "alpha": 0.75})
-
-    # Observation reference star
-    ax.scatter([obs_sd], [0], s=110, marker="*", color="#111827", edgecolors="#ffffff", linewidths=0.6, label=obs_name, zorder=8, clip_on=False)
-
-    # Candidate model points
-    mk_list = ["o", "s", "^", "D", "P", "v"]
-    ci = 0
-    for i, (mname, sd, r) in enumerate(models):
-        if i == obs_idx:
-            continue
-        ang = math.acos(r)
-        px, py = sd * math.cos(ang), sd * math.sin(ang)
-        col = colors[ci % len(colors)]
-        ax.scatter([px], [py], s=58, marker=mk_list[ci % len(mk_list)], color=col,
-                   edgecolors="#ffffff", linewidths=0.8, label=mname, zorder=7)
-        ci += 1
-
-    ax.set_xlim(0, rmax * 1.12)
-    ax.set_ylim(0, rmax * 1.12)
-    ax.set_xticks([0, *sd_ticks])
-    ax.set_yticks([0, *sd_ticks])
-    ax.set_aspect("equal")
-    _clean_ax(ax, fs, clean_spines=True, grid_axis="both", show_grid=False)
-    ax.set_xlabel(opts["xlabel"] or "标准差 (SD)", fontsize=fs - 0.6, color="#1e293b")
-    ax.set_ylabel(opts["ylabel"] or "标准差 (SD)", fontsize=fs - 0.6, color="#1e293b")
-    if opts["showLegend"]:
-        ax.legend(frameon=True, facecolor="#ffffff", edgecolor="#e2e8f0", framealpha=0.94,
-                  fontsize=max(6.4, fs - 1.9), loc="upper right")
-    if opts["title"]:
-        ax.set_title(opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827", pad=8)
-
-
-def _draw_circular_bar(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap: str, opts: Dict[str, Any]) -> None:
-    """ModelViz 02_CMP_001 style: Concentric 270-degree circular bar comparison with outer scale ring."""
-    fs = opts["fontSize"]
-    ax = fig.add_subplot(111, projection="polar")
-    ax.patch.set_alpha(0.0 if opts["transparent"] else 1.0)
-    if not opts["transparent"]:
-        ax.patch.set_facecolor("#ffffff")
-
-    labels = [r[0] for r in rows]
-    vals = np.array([_to_f(r[1]) for r in rows], dtype=float)
-    n = len(labels)
-    vmax = float(vals.max()) * 1.12 or 1.0
-    max_ang = 1.5 * math.pi  # 270 deg sweep
-
-    ax.set_theta_zero_location("N")
-    ax.set_theta_direction(-1)
-    r_inner = 3.2
-    bar_h = 0.72
-    r_step = 0.96
-
-    for i in range(n):
-        r = r_inner + i * r_step
-        ang = (float(vals[i]) / vmax) * max_ang
-        col = colors[(n - 1 - i) % len(colors)]
-        # Background subtle track
-        ax.barh(r, max_ang, left=0, height=bar_h, color="#f1f5f9", edgecolor="none", zorder=1)
-        ax.barh(r, ang, left=0, height=bar_h, color=col, edgecolor="#ffffff", linewidth=0.8, alpha=0.92, zorder=3)
-        # Category label tucked cleanly left of 12 o'clock
-        ax.text(-0.07, r, labels[i], ha="right", va="center", fontsize=max(6.6, fs - 1.6), fontweight="bold", color="#1e293b", zorder=5)
-        # Value label right at end of arc
-        ax.text(ang + 0.06, r, f"{vals[i]:g}", ha="left", va="center", fontsize=max(6.2, fs - 2.0), fontweight="bold", color=col, zorder=5)
-
-    r_outer = r_inner + n * r_step + 0.35
-    th_arc = np.linspace(0, max_ang, 120)
-    ax.plot(th_arc, np.full_like(th_arc, r_outer), color="#94a3b8", lw=0.85, zorder=2)
-    for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
-        t_ang = frac * max_ang
-        ax.plot([t_ang, t_ang], [r_outer - 0.18, r_outer + 0.14], color="#64748b", lw=0.75)
-        ax.text(t_ang, r_outer + 0.75, f"{vmax * frac:.0f}", ha="center", va="center",
-                fontsize=max(6.2, fs - 2.1), color="#64748b")
-
-    ax.set_ylim(0, r_outer + 1.45)
-    ax.axis("off")
-    if opts["title"]:
-        ax.set_title(opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827", pad=8)
-
-
-def _draw_ternary(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap: str, opts: Dict[str, Any]) -> None:
-    """ModelViz 02_CMP_002 style: Equilateral ternary composition scatter plot with 20% grids & colorbar."""
-    import matplotlib.pyplot as plt
-
-    fs = opts["fontSize"]
-    ax = fig.add_subplot(111)
-    ax.patch.set_alpha(0.0 if opts["transparent"] else 1.0)
-    if not opts["transparent"]:
-        ax.patch.set_facecolor("#ffffff")
-
-    h3 = math.sqrt(3.0) / 2.0
-    def to_xy(a: float, b: float, c: float) -> Tuple[float, float]:
-        s = (a + b + c) or 1.0
-        an, bn, cn = a / s, b / s, c / s
-        return (0.5 * an + bn, h3 * an)
-
-    # Outer triangle & 20% internal dashed gridlines
-    tri_x, tri_y = [0.0, 1.0, 0.5, 0.0], [0.0, 0.0, h3, 0.0]
-    ax.fill(tri_x, tri_y, color="#f8fafc", zorder=0)
-    for k in range(1, 5):
-        f = k * 0.2
-        p1, p2 = to_xy(f, 1 - f, 0), to_xy(f, 0, 1 - f)
-        ax.plot([p1[0], p2[0]], [p1[1], p2[1]], color="#cbd5e1", lw=0.65, ls="--", zorder=1)
-        p3, p4 = to_xy(0, f, 1 - f), to_xy(1 - f, f, 0)
-        ax.plot([p3[0], p4[0]], [p3[1], p4[1]], color="#cbd5e1", lw=0.65, ls="--", zorder=1)
-        p5, p6 = to_xy(0, 1 - f, f), to_xy(1 - f, 0, f)
-        ax.plot([p5[0], p6[0]], [p5[1], p6[1]], color="#cbd5e1", lw=0.65, ls="--", zorder=1)
-        # Edge ticks
-        ax.text(p2[0] - 0.035, p2[1], f"{int(f * 100)}", ha="right", va="center", fontsize=max(6.0, fs - 2.3), color="#64748b")
-        ax.text(p3[0], -0.042, f"{int(f * 100)}", ha="center", va="top", fontsize=max(6.0, fs - 2.3), color="#64748b")
-        ax.text(p1[0] + 0.035, p1[1], f"{int((1 - f) * 100)}", ha="left", va="center", fontsize=max(6.0, fs - 2.3), color="#64748b")
-    ax.plot(tri_x, tri_y, color="#475569", lw=1.1, zorder=2)
-
-    # Data points
-    pts_x, pts_y, vals = [], [], []
-    for r in rows:
-        a, b, c = _to_f(r[0]), _to_f(r[1]), _to_f(r[2])
-        v = _to_f(r[3]) if len(r) > 3 and r[3] != "" else a
-        px, py = to_xy(a, b, c)
-        pts_x.append(px)
-        pts_y.append(py)
-        vals.append(v)
-    va = np.array(vals, dtype=float)
-    v_norm = (va - va.min()) / ((va.max() - va.min()) or 1.0)
-    sc = ax.scatter(pts_x, pts_y, c=va, s=26 + 75 * v_norm, cmap=plt.get_cmap(cmap),
-                    alpha=0.84, edgecolors="#ffffff", linewidths=0.55, zorder=4)
-
-    # Vertex / Edge axis labels
-    ax.text(0.5, h3 + 0.06, headers[0], ha="center", va="bottom", fontsize=fs - 0.7, fontweight="bold", color="#1e3a5f")
-    ax.text(1.03, -0.04, headers[1], ha="left", va="top", fontsize=fs - 0.7, fontweight="bold", color="#0f766e")
-    ax.text(-0.03, -0.04, headers[2], ha="right", va="top", fontsize=fs - 0.7, fontweight="bold", color="#c85a32")
-
-    cb = fig.colorbar(sc, ax=ax, fraction=0.038, pad=0.04, shrink=0.68)
-    cb.ax.tick_params(labelsize=max(6.2, fs - 2.2), width=0.5, length=2)
-    cb.outline.set_visible(False)
-    if len(headers) > 3:
-        cb.set_label(headers[3], fontsize=max(6.5, fs - 1.9), color="#475569")
-
-    ax.set_xlim(-0.14, 1.16)
-    ax.set_ylim(-0.13, h3 + 0.14)
-    ax.set_aspect("equal")
-    ax.axis("off")
-    if opts["title"]:
-        ax.set_title(opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827", pad=6)
-
-
-def _draw_dual_axis(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap: str, opts: Dict[str, Any]) -> None:
-    """ModelViz 12_TRD_001 style: Dual-Y bidirectional/gradient bars + smooth ring-marker line series."""
-    fs = opts["fontSize"]
-    ax = fig.add_subplot(111)
-    ax.patch.set_alpha(0.0 if opts["transparent"] else 1.0)
-    if not opts["transparent"]:
-        ax.patch.set_facecolor("#ffffff")
-
-    x_lbls = [r[0] for r in rows]
-    xs = np.arange(len(rows), dtype=float)
-    bars = np.array([_to_f(r[1]) for r in rows], dtype=float)
-    line = np.array([_to_f(r[2]) for r in rows], dtype=float)
-
-    pos_mask = bars >= 0
-    neg_mask = bars < 0
-    c_pos, c_neg = colors[0], colors[1 % len(colors)]
-    c_line = colors[2 % len(colors)] if len(colors) > 2 else "#d95d39"
-
-    if np.any(pos_mask):
-        ax.bar(xs[pos_mask], bars[pos_mask], width=0.62, color=c_pos, alpha=0.58, edgecolor=c_pos,
-               linewidth=0.7, label=f"{headers[1]} (+)" if np.any(neg_mask) else headers[1], zorder=3)
-    if np.any(neg_mask):
-        ax.bar(xs[neg_mask], bars[neg_mask], width=0.62, color=c_neg, alpha=0.55, edgecolor=c_neg,
-               linewidth=0.7, label=f"{headers[1]} (-)", zorder=3)
-        ax.axhline(0, color="#475569", lw=0.85, zorder=4)
-
-    ax2 = ax.twinx()
-    sx, sy = _smooth_spline(xs, line, 140)
-    ax2.plot(sx, sy, color=c_line, lw=1.9, zorder=6)
-    ax2.scatter(xs, line, s=26, facecolor="#ffffff", edgecolor=c_line, linewidths=1.35, label=headers[2], zorder=7)
-
-    step = max(1, len(x_lbls) // 7)
-    ax.set_xticks(xs[::step])
-    ax.set_xticklabels(x_lbls[::step], fontsize=max(6.8, fs - 1.3))
-    _clean_ax(ax, fs, clean_spines=False, grid_axis="y", show_grid=opts["showGrid"])
-    ax.spines["top"].set_visible(False)
-    ax2.spines["top"].set_visible(False)
-    ax2.spines["right"].set_color(c_line)
-    ax2.spines["right"].set_linewidth(0.95)
-    ax2.tick_params(axis="y", colors=c_line, labelsize=max(6.8, fs - 1.2), width=0.8, length=3.0)
-    ax.set_xlabel(opts["xlabel"] or headers[0], fontsize=fs - 0.5, color="#1e293b")
-    ax.set_ylabel(opts["ylabel"] or headers[1], fontsize=fs - 0.5, color="#1e293b")
-    ax2.set_ylabel(headers[2], fontsize=fs - 0.5, color=c_line)
-
-    if opts["showLegend"]:
-        h1, l1 = ax.get_legend_handles_labels()
-        h2, l2 = ax2.get_legend_handles_labels()
-        ax.legend(h1 + h2, l1 + l2, frameon=False, ncol=3, loc="upper center",
-                  bbox_to_anchor=(0.5, 1.03), fontsize=max(6.4, fs - 1.9))
-    if opts["title"]:
-        ax.set_title(opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827", pad=16 if opts["showLegend"] else 8)
-
-
-def _draw_contour_2d(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap: str, opts: Dict[str, Any]) -> None:
-    """ModelViz 10_SEN_005 / 10_SEN_015 style: Smooth 2D filled response surface contourf + labeled iso-lines."""
-    import matplotlib.pyplot as plt
-
-    fs = opts["fontSize"]
-    ax = fig.add_subplot(111)
-    ax.patch.set_alpha(0.0 if opts["transparent"] else 1.0)
-    Xg, Yg, Zg = _parse_xyz_or_matrix(headers, rows)
-    cm_obj = plt.get_cmap("BrBG" if cmap == "YlGnBu" else cmap)
-    cf = ax.contourf(Xg, Yg, Zg, levels=16, cmap=cm_obj, alpha=0.94, zorder=1)
-    cs = ax.contour(Xg, Yg, Zg, levels=7, colors="#1e293b", linewidths=0.65, alpha=0.55, zorder=2)
-    ax.clabel(cs, inline=True, fontsize=max(6.0, fs - 2.3), fmt="%.1f")
-
-    cb = fig.colorbar(cf, ax=ax, fraction=0.045, pad=0.03)
-    cb.ax.tick_params(labelsize=max(6.4, fs - 2.0), width=0.5, length=2)
-    cb.outline.set_visible(False)
-    if len(headers) == 3:
-        cb.set_label(headers[2], fontsize=max(6.6, fs - 1.7), color="#475569")
-
-    _clean_ax(ax, fs, clean_spines=False, grid_axis="both", show_grid=False)
-    ax.set_xlabel(opts["xlabel"] or headers[0], fontsize=fs - 0.5, color="#1e293b")
-    ax.set_ylabel(opts["ylabel"] or headers[1], fontsize=fs - 0.5, color="#1e293b")
-    if opts["title"]:
-        ax.set_title(opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827", pad=8)
-
-
-def _draw_surface_3d(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap: str, opts: Dict[str, Any]) -> None:
-    """ModelViz 05_MPN_004 style: 3D translucent wireframe response surface + bottom 2D contourf floor projection."""
-    import matplotlib.pyplot as plt
-    from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
-
-    fs = opts["fontSize"]
-    ax = fig.add_subplot(111, projection="3d")
-    ax.patch.set_alpha(0.0 if opts["transparent"] else 1.0)
-    Xg, Yg, Zg = _parse_xyz_or_matrix(headers, rows)
-    # Downsample slightly for clean wireframe aesthetics
-    Xg3, Yg3, Zg3 = Xg[::2, ::2], Yg[::2, ::2], Zg[::2, ::2]
-
-    zmin, zmax = float(Zg.min()), float(Zg.max())
-    zsp = (zmax - zmin) or 1.0
-    z_floor = zmin - zsp * 0.42
-    cm_obj = plt.get_cmap("coolwarm" if cmap in ("YlGnBu", "Blues") else cmap)
-
-    # Bottom 2D contourf projection
-    cf = ax.contourf(Xg, Yg, Zg, zdir="z", offset=z_floor, levels=16, cmap=cm_obj, alpha=0.90)
-    # Semi-transparent 3D surface + delicate crisp wireframe
-    ax.plot_surface(Xg3, Yg3, Zg3, cmap=cm_obj, alpha=0.38, edgecolor="none", antialiased=True)
-    ax.plot_wireframe(Xg3, Yg3, Zg3, rstride=2, cstride=2, color="#475569", linewidth=0.55, alpha=0.68)
-
-    ax.set_zlim(z_floor, zmax + zsp * 0.08)
-    ax.view_init(elev=25, azim=-50)
-    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
-        axis.set_pane_color((0.98, 0.985, 0.99, 0.55))
-        axis._axinfo["grid"]["color"] = (0.85, 0.88, 0.91, 0.65)
-        axis._axinfo["grid"]["linewidth"] = 0.5
-    ax.tick_params(labelsize=max(6.0, fs - 2.3), pad=1)
-    ax.set_xlabel(opts["xlabel"] or headers[0], fontsize=max(6.8, fs - 1.4), labelpad=2)
-    ax.set_ylabel(opts["ylabel"] or headers[1], fontsize=max(6.8, fs - 1.4), labelpad=2)
-    if len(headers) == 3:
-        ax.set_zlabel(headers[2], fontsize=max(6.8, fs - 1.4), labelpad=2)
-
-    cb = fig.colorbar(cf, ax=ax, fraction=0.036, pad=0.06, shrink=0.62)
-    cb.ax.tick_params(labelsize=max(6.0, fs - 2.3), width=0.5, length=2)
-    cb.outline.set_visible(False)
-    if opts["title"]:
-        ax.set_title(opts["title"], fontsize=fs + 1.0, fontweight="bold", color="#111827", pad=4)
-
+from chart_modelviz_extra import EXTRA_DRAW_MAP
+from chart_polar_3d import POLAR_3D_DRAW_MAP
 
 ADVANCED_DRAW_MAP = {
     "marginal_scatter": _draw_marginal_scatter,
@@ -921,12 +610,8 @@ ADVANCED_DRAW_MAP = {
     "ridgeline": _draw_ridgeline,
     "mantel_corr": _draw_mantel_corr,
     "chord_network": _draw_chord_network,
-    "taylor": _draw_taylor,
-    "circular_bar": _draw_circular_bar,
-    "ternary": _draw_ternary,
-    "dual_axis": _draw_dual_axis,
-    "contour_2d": _draw_contour_2d,
-    "surface_3d": _draw_surface_3d,
+    **POLAR_3D_DRAW_MAP,
+    **EXTRA_DRAW_MAP,
 }
 
 ADVANCED_CHART_TYPES = set(ADVANCED_DRAW_MAP.keys())

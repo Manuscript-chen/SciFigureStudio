@@ -13,6 +13,7 @@ import logging
 import math
 import re
 import threading
+import warnings
 from typing import Any, Dict, List, Tuple
 
 import numpy as np
@@ -116,37 +117,20 @@ def _smooth_curve(xs: np.ndarray, ys: np.ndarray, n_pts: int = 160) -> Tuple[np.
     idx = np.clip(np.searchsorted(xs, x_new, side="right") - 1, 0, n - 2)
     h = dx[idx]
     t = (x_new - xs[idx]) / h
-    t2 = t * t
-    t3 = t2 * t
-    h00 = 2 * t3 - 3 * t2 + 1
-    h10 = t3 - 2 * t2 + t
-    h01 = -2 * t3 + 3 * t2
-    h11 = t3 - t2
-    y_new = h00 * ys[idx] + h10 * h * m[idx] + h01 * ys[idx + 1] + h11 * h * m[idx + 1]
-    return x_new, y_new
+    t2, t3 = t * t, t * t * t
+    return x_new, (2 * t3 - 3 * t2 + 1) * ys[idx] + (t3 - 2 * t2 + t) * h * m[idx] + (-2 * t3 + 3 * t2) * ys[idx + 1] + (t3 - t2) * h * m[idx + 1]
 
 
 def _gaussian_kde(xs: np.ndarray, grid: np.ndarray) -> np.ndarray:
     n = len(xs)
     if n < 2:
         return np.zeros_like(grid)
-    std = float(np.std(xs, ddof=1)) or 1.0
-    bw = max(1.06 * std * (n ** -0.2), 1e-6)
+    bw = max(1.06 * (float(np.std(xs, ddof=1)) or 1.0) * (n ** -0.2), 1e-6)
     diff = (grid[:, None] - xs[None, :]) / bw
     return np.mean(np.exp(-0.5 * diff * diff), axis=1) / (bw * math.sqrt(2.0 * math.pi))
 
 
-def _style_axes(
-    ax: Any,
-    title: str,
-    xlabel: str,
-    ylabel: str,
-    *,
-    clean_spines: bool,
-    show_grid: bool,
-    font_size: float,
-    grid_axis: str = "y",
-) -> None:
+def _style_axes(ax: Any, title: str, xlabel: str, ylabel: str, *, clean_spines: bool, show_grid: bool, font_size: float, grid_axis: str = "y") -> None:
     if title:
         ax.set_title(title, fontsize=font_size + 1.4, fontweight="bold", color="#111827", pad=10)
     if xlabel:
@@ -170,34 +154,24 @@ def _draw_scatter(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
     for r in rows:
         if len(r) < 2:
             continue
-        x, y = _to_float(r[0]), _to_float(r[1])
         g = r[2] if has_group and len(r) >= 3 and r[2] else (headers[1] or "样本")
         groups.setdefault(g, ([], []))
-        groups[g][0].append(x)
-        groups[g][1].append(y)
+        groups[g][0].append(_to_float(r[0]))
+        groups[g][1].append(_to_float(r[1]))
     if not groups:
         raise ValueError("散点图需要至少 2 列数值（x, y[, 分组]）。")
-
-    all_x: List[float] = []
-    all_y: List[float] = []
-    markers = ["o", "s", "^", "D", "v", "P"]
+    all_x, all_y, markers = [], [], ["o", "s", "^", "D", "v", "P"]
     for idx, (gname, (xs, ys)) in enumerate(groups.items()):
         c = colors[idx % len(colors)]
-        ax.scatter(
-            xs, ys, s=42, color=c, alpha=0.9, edgecolors="#ffffff", linewidths=0.9,
-            marker=markers[idx % len(markers)], label=gname, zorder=4,
-        )
+        ax.scatter(xs, ys, s=42, color=c, alpha=0.9, edgecolors="#ffffff", linewidths=0.9, marker=markers[idx % len(markers)], label=gname, zorder=4)
         all_x.extend(xs)
         all_y.extend(ys)
-
     if opts.get("showSig", True) and len(all_x) >= 3:
-        xa = np.asarray(all_x, dtype=float)
-        ya = np.asarray(all_y, dtype=float)
+        xa, ya = np.asarray(all_x, dtype=float), np.asarray(all_y, dtype=float)
         if np.std(xa) > 1e-9:
             slope, intercept = np.polyfit(xa, ya, 1)
             xline = np.linspace(float(np.min(xa)), float(np.max(xa)), 80)
-            yline = slope * xline + intercept
-            yhat = slope * xa + intercept
+            yline, yhat = slope * xline + intercept, slope * xa + intercept
             ss_res = float(np.sum((ya - yhat) ** 2))
             ss_tot = float(np.sum((ya - np.mean(ya)) ** 2)) or 1.0
             r2 = max(0.0, 1.0 - ss_res / ss_tot)
@@ -205,11 +179,8 @@ def _draw_scatter(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
             band = 1.96 * se * np.sqrt(1.0 / len(xa) + ((xline - np.mean(xa)) ** 2) / max(float(np.sum((xa - np.mean(xa)) ** 2)), 1e-9))
             ax.plot(xline, yline, color="#1e293b", linewidth=1.45, linestyle="--", zorder=3)
             ax.fill_between(xline, yline - band, yline + band, color=colors[0], alpha=0.12, edgecolor="none", zorder=2)
-            ax.text(
-                0.04, 0.94, f"$R^2 = {r2:.3f}$", transform=ax.transAxes,
-                fontsize=max(8.0, opts["fontSize"] - 0.6), color="#111827", fontweight="bold", va="top",
-                bbox={"boxstyle": "round,pad=0.28", "facecolor": "#f8fafc", "edgecolor": "#e2e8f0", "linewidth": 0.7},
-            )
+            ax.text(0.04, 0.94, f"$R^2 = {r2:.3f}$", transform=ax.transAxes, fontsize=max(8.0, opts["fontSize"] - 0.6), color="#111827", fontweight="bold", va="top",
+                    bbox={"boxstyle": "round,pad=0.28", "facecolor": "#f8fafc", "edgecolor": "#e2e8f0", "linewidth": 0.7})
     ax.margins(x=0.08, y=0.10)
     if opts.get("showLegend", True) and len(groups) > 1:
         ax.legend(frameon=False, fontsize=max(7.4, opts["fontSize"] - 1.3), loc="lower right", handletextpad=0.35)
@@ -772,49 +743,61 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
             else:
                 fig.patch.set_facecolor("#ffffff")
 
-            if chart_type in ADVANCED_CHART_TYPES:
-                adv_opts = {
-                    **opts, "title": title, "xlabel": xlabel, "ylabel": ylabel,
-                    "cleanSpines": clean_spines, "showGrid": show_grid, "transparent": transparent,
-                }
-                render_advanced_into_figure(fig, chart_type, headers, rows, colors, cmap_name, adv_opts)
-                if chart_type in ("marginal_scatter", "pcoa_ellipse"):
-                    fig.subplots_adjust(left=0.14, right=0.96, bottom=0.14, top=0.90 if title else 0.96)
-                elif chart_type not in ("chord_network", "surface_3d"):
+            plot_warnings: List[str] = []
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                if chart_type in ADVANCED_CHART_TYPES:
+                    adv_opts = {
+                        **opts, "title": title, "xlabel": xlabel, "ylabel": ylabel,
+                        "cleanSpines": clean_spines, "showGrid": show_grid, "transparent": transparent,
+                    }
+                    render_advanced_into_figure(fig, chart_type, headers, rows, colors, cmap_name, adv_opts)
+                    if chart_type in ("marginal_scatter", "pcoa_ellipse"):
+                        fig.subplots_adjust(left=0.15, right=0.96, bottom=0.14, top=0.90 if title else 0.96)
+                    elif chart_type == "cluster_heatmap":
+                        fig.subplots_adjust(left=0.05, right=0.86, bottom=0.18, top=0.90 if title else 0.96)
+                    elif chart_type == "pair_matrix":
+                        fig.subplots_adjust(left=0.13, right=0.97, bottom=0.12, top=0.91 if title else 0.97)
+                    elif chart_type not in ("chord_network", "surface_3d", "split_tri_heatmap", "waterfall_3d"):
+                        fig.tight_layout(pad=0.65)
+                else:
+                    ax = fig.add_subplot(111, projection="polar") if chart_type == "radar" else fig.add_subplot(111)
+                    ax.patch.set_alpha(0.0 if transparent else 1.0)
+                    if not transparent:
+                        ax.patch.set_facecolor("#ffffff")
+                    draw_map = {
+                        "scatter": _draw_scatter, "bar_err": _draw_bar_err, "line_band": _draw_line_band,
+                        "box_jitter": _draw_box_jitter, "violin": _draw_violin, "radar": _draw_radar,
+                        "roc": _draw_roc, "hist_kde": _draw_hist_kde, "waveform": _draw_waveform,
+                        "pie": _draw_pie, "hbar": _draw_hbar, "area": _draw_area,
+                        "bubble": _draw_bubble, "waterfall": _draw_waterfall, "funnel": _draw_funnel,
+                    }
+                    if chart_type == "heatmap":
+                        _draw_heatmap(fig, ax, headers, rows, cmap_name, opts)
+                    else:
+                        draw_map[chart_type](ax, headers, rows, colors, opts)
+                    if chart_type in ("radar", "pie", "funnel"):
+                        if title:
+                            ax.set_title(title, fontsize=font_size + 1.2, fontweight="bold", color="#111827", pad=12 if chart_type == "radar" else 8)
+                    else:
+                        g_axis = "both" if chart_type in ("scatter", "bubble", "roc") else ("x" if chart_type == "hbar" else "y")
+                        _style_axes(
+                            ax, title if chart_type != "bubble" else "", xlabel, ylabel,
+                            clean_spines=(clean_spines and chart_type != "heatmap"),
+                            show_grid=(show_grid and chart_type != "heatmap"),
+                            font_size=font_size, grid_axis=g_axis,
+                        )
+                        if chart_type == "bubble" and title:
+                            ax.set_title(title, fontsize=font_size + 1.4, fontweight="bold", color="#111827", pad=22)
                     fig.tight_layout(pad=0.65)
-            else:
-                ax = fig.add_subplot(111, projection="polar") if chart_type == "radar" else fig.add_subplot(111)
-                ax.patch.set_alpha(0.0 if transparent else 1.0)
-                if not transparent:
-                    ax.patch.set_facecolor("#ffffff")
-                draw_map = {
-                    "scatter": _draw_scatter, "bar_err": _draw_bar_err, "line_band": _draw_line_band,
-                    "box_jitter": _draw_box_jitter, "violin": _draw_violin, "radar": _draw_radar,
-                    "roc": _draw_roc, "hist_kde": _draw_hist_kde, "waveform": _draw_waveform,
-                    "pie": _draw_pie, "hbar": _draw_hbar, "area": _draw_area,
-                    "bubble": _draw_bubble, "waterfall": _draw_waterfall, "funnel": _draw_funnel,
-                }
-                if chart_type == "heatmap":
-                    _draw_heatmap(fig, ax, headers, rows, cmap_name, opts)
-                else:
-                    draw_map[chart_type](ax, headers, rows, colors, opts)
-                if chart_type in ("radar", "pie", "funnel"):
-                    if title:
-                        ax.set_title(title, fontsize=font_size + 1.2, fontweight="bold", color="#111827", pad=12 if chart_type == "radar" else 8)
-                else:
-                    g_axis = "both" if chart_type in ("scatter", "bubble", "roc") else ("x" if chart_type == "hbar" else "y")
-                    _style_axes(
-                        ax, title if chart_type != "bubble" else "", xlabel, ylabel,
-                        clean_spines=(clean_spines and chart_type != "heatmap"),
-                        show_grid=(show_grid and chart_type != "heatmap"),
-                        font_size=font_size, grid_axis=g_axis,
-                    )
-                    if chart_type == "bubble" and title:
-                        ax.set_title(title, fontsize=font_size + 1.4, fontweight="bold", color="#111827", pad=22)
-                fig.tight_layout(pad=0.65)
-            buf = io.BytesIO()
-            fig.savefig(buf, format="svg", transparent=transparent)
-            raw = buf.getvalue().decode("utf-8")
+                buf = io.BytesIO()
+                fig.savefig(buf, format="svg", transparent=transparent)
+                raw = buf.getvalue().decode("utf-8")
+                for w in caught:
+                    msg = str(w.message).strip()
+                    if msg and "Glyph" in msg or "Tight layout" in msg or "divide" in msg.lower():
+                        if msg not in plot_warnings:
+                            plot_warnings.append(msg[:120])
 
         start = raw.find("<svg")
         svg = raw[start:] if start >= 0 else raw
@@ -842,6 +825,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "ok": True, "chartType": chart_type, "svg": svg, "innerGroup": inner,
             "rawW": rw, "rawH": rh, "width": round(width_px, 1), "height": round(height_px, 1),
+            "warnings": plot_warnings, "qualityPass": len(plot_warnings) == 0,
         }
     except (ValueError, RuntimeError, IndexError, TypeError) as exc:
         LOGGER.warning("Chart render failed (%s): %s", chart_type, exc)

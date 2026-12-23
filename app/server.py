@@ -11,6 +11,7 @@ Security defaults:
 from __future__ import annotations
 
 import argparse
+import base64
 from http.cookies import CookieError, SimpleCookie
 import json
 import logging
@@ -30,6 +31,7 @@ APP_DIR = pathlib.Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
 sys.path.insert(0, str(APP_DIR))
 
+from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
 from mobile_pairing import MobilePairingManager, render_qr_terminal
@@ -575,6 +577,24 @@ def make_handler(rt: AppRuntime):
             if path == "/api/chart/render":
                 res = render_chart_svg(body)
                 return self._send_json(res, 200 if res.get("ok") else 400)
+
+            if path == "/api/chart/recommend":
+                res = recommend_charts(str(body.get("goal") or ""), str(body.get("csvData") or ""), top_k=int(body.get("topK") or 4))
+                return self._send_json(res)
+
+            if path == "/api/chart/import-file":
+                b64 = str(body.get("base64Data") or "")
+                try:
+                    raw_b = base64.b64decode(b64.split(",", 1)[-1]) if b64 else b""
+                except (ValueError, TypeError):
+                    return self._send_json({"ok": False, "code": "ERR_BAD_REQUEST", "error": "文件内容解码失败"}, 400)
+                if not raw_b or len(raw_b) > 8 * 1024 * 1024:
+                    return self._send_json({"ok": False, "code": "ERR_BAD_REQUEST", "error": "文件为空或超过 8MB 限制"}, 400)
+                res = import_tabular_file(str(body.get("fileName") or ""), raw_b, str(body.get("sheetName") or ""))
+                return self._send_json(res, 200 if res.get("ok") else 400)
+
+            if path == "/api/chart/export-code":
+                return self._send_json({"ok": True, "code": generate_reproducible_python(body)})
 
             if path == "/api/figures/new":
                 name = str(body.get("name") or "新建科研画布").strip()[:40] or "新建科研画布"

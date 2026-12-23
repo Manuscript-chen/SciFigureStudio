@@ -8,6 +8,7 @@ import subprocess
 import sys
 from typing import Any, Dict, Optional
 
+from chart_recommender import inspect_exported_png
 from storage_guard import atomic_write_text
 
 LOGGER = logging.getLogger("scifigure.publisher")
@@ -49,10 +50,12 @@ def export_publication_png(
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     ok = png_path.exists()
+    img_check = inspect_exported_png(png_path) if ok else {"ok": False, "blankRisk": True, "issues": ["未生成 PNG"]}
     return {
-        "ok": ok,
-        "code": "" if ok else "ERR_EXPORT_FAILED",
-        "auditPassed": res.returncode == 0,
+        "ok": ok and not img_check.get("blankRisk"),
+        "code": "" if (ok and not img_check.get("blankRisk")) else "ERR_EXPORT_FAILED",
+        "auditPassed": res.returncode == 0 and bool(img_check.get("ok")),
+        "imageCheck": img_check,
         "svgPath": str(svg_path),
         "pngPath": str(png_path) if png_path.exists() else "",
         "grayPath": str(gray_path) if gray_path.exists() else "",

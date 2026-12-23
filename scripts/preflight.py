@@ -818,19 +818,30 @@ def _run_playwright_probes(
             if page.locator('#mainSvg [data-bid^="add_math_"]').count() < 1:
                 errs.append("Math formula was not inserted onto SVG canvas")
 
-            # Visual 16-Type Scientific Chart Gallery -> preview scatter -> insert onto canvas
+            # Visual 38-Type Scientific Chart Gallery (incl. 22 ModelViz compound charts + Smart Recommender + Python export)
             page.click("#btnChartTool")
             page.wait_for_selector("#chartModal.open", timeout=5000)
             page.wait_for_selector("#chartPreviewBox svg path", timeout=10000)
             page.wait_for_timeout(200)
-            if page.locator("#chartCatSidebar .ch-cat-btn").count() < 8:
-                errs.append("Chart Gallery left category sidebar missing categories")
+            if page.locator("#chartCatSidebar .ch-cat-btn").count() < 9:
+                errs.append("Chart Gallery left category sidebar missing ModelViz categories")
+            page.fill("#chartGoalInp", "比较分布与显著性差异，不要三维不要饼图")
+            page.click("#btnChartRec")
+            page.wait_for_selector("#chartRecBar .ch-rec-chip", timeout=4000)
+            page.wait_for_timeout(120)
+            rec_ids = page.evaluate("() => [...document.querySelectorAll('#chartRecBar .ch-rec-chip')].map(b => b.dataset.recId)")
+            if not rec_ids or any(r in ("surface_3d", "waterfall_3d", "pie", "pie_donut") for r in rec_ids):
+                errs.append(f"ModelViz Smart Chart Recommender failed negative exclusion: {rec_ids}")
             if screenshots_dir:
                 page.screenshot(path=str(screenshots_dir / "desktop_1440_chart_modal.png"))
+            # Verify reproducible Python script export endpoint
+            _, py_res = _http_req(f"{srv_url}/api/chart/export-code", payload={"chartType": "raincloud", "title": "验收", "csvData": "A,B\n1,2\n3,4"})
+            if not py_res.get("ok") or "render_chart_svg" not in str(py_res.get("code", "")):
+                errs.append("Reproducible Python chart code export failed")
             page.click("#btnChartConfirm")
             page.wait_for_timeout(200)
             if page.locator('#mainSvg [data-bid^="add_chart_"]').count() < 1:
-                errs.append("Scientific scatter chart was not inserted onto SVG canvas")
+                errs.append("Scientific chart was not inserted onto SVG canvas")
 
             # Switch back to Home & verify own-brand chrome, doc tabs, left thumbnails, live font bar, Design/Swap tab, Settings modal
             page.click('.studio-tab[data-rtab="home"]')

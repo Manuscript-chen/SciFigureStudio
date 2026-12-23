@@ -18,7 +18,7 @@ import uuid
 from typing import Any, Optional, Set, Tuple
 from urllib.parse import urlparse
 
-APP_VERSION = "3.2.0"
+APP_VERSION = "3.3.0"
 
 LOGGER = logging.getLogger("scifigure.storage")
 

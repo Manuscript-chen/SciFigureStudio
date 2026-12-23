@@ -1,4 +1,4 @@
-/* Visual 28-Type Publication Scientific Chart Gallery Modal (ModelViz Compound + Classic Charts) */
+/* Visual 38-Type Publication Scientific Chart Gallery Modal (ModelViz Smart Recommender + CSV/Excel Import + Python Code Export) */
 
 import { CHART_CATS, CHART_GALLERY } from "/js/chart-catalog.js";
 import { APP, apiPost, bindImeGuard, commitChange, escAttr, getCurFig, getScene, humanError, pushHistory, showToast } from "/js/state.js";
@@ -70,6 +70,9 @@ function selectChartPreset(pid, resetData = false) {
     document.getElementById("chartWidthInp").value = String(p.w || 320);
     document.getElementById("chartHeightInp").value = String(p.h || 230);
     document.getElementById("chartCsvInp").value = p.csv;
+  } else {
+    document.getElementById("chartWidthInp").value = String(p.w || 320);
+    document.getElementById("chartHeightInp").value = String(p.h || 230);
   }
   scheduleChartPreview(60);
 }
@@ -94,11 +97,37 @@ function readSpec() {
   };
 }
 
+function renderRecommendations(res, preserveUserData = false) {
+  const bar = document.getElementById("chartRecBar");
+  if (!bar) return;
+  const recs = res?.recommendations || [];
+  const prof = res?.profile;
+  if (!recs.length && !prof?.summary) {
+    bar.classList.add("is-hidden");
+    return;
+  }
+  const profHtml = prof?.ok ? `<span class="ch-prof-tag">${escAttr(prof.summary)}</span>` : "";
+  const chips = recs.map((r) => `
+    <button type="button" class="ch-rec-chip" data-rec-id="${escAttr(r.id)}">
+      <strong>${escAttr(r.name)}</strong><span>${escAttr(r.reason)}</span>
+    </button>`).join("");
+  bar.innerHTML = `${profHtml}${chips}`;
+  bar.classList.remove("is-hidden");
+  bar.querySelectorAll("[data-rec-id]").forEach((b) => {
+    b.onclick = () => {
+      const hasCustom = preserveUserData && (document.getElementById("chartCsvInp")?.value || "").trim().length > 0;
+      selectChartPreset(b.dataset.recId, !hasCustom);
+      showToast(`已切换至推荐图型：${curPreset().name}`);
+    };
+  });
+}
+
 function scheduleChartPreview(delay = 180) {
   clearTimeout(_renderTimer);
   _renderTimer = setTimeout(async () => {
     const seq = ++_renderSeq;
     const box = document.getElementById("chartPreviewBox");
+    const qNote = document.getElementById("chartQualNote");
     if (!box) return;
     box.innerHTML = `<span class="math-empty">正在离线渲染纯矢量预览...</span>`;
     const res = await apiPost("/api/chart/render", readSpec());
@@ -106,10 +135,15 @@ function scheduleChartPreview(delay = 180) {
     if (!res.ok) {
       _lastResult = null;
       box.innerHTML = `<span class="math-err">${escAttr(humanError(res, "请检查数据列格式"))}</span>`;
+      if (qNote) qNote.textContent = "数据格式待调整";
       return;
     }
     _lastResult = res;
     box.innerHTML = res.svg;
+    if (qNote) {
+      const wn = (res.warnings || []).length;
+      qNote.textContent = wn === 0 ? "矢量质检通过 · 0 告警" : `质检提示：${res.warnings[0]}`;
+    }
   }, delay);
 }
 
@@ -117,8 +151,9 @@ export function openChartModal(existingItem = null) {
   _editingChartItem = existingItem;
   const m = document.getElementById("chartModal");
   if (!m) return;
-  document.getElementById("chartModalTitle").textContent = existingItem ? "编辑纯矢量科研图表" : "顶刊科研数据图表库（28 类纯矢量）";
+  document.getElementById("chartModalTitle").textContent = existingItem ? "编辑纯矢量科研图表" : "顶刊科研数据图表库（38 类纯矢量 · 含 ModelViz）";
   document.getElementById("btnChartConfirm").textContent = existingItem ? "更新图表" : "插入画布";
+  document.getElementById("chartRecBar")?.classList.add("is-hidden");
 
   if (existingItem && existingItem.chartSpec) {
     const sp = existingItem.chartSpec;
@@ -166,6 +201,13 @@ export function insertAutoSubfigBadge() {
   showToast(`已插入子图标号 (${letter})`);
 }
 
+async function runSmartRecommend(preserveUserData = false) {
+  const goal = (document.getElementById("chartGoalInp")?.value || "").trim();
+  const csvData = document.getElementById("chartCsvInp")?.value || "";
+  const res = await apiPost("/api/chart/recommend", { goal, csvData, topK: 4 });
+  if (res.ok) renderRecommendations(res, preserveUserData);
+}
+
 export function initChartModal() {
   ["chartTitleInp", "chartXInp", "chartYInp", "chartCsvInp"].forEach((id) => {
     const el = document.getElementById(id);
@@ -173,6 +215,50 @@ export function initChartModal() {
     bindImeGuard(el);
     el.addEventListener("input", () => scheduleChartPreview(220));
   });
+  const goalInp = document.getElementById("chartGoalInp");
+  if (goalInp) {
+    bindImeGuard(goalInp);
+    goalInp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); runSmartRecommend(false); }
+    });
+  }
+  document.getElementById("btnChartRec")?.addEventListener("click", () => runSmartRecommend(false));
+
+  const fileInp = document.getElementById("chartFileInp");
+  document.getElementById("btnChartImport")?.addEventListener("click", () => fileInp?.click());
+  fileInp?.addEventListener("change", () => {
+    const f = fileInp.files?.[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const res = await apiPost("/api/chart/import-file", { fileName: f.name, base64Data: String(reader.result || "") });
+      fileInp.value = "";
+      if (!res.ok) { showToast(res.error || "表格导入失败"); return; }
+      document.getElementById("chartCsvInp").value = res.csvData || "";
+      renderRecommendations(res, true);
+      if (res.recommendations?.[0]?.id) selectChartPreset(res.recommendations[0].id, false);
+      else scheduleChartPreview(60);
+      showToast(`已导入 ${f.name}（${res.profile?.summary || ""}）`);
+    };
+    reader.readAsDataURL(f);
+  });
+
+  document.getElementById("btnChartCopyPy")?.addEventListener("click", async () => {
+    const res = await apiPost("/api/chart/export-code", readSpec());
+    if (!res.ok || !res.code) { showToast("生成代码失败"); return; }
+    try {
+      await navigator.clipboard.writeText(res.code);
+      showToast("已复制可复现 Python 绘图脚本（含当前数据与配色）");
+    } catch {
+      const blob = new Blob([res.code], { type: "text/x-python;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = `${readSpec().chartType}_repro.py`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      showToast("已下载可复现 Python 绘图脚本");
+    }
+  });
+
   ["chartPaletteSel", "chartWidthInp", "chartHeightInp", "chartChkSpines", "chartChkGrid", "chartChkLegend", "chartChkSig", "chartChkTrans"].forEach((id) => {
     document.getElementById(id)?.addEventListener("change", () => scheduleChartPreview(80));
   });
