@@ -4,13 +4,12 @@ import { APP, apiGet, apiPost, commitChange, escAttr, getCurFig, getScene, pushH
 import { serializeCleanSvg } from "/js/svg-render.js";
 
 const TPL_CATS = [
-  { id: "all", name: "全部顶刊模板" },
-  { id: "arch", name: "系统与模型架构" },
-  { id: "roadmap", name: "技术路线" },
-  { id: "panel", name: "多子图与三线表" },
-  { id: "flow", name: "实验流程图" },
-  { id: "cycle", name: "环形机理" },
-  { id: "timeline", name: "进度里程碑" },
+  { id: "all", name: "全部视觉模板" },
+  { id: "isometric", name: "空间立体与层叠" },
+  { id: "radial", name: "环形与辐射机理" },
+  { id: "pathway", name: "通路与实验装置" },
+  { id: "lens", name: "局部放大与对比" },
+  { id: "diagram", name: "集合与层次演化" },
   { id: "custom", name: "我的自定义模板" },
 ];
 
@@ -18,10 +17,13 @@ let _builtinTemplates = [];
 let _customTemplates = [];
 let _loadedBuiltins = false;
 let _curCat = "all";
+let _applyMode = "new_canvas"; // "new_canvas" | "current"
 let _onAiGenTpl = () => {};
+let _onCreateBlankFig = async () => null;
 
 export function registerTemplateStudioCallbacks(cbs) {
   if (cbs.onAiGenTpl) _onAiGenTpl = cbs.onAiGenTpl;
+  if (cbs.onCreateBlankFig) _onCreateBlankFig = cbs.onCreateBlankFig;
 }
 
 export function isTemplateModalOpen() {
@@ -74,7 +76,17 @@ export async function openTemplateStudio(initialCat = "all") {
 function renderTemplateStudio() {
   const tabsHost = document.getElementById("tplCatTabs");
   const gridHost = document.getElementById("tplGridHost");
+  const modeHost = document.getElementById("tplApplyModeSeg");
   if (!tabsHost || !gridHost) return;
+
+  if (modeHost) {
+    modeHost.innerHTML = `
+      <button type="button" class="ic-mode-btn ${_applyMode === "new_canvas" ? "active" : ""}" data-tmode="new_canvas">新建空白画布套用</button>
+      <button type="button" class="ic-mode-btn ${_applyMode === "current" ? "active" : ""}" data-tmode="current">叠加到当前图</button>`;
+    modeHost.querySelectorAll("[data-tmode]").forEach((b) => {
+      b.onclick = () => { _applyMode = b.dataset.tmode; renderTemplateStudio(); };
+    });
+  }
 
   tabsHost.innerHTML = TPL_CATS.map((c) => {
     const extra = c.id === "custom" ? ` (${_customTemplates.length})` : "";
@@ -137,9 +149,15 @@ function renderTemplateStudio() {
   });
 }
 
-function applyTemplateItems(rawItems, title) {
-  const fig = getCurFig();
-  if (!fig || !rawItems.length) return;
+async function applyTemplateItems(rawItems, title) {
+  if (!rawItems.length) return;
+  let fig = getCurFig();
+  const hasExisting = Boolean(fig && ((fig.blocks || []).length > 0 || (getScene(fig.id).addedItems || []).length > 0));
+  if (_applyMode === "new_canvas" && hasExisting) {
+    const created = await _onCreateBlankFig(title, 900, 540);
+    if (created) fig = created;
+  }
+  if (!fig) return;
   const sc = getScene(fig.id);
   const ts = Date.now().toString(36).slice(-4);
   pushHistory();
@@ -154,7 +172,7 @@ function applyTemplateItems(rawItems, title) {
   APP.selectedIds = newIds;
   closeTemplateModal();
   commitChange();
-  showToast(`已套用“${title}”（${newIds.length} 个独立可拆改组件，双击任意文字直接改）`);
+  showToast(`已套用“${title}”（${newIds.length} 个独立可拆改矢量组件，双击文字直接改）`);
 }
 
 function buildLiveThumbSvg(items, fig) {

@@ -1,10 +1,44 @@
 /* Pure SVG Geometry Generators for 32 Scientific Shapes, Arrow Markers, Semantic Slot Matcher & White-Key */
 
+import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { renderCatalogIconMarkup } from "/js/icon-library.js";
-import { renderExtendedShape } from "/js/shapes-extended.js";
+import { FULL_SHAPE_SECTIONS, renderExtendedShape } from "/js/shapes-extended.js";
 import { isSciSpecialShape, renderSciSpecialMarkup } from "/js/svg-icons.js";
 import { renderWpsExtendedShape } from "/js/svg-wps-shapes.js";
 import { APP, escAttr, hexRgba } from "/js/state.js";
+
+export function buildShapeItem(id, shapeType, x, y, w, h) {
+  let meta = null;
+  for (const sec of FULL_SHAPE_SECTIONS) {
+    const hit = sec.items.find((s) => s.id === shapeType);
+    if (hit) { meta = hit; break; }
+  }
+  if (!meta) meta = SHAPES_CATALOG.find((s) => s.id === shapeType) || null;
+  return {
+    id, isAdded: true, addType: "shape",
+    kind: ["rect", "roundrect", "dashed_frame", "double_frame", "divider_frame", "corners", "slab25d"].includes(shapeType) ? "plate" : "module",
+    shapeType, label: `形状·${meta?.name || shapeType}`,
+    x: Math.round(x), y: Math.round(y), w: Math.max(16, Math.round(w)), h: Math.max(16, Math.round(h)),
+    rx: 8, rotate: 0, fillMode: "solid", fillHex: "#1e3a5f", fillOpacity: 0.12, gradient: shapeType === "slab25d",
+    strokeMode: "solid", strokeHex: "#1e3a5f", strokeWidth: 1.6,
+    strokeDash: shapeType === "dashed_frame" ? "6,4" : "none", zOffset: 5, locked: false,
+  };
+}
+
+export function buildConnectorItem(id, x1, y1, x2, y2) {
+  const cfg = APP.activeConnCfg || {};
+  const cStyle = cfg.conn || APP.activeConn || "straight";
+  const cName = cfg.name || CONNECTOR_STYLES.find((c) => c.id === cStyle)?.name || "箭头";
+  return {
+    id, isAdded: true, addType: "connector", kind: "connector",
+    connStyle: cStyle, label: `连线·${cName}`,
+    x: Math.round(x1), y: Math.round(y1), x2: Math.round(x2), y2: Math.round(y2),
+    midRatio: 0.5, curveOffset: 34, colorHex: "#1e3a5f", strokeWidth: 1.8,
+    strokeDash: cfg.dash || (cStyle === "dashed_arrow" ? "6,4" : "none"),
+    startMarker: cfg.startM || (cStyle === "bi_arrow" ? "arrow" : "none"),
+    endMarker: cfg.endM ?? "arrow", zOffset: 10, locked: false,
+  };
+}
 
 export function ensureMarker(svgRoot, type, color, isStart) {
   if (!type || type === "none" || type === "keep") return "";
@@ -95,7 +129,7 @@ export function renderShapeMarkup(svgRoot, item) {
   if (shapeType && (shapeType.startsWith("lu_") || shapeType.startsWith("ic_"))) {
     bodyMarkup = renderCatalogIconMarkup(shapeType, x, y, w, h, sCol === "none" ? fCol : sCol, sw || 1.7) || "";
   } else if (isSciSpecialShape(shapeType)) {
-    bodyMarkup = renderSciSpecialMarkup(shapeType, x, y, w, h, fCol, op, sCol === "none" ? fCol : sCol, sw || 1.6);
+    bodyMarkup = renderSciSpecialMarkup(shapeType, x, y, w, h, fCol, op, sCol === "none" ? fCol : sCol, sw || 1.6, item.subfigLabel || item.innerText || item.text || "");
   } else {
     bodyMarkup = renderExtendedShape(shapeType, x, y, w, h, fillAttr, sCol, sw, dash, rx)
       || renderWpsExtendedShape(shapeType, x, y, w, h, fillAttr, sCol, sw, dash);
@@ -104,8 +138,9 @@ export function renderShapeMarkup(svgRoot, item) {
     bodyMarkup = _renderCoreShapeBody(svgRoot, { ...item, w, h }, fillAttr, sCol, sw, dash, rx);
   }
 
-  // Inner shape text (double-click any shape to edit text directly inside!)
-  const txt = String(item.innerText || item.text || "").trim();
+  // Inner shape text (double-click any shape to edit text directly inside; skip built-in text specials)
+  const builtInTextSpecials = ["table3", "scalebar", "legend_strip", "subfig_badge"];
+  const txt = builtInTextSpecials.includes(shapeType) ? "" : String(item.innerText || item.text || "").trim();
   if (txt) {
     const fs = item.fontSize || 12;
     const tCol = item.textColor || "#0f172a";
@@ -121,8 +156,10 @@ export function renderShapeMarkup(svgRoot, item) {
 }
 
 function _renderCoreShapeBody(svgRoot, item, fillAttr, sCol, sw, dash, rx) {
-  const { x, y, w, h, shapeType, fillHex } = item;
-  const fCol = fillHex || "#2563eb";
+  const { x, y, w, h, shapeType, fillHex, strokeDash } = item;
+  const fCol = fillHex || "#1e3a5f";
+  const op = item.fillOpacity ?? 0.14;
+  const lipCol = sCol === "none" ? fCol : sCol;
 
   // Group 1: Basic geometry
   if (shapeType === "rect") return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
@@ -181,7 +218,7 @@ function _renderCoreShapeBody(svgRoot, item, fillAttr, sCol, sw, dash, rx) {
     const dx = Math.min(22, w * 0.06);
     const lip = Math.max(4, Math.min(7, h * 0.14));
     return `<polygon points="${x + dx},${y} ${x + w - dx},${y} ${x + w},${y + h - lip} ${x},${y + h - lip}" fill="${fillAttr}" stroke="none"/>
-      <rect x="${x}" y="${y + h - lip}" width="${w}" height="${lip}" rx="2" fill="${hexRgba(sCol, 0.78)}"/>`;
+      <rect x="${x}" y="${y + h - lip}" width="${w}" height="${lip}" rx="2" fill="${hexRgba(lipCol, 0.78)}"/>`;
   }
   if (shapeType === "cube3d") {
     const d = Math.min(18, w * 0.2, h * 0.25);
@@ -263,12 +300,17 @@ function _renderCoreShapeBody(svgRoot, item, fillAttr, sCol, sw, dash, rx) {
 }
 
 export function renderConnectorMarkup(svgRoot, item) {
-  const { x: x1, y: y1, x2, y2, connStyle, colorHex, strokeWidth, strokeDash, startMarker, endMarker } = item;
-  const col = colorHex || "#2563eb";
-  const sw = strokeWidth || 2;
-  const dash = strokeDash && strokeDash !== "none" ? `stroke-dasharray="${strokeDash}"` : "";
-  const mS = ensureMarker(svgRoot, startMarker, col, true);
-  const mE = ensureMarker(svgRoot, endMarker, col, false);
+  const { x: x1, y: y1, x2, y2, connStyle, colorHex, strokeWidth } = item;
+  const col = colorHex || "#1e3a5f";
+  const sw = strokeWidth || 1.8;
+  const effDash = item.strokeDash && item.strokeDash !== "none"
+    ? item.strokeDash
+    : (connStyle === "dashed_arrow" ? "6,4" : "");
+  const dash = effDash ? `stroke-dasharray="${effDash}"` : "";
+  const effStart = item.startMarker ?? (connStyle === "bi_arrow" ? "arrow" : "none");
+  const effEnd = item.endMarker ?? "arrow";
+  const mS = ensureMarker(svgRoot, effStart, col, true);
+  const mE = ensureMarker(svgRoot, effEnd, col, false);
   const msAttr = mS ? `marker-start="${mS}"` : "";
   const meAttr = mE ? `marker-end="${mE}"` : "";
 
@@ -361,7 +403,7 @@ export function getSlotCandidates(blk) {
     const candAR = a.h > 0 ? a.w / a.h : 0;
     if (hit && isAspectCompatible(blkAR, candAR) && !seen.has(a.id) && !seen.has(lbl)) {
       seen.add(a.id); seen.add(lbl);
-      out.push({ id: a.id, label: lbl, aname: `实图:${lbl}`, preview: `<img src="${a.dataUri}" alt=""/>` });
+      out.push({ id: a.id, name: lbl, label: lbl, aname: `实图:${lbl}`, dataUri: a.dataUri, preview: `<img src="${a.dataUri}" alt=""/>` });
     }
   }
   for (const v of ((manifest.vectors || {})[slot] || [])) {
@@ -374,45 +416,55 @@ export function getSlotCandidates(blk) {
     }
     if (!isAspectCompatible(blkAR, candAR)) continue;
     seen.add(v.id);
-    out.push({ id: v.id, label: v.label || v.id, aname: `矢量:${v.label || v.id}`, preview: v.svg });
+    const vLbl = v.label || v.id;
+    out.push({ id: v.id, name: vLbl, label: vLbl, aname: `矢量:${vLbl}`, svg: v.svg, preview: v.svg });
   }
   return out;
 }
 
 export function keyWhiteDataUri(dataUri, cb) {
-  const img = new Image();
-  img.onload = () => {
-    const w = Math.min(img.naturalWidth || 400, 900);
-    const h = Math.round((img.naturalHeight || 400) * (w / Math.max(img.naturalWidth || 1, 1)));
-    const cv = document.createElement("canvas");
-    cv.width = w; cv.height = h;
-    const ctx = cv.getContext("2d");
-    ctx.drawImage(img, 0, 0, w, h);
-    const idata = ctx.getImageData(0, 0, w, h);
-    const d = idata.data;
-    const isW = (i) => d[i + 3] < 20 || (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) < 28 && Math.min(d[i], d[i + 1], d[i + 2]) >= 224);
-    const vis = new Uint8Array(w * h);
-    const st = [];
-    for (let x = 0; x < w; x++) {
-      if (isW(x * 4)) { vis[x] = 1; st.push(x); }
-      const b0 = (h - 1) * w + x;
-      if (isW(b0 * 4)) { vis[b0] = 1; st.push(b0); }
-    }
-    for (let y = 0; y < h; y++) {
-      const l0 = y * w, r0 = y * w + w - 1;
-      if (!vis[l0] && isW(l0 * 4)) { vis[l0] = 1; st.push(l0); }
-      if (!vis[r0] && isW(r0 * 4)) { vis[r0] = 1; st.push(r0); }
-    }
-    while (st.length) {
-      const p = st.pop();
-      d[p * 4 + 3] = 0;
-      const x = p % w, y = (p - x) / w;
-      for (const np of [x > 0 ? p - 1 : -1, x + 1 < w ? p + 1 : -1, y > 0 ? p - w : -1, y + 1 < h ? p + w : -1]) {
-        if (np >= 0 && !vis[np] && isW(np * 4)) { vis[np] = 1; st.push(np); }
+  const prom = new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const w = Math.min(img.naturalWidth || 400, 900);
+      const h = Math.round((img.naturalHeight || 400) * (w / Math.max(img.naturalWidth || 1, 1)));
+      const cv = document.createElement("canvas");
+      cv.width = w; cv.height = h;
+      const ctx = cv.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      const idata = ctx.getImageData(0, 0, w, h);
+      const d = idata.data;
+      const isW = (i) => d[i + 3] < 20 || (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) < 28 && Math.min(d[i], d[i + 1], d[i + 2]) >= 224);
+      const vis = new Uint8Array(w * h);
+      const st = [];
+      for (let x = 0; x < w; x++) {
+        if (isW(x * 4)) { vis[x] = 1; st.push(x); }
+        const b0 = (h - 1) * w + x;
+        if (isW(b0 * 4)) { vis[b0] = 1; st.push(b0); }
       }
-    }
-    ctx.putImageData(idata, 0, 0);
-    cb(cv.toDataURL("image/png"));
-  };
-  img.src = dataUri;
+      for (let y = 0; y < h; y++) {
+        const l0 = y * w, r0 = y * w + w - 1;
+        if (!vis[l0] && isW(l0 * 4)) { vis[l0] = 1; st.push(l0); }
+        if (!vis[r0] && isW(r0 * 4)) { vis[r0] = 1; st.push(r0); }
+      }
+      while (st.length) {
+        const p = st.pop();
+        d[p * 4 + 3] = 0;
+        const x = p % w, y = (p - x) / w;
+        for (const np of [x > 0 ? p - 1 : -1, x + 1 < w ? p + 1 : -1, y > 0 ? p - w : -1, y + 1 < h ? p + w : -1]) {
+          if (np >= 0 && !vis[np] && isW(np * 4)) { vis[np] = 1; st.push(np); }
+        }
+      }
+      ctx.putImageData(idata, 0, 0);
+      const out = cv.toDataURL("image/png");
+      if (typeof cb === "function") cb(out);
+      resolve(out);
+    };
+    img.onerror = () => {
+      if (typeof cb === "function") cb(dataUri);
+      resolve(dataUri);
+    };
+    img.src = dataUri;
+  });
+  return prom;
 }

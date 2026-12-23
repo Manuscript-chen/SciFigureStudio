@@ -19,7 +19,13 @@ from learning_memory import (
     save_learning_decisions as _save_learning_decisions,
 )
 from math_renderer import render_latex_svg
-from storage_guard import atomic_write_json, load_json_checked, validate_safe_path
+from storage_guard import (
+    append_custom_figure,
+    atomic_write_json,
+    load_custom_figures,
+    load_json_checked,
+    validate_safe_path,
+)
 
 LOGGER = logging.getLogger("scifigure.scene")
 
@@ -113,11 +119,20 @@ class SceneStore:
                 "passiveOver": "",
                 "blocks": [],
             }]
+        for cfig in load_custom_figures(self.scenes_dir):
+            if isinstance(cfig, dict) and cfig.get("id") and not any(f.get("id") == cfig["id"] for f in self.payload["figures"]):
+                self.payload["figures"].append(cfig)
         self.scenes = {}
         for fig in self.payload["figures"]:
             fid = fig["id"]
             self.scenes[fid] = self._load_scene(fid)
         return self.payload
+
+    def create_blank_figure(self, name: str = "新建科研画布", width: int = 900, height: int = 540) -> Dict[str, Any]:
+        fig = append_custom_figure(self.scenes_dir, name=name, width=width, height=height)
+        self.payload.setdefault("figures", []).append(fig)
+        self.scenes[fig["id"]] = self._load_scene(fig["id"])
+        return fig
 
     def _scene_path(self, fig_id: str) -> pathlib.Path:
         safe = re.sub(r"[^a-zA-Z0-9_\-]", "_", fig_id)

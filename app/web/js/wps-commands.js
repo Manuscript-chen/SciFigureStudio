@@ -121,9 +121,11 @@ export function hitTestStackAtPoint(svgPt) {
   return hits;
 }
 
-export function nudgeZOrder(ids, mode) {
+export function nudgeZOrder(idsOrMode, maybeMode) {
   const fig = getCurFig();
-  if (!fig || !ids.length) return;
+  const ids = typeof idsOrMode === "string" ? APP.selectedIds : (Array.isArray(idsOrMode) ? idsOrMode : APP.selectedIds);
+  const mode = typeof idsOrMode === "string" ? idsOrMode : maybeMode;
+  if (!fig || !ids.length || !mode) return;
   pushHistory();
   for (const id of ids) {
     const it = findItem(id, fig);

@@ -61,16 +61,27 @@ function switchFigureById(figId) {
   requestAnimationFrame(fitViewport);
 }
 
+async function createBlankFigure(name = "新建科研画布", width = 900, height = 540) {
+  const res = await apiPost("/api/figures/new", { name, width, height });
+  if (!res.ok || !res.figure) { showToast(humanError(res, "新建画布失败")); return null; }
+  APP.payload.figures = [...(APP.payload.figures || []), res.figure];
+  APP.scenes[res.figure.id] = res.scene || getScene(res.figure.id);
+  const sel = document.getElementById("figureSelect");
+  if (sel) sel.innerHTML = APP.payload.figures.map((f) => `<option value="${escAttr(f.id)}">${escAttr(f.name)}</option>`).join("");
+  switchFigureById(res.figure.id);
+  return res.figure;
+}
+
 registerHooks({ renderCanvas, renderSidebar: renderSidebarAll, renderAiDrawerMeta });
 registerRenderCallbacks({ bindElementEvents, startCornerResize, startConnectorHandleDrag, applyCanvasTransform, updateFloatBar });
 registerInteractionCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer });
 registerInspectorCallbacks({ toggleAiDrawer });
 registerSwapCallbacks({ onAskAiSwap: openAiChatWithPrompt });
 registerIconStudioCallbacks({ onAiGenIcon: openAiChatWithPrompt });
-registerTemplateStudioCallbacks({ onAiGenTpl: openAiChatWithPrompt });
+registerTemplateStudioCallbacks({ onAiGenTpl: openAiChatWithPrompt, onCreateBlankFig: createBlankFigure });
 registerContextMenuCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer, openInlineTextEditor });
 registerTouchCallbacks({ clientToSvg, applyCanvasTransform, openInlineTextEditor, cancelMoveDrag: cancelActiveMoveDrag });
-registerWpsChromeCallbacks({ onSwitchFig: switchFigureById, onFitViewport: fitViewport });
+registerWpsChromeCallbacks({ onSwitchFig: switchFigureById, onFitViewport: fitViewport, onCreateBlankFig: () => createBlankFigure() });
 
 const POPOVERS = [
   { menuId: "shapeMenu", btnId: "btnShapeTool" },
@@ -153,14 +164,22 @@ function renderShapePicker() {
       if (APP.mobileSheetOpen) setMobileSheetOpen(false);
       if (kind === "connector") {
         const sec = FULL_SHAPE_SECTIONS[0];
-        const cObj = sec.items.find((x) => x.id === id);
-        APP.activeConn = cObj?.conn || "straight";
+        const cObj = sec.items.find((x) => x.id === id) || {};
+        const baseConn = cObj.conn || "straight";
+        APP.activeConn = baseConn;
+        APP.activeConnCfg = {
+          conn: baseConn === "bi_arrow" || baseConn === "dashed_arrow" ? "straight" : baseConn,
+          startM: cObj.startM || (baseConn === "bi_arrow" ? "arrow" : "none"),
+          endM: cObj.endM ?? "arrow",
+          dash: cObj.dash || (baseConn === "dashed_arrow" ? "6,4" : "none"),
+          name: cObj.name || b.getAttribute("aria-label") || "连线",
+        };
         setTool("connector");
-        showToast(`已选“${b.getAttribute("aria-label")}”，在画布拖拽绘制`);
+        showToast(`已选“${APP.activeConnCfg.name}”，在画布拖拽绘制`);
       } else {
         APP.activeShape = id;
         setTool("shape");
-        showToast(`已选“${b.getAttribute("aria-label")}”，在画布拖拽绘制（按 Shift 等比）`);
+        showToast(`已选“${b.getAttribute("aria-label")}”，点击或拖拽画布绘制`);
       }
     };
   });
@@ -239,12 +258,21 @@ function initUI() {
 
   document.getElementById("connPickerGrid").innerHTML = CONNECTOR_STYLES.map((c) => `<button type="button" class="pick-tile ${APP.activeConn === c.id ? "active" : ""}" data-pick-conn="${c.id}">${c.icon}<span>${c.name}</span></button>`).join("");
   document.querySelectorAll("[data-pick-conn]").forEach((b) => b.onclick = () => {
-    APP.activeConn = b.dataset.pickConn;
+    const cid = b.dataset.pickConn;
+    const cObj = CONNECTOR_STYLES.find((x) => x.id === cid) || {};
+    APP.activeConn = cid;
+    APP.activeConnCfg = {
+      conn: cid,
+      startM: cObj.startM || "none",
+      endM: cObj.endM ?? "arrow",
+      dash: cObj.dash || "none",
+      name: cObj.name || b.innerText.trim(),
+    };
     document.querySelectorAll("[data-pick-conn]").forEach((x) => x.classList.toggle("active", x === b));
     closeAllPopovers();
     if (APP.mobileSheetOpen) setMobileSheetOpen(false);
     setTool("connector");
-    showToast(`已选“${b.innerText.trim()}”，在画布拖拽绘制`);
+    showToast(`已选“${APP.activeConnCfg.name}”，在画布拖拽绘制`);
   });
 
   document.addEventListener("click", (e) => {

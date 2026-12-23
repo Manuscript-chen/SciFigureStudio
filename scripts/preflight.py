@@ -171,6 +171,12 @@ def run_static_layers() -> List[str]:
     catalogs_src = (JS_DIR / "catalogs.js").read_text(encoding="utf-8")
     errs.extend(check_error_code_contract(backend_srcs, catalogs_src))
 
+    # Regression guard for BUG-021: agy CLI --print-timeout requires Go duration unit (e.g. "180s")
+    server_src = backend_srcs.get("server.py", "")
+    m_to = re.search(r'"--print-timeout"\s*,\s*"([^"]+)"', server_src)
+    if not m_to or not re.match(r"^\d+(?:ms|s|m|h)$", m_to.group(1)):
+        errs.append(f"app/server.py --print-timeout must include Go duration unit (e.g. 180s), got: {m_to.group(1) if m_to else 'MISSING'}")
+
     # Layer 4: CSS architecture & design floor
     css_text = (WEB_DIR / "styles.css").read_text(encoding="utf-8")
     errs.extend(check_css_static(css_text))
@@ -696,13 +702,61 @@ def _run_playwright_probes(
             if page.locator('#mainSvg [data-bid^="add_bi_"]').count() < 1:
                 errs.append("Inserting Bioicons colored scientific SVG onto canvas failed")
 
-            # Publication WYSIWYG Template Studio (10 Nature/CVPR/NSFC templates + custom save & delete)
+            # Permanent regression guard for BUG-022 & BUG-024: render ALL shapes & connectors in FULL_SHAPE_SECTIONS with 0 errors
+            all_sh_res = page.evaluate("""async () => {
+              const { FULL_SHAPE_SECTIONS } = await import('/js/shapes-extended.js');
+              const { renderShapeMarkup, renderConnectorMarkup } = await import('/js/svg-shapes.js');
+              const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+              svg.setAttribute('viewBox', '0 0 200 120');
+              svg.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:200px;height:120px;';
+              document.body.appendChild(svg);
+              const bad = [];
+              let count = 0;
+              for (const sec of FULL_SHAPE_SECTIONS) {
+                for (const it of sec.items) {
+                  count++;
+                  try {
+                    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+                    if (sec.kind === 'connector') {
+                      const base = it.conn === 'bi_arrow' || it.conn === 'dashed_arrow' ? 'straight' : it.conn;
+                      g.innerHTML = renderConnectorMarkup(svg, {
+                        id: 'pf_' + it.id, connStyle: base, x: 12, y: 90, x2: 180, y2: 24,
+                        colorHex: '#1e3a5f', strokeWidth: 2,
+                        strokeDash: it.dash || (it.conn === 'dashed_arrow' ? '6,4' : 'none'),
+                        startMarker: it.startM || (it.conn === 'bi_arrow' ? 'arrow' : 'none'),
+                        endMarker: it.endM ?? 'arrow',
+                      });
+                    } else {
+                      g.innerHTML = renderShapeMarkup(svg, {
+                        id: 'pf_' + it.id, shapeType: it.id, x: 16, y: 16, w: 140, h: 76,
+                        fillMode: 'solid', fillHex: '#1e3a5f', fillOpacity: 0.16,
+                        strokeMode: 'solid', strokeHex: '#1e3a5f', strokeWidth: 1.6,
+                        strokeDash: it.id === 'dashed_frame' ? '6,4' : 'none', rx: 6,
+                        subfigLabel: '(b)',
+                      });
+                    }
+                    svg.appendChild(g);
+                    const bb = g.getBBox();
+                    g.remove();
+                    if (!(bb.width > 1 && bb.height > 1)) bad.push(it.id + ':empty_bbox');
+                  } catch (e) {
+                    bad.push(it.id + ':' + String(e));
+                  }
+                }
+              }
+              svg.remove();
+              return { count, bad };
+            }""")
+            if all_sh_res["bad"] or all_sh_res["count"] < 85:
+                errs.append(f"BUG-022/024 shape render audit failed ({all_sh_res['count']} tested): {all_sh_res['bad'][:5]}")
+
+            # Publication WYSIWYG Visual Template Studio (8 non-table Nature/BioRender/CVPR/Keynote templates + blank canvas apply + custom save/delete)
             page.click("#btnTemplateStudio")
             page.wait_for_selector("#templateModal.open", timeout=4000)
             page.wait_for_selector("#tplGridHost .tpl-card", timeout=5000)
             page.wait_for_timeout(160)
-            if page.locator("#tplGridHost .tpl-card").count() < 10:
-                errs.append(f"Expected >= 10 publication WYSIWYG templates, got {page.locator('#tplGridHost .tpl-card').count()}")
+            if page.locator("#tplGridHost .tpl-card").count() < 8:
+                errs.append(f"Expected >= 8 visual publication templates, got {page.locator('#tplGridHost .tpl-card').count()}")
             if screenshots_dir:
                 page.screenshot(path=str(screenshots_dir / "desktop_1440_template_studio.png"))
             page.click("#btnShowSaveTpl")
@@ -714,8 +768,22 @@ def _run_playwright_probes(
                 errs.append("Saving custom template did not persist into 我的自定义模板")
             page.locator('[data-del-utpl]').first.click()
             page.wait_for_timeout(200)
-            page.keyboard.press("Escape")
+            # Apply first visual template onto a fresh blank canvas and verify clean render + zero overlap with fig1_T2
+            page.click('.ic-tab[data-tcat="all"]')
             page.wait_for_timeout(120)
+            tabs_before = page.locator("#wpsDocTabs .doc-tab").count()
+            page.locator('[data-apply-btpl]').first.click()
+            page.wait_for_timeout(320)
+            tabs_after = page.locator("#wpsDocTabs .doc-tab").count()
+            if tabs_after != tabs_before + 1 or page.locator('#mainSvg [data-bid^="add_tpl_"]').count() < 12:
+                errs.append(f"Applying visual template to new blank canvas failed: tabs {tabs_before}->{tabs_after}, items={page.locator('#mainSvg [data-bid^=\"add_tpl_\"]').count()}")
+            if screenshots_dir:
+                page.click("#canvasStage", position={"x": 20, "y": 20})
+                page.wait_for_timeout(120)
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_template_applied.png"))
+            # Switch back to the original first figure for the rest of the probes
+            page.locator("#wpsDocTabs .doc-tab").first.click()
+            page.wait_for_timeout(220)
 
             # Vector LaTeX Formula modal (9-tab structure bar + Matrix test) -> insert onto canvas
             page.click("#btnMathTool")
@@ -839,29 +907,80 @@ def _run_playwright_probes(
                 errs.append(f"U7 tab layout jitter {jitter:.2f}px > 1.5px")
             info["tab_jitter_px"] = round(jitter, 2)
 
-            # Verify Same-Type Swap tab on a real 3D/raster or shape element
-            swap_target = page.locator("#mainSvg .svg-atom.kind-raster").first
-            if swap_target.count() == 0:
-                swap_target = page.locator("#mainSvg .svg-atom.kind-asset, #mainSvg .svg-atom.kind-module").first
-            if swap_target.count() > 0:
-                swap_target.click(force=True)
-                page.wait_for_timeout(120)
-                page.click('[data-stab="swap"]')
-                page.wait_for_timeout(160)
-                if page.locator("#sideBody .swap-card, #sideBody .swap-ic-tile, #sideBody .pick-tile, #sideBody .wa-card").count() < 1:
-                    errs.append("Same-Type Swap panel rendered no swap options for selected component")
+            # Permanent regression guard for BUG-023: Same-Type Swap on real 3D asset (.kind-asset3d) MUST render visible img/svg thumbnails
+            swap_3d_chk = page.evaluate("""async () => {
+              const { APP } = await import('/js/state.js');
+              const { renderSidebar } = await import('/js/inspector.js');
+              const fig = APP.payload.figures.find(f => f.id === APP.figId) || APP.payload.figures[0];
+              const blk = (fig.blocks || []).find(b => b.kind === 'asset3d');
+              if (!blk) return { skipped: true };
+              APP.selectedIds = [blk.id];
+              APP.sideTab = 'swap';
+              renderSidebar();
+              await new Promise(r => setTimeout(r, 260));
+              const cards = [...document.querySelectorAll('#sideBody .swap-card[data-sw-aid]')];
+              const imgs = [...document.querySelectorAll('#sideBody .swap-card[data-sw-aid] .swap-thumb img')];
+              const svgs = [...document.querySelectorAll('#sideBody .swap-card[data-sw-aid] .swap-thumb svg')];
+              const emptyThumbs = [...document.querySelectorAll('#sideBody .swap-card[data-sw-aid] .swap-thumb')].filter(t => !t.querySelector('img, svg')).length;
+              return {
+                skipped: false,
+                cardCount: cards.length,
+                imgLoaded: imgs.filter(i => i.complete && i.naturalWidth > 0).length,
+                imgTotal: imgs.length,
+                svgCount: svgs.length,
+                emptyThumbs,
+              };
+            }""")
+            if not swap_3d_chk.get("skipped"):
+                if swap_3d_chk["cardCount"] < 1 or swap_3d_chk["emptyThumbs"] > 0 or (swap_3d_chk["imgLoaded"] + swap_3d_chk["svgCount"]) < 1:
+                    errs.append(f"BUG-023 3D Same-Type Swap preview broken: {swap_3d_chk}")
                 if screenshots_dir:
                     page.screenshot(path=str(screenshots_dir / "desktop_1440_same_type_swap.png"))
+                # Regression guard for BUG-027: Z-order button in Props panel must actually update zOffset
+                page.click('[data-stab="props"]')
+                page.wait_for_timeout(100)
+                z_ok = page.evaluate("""async () => {
+                  const { APP, getBc, undo } = await import('/js/state.js');
+                  const id = APP.selectedIds[0];
+                  document.querySelector('#sideBody [data-z="front"]')?.click();
+                  await new Promise(r => setTimeout(r, 80));
+                  const val = getBc(APP.figId, id).zOffset;
+                  undo();
+                  await new Promise(r => setTimeout(r, 80));
+                  return val;
+                }""")
+                if z_ok != 45:
+                    errs.append(f"BUG-027 inspector Z-order button failed (expected zOffset=45, got {z_ok})")
+            else:
                 page.click('[data-stab="props"]')
                 page.wait_for_timeout(80)
 
-            # Select a text element -> verify U3 custom color picker & U8 IME Enter protection
+            # Select a text element -> verify U3 custom color picker, BUG-028 sidebar focus safety, & U8 IME Enter protection
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(120)
             text_atoms = page.locator("#mainSvg .svg-atom.kind-text")
             if text_atoms.count() > 0:
                 text_atoms.first.click(force=True)
                 page.wait_for_timeout(120)
                 if screenshots_dir:
                     page.screenshot(path=str(screenshots_dir / "desktop_1440_text_inspector.png"))
+                # Regression guard for BUG-028 & BUG-029: #propText must load original text AND keep focus while typing
+                focus_kept = page.evaluate("""() => {
+                  const ta = document.getElementById('propText');
+                  if (!ta) return { ok: false, reason: 'missing #propText' };
+                  const orig = ta.value;
+                  if (!orig.trim()) return { ok: false, reason: 'BUG-029 empty #propText on original SVG text' };
+                  ta.focus();
+                  ta.value = orig + '!';
+                  ta.dispatchEvent(new Event('input', { bubbles: true }));
+                  const kept = document.activeElement === ta;
+                  ta.value = orig;
+                  ta.dispatchEvent(new Event('input', { bubbles: true }));
+                  ta.blur();
+                  return { ok: kept, orig };
+                }""")
+                if not focus_kept.get("ok"):
+                    errs.append(f"BUG-028/029 #propText edit failed: {focus_kept}")
                 raw_color_vis = page.evaluate("""() => {
                   const bad = [];
                   document.querySelectorAll('input[type="color"]').forEach(el => {

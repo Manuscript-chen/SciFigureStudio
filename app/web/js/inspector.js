@@ -228,7 +228,7 @@ function renderPropsTab(body, fig) {
 
   // --- C1: FULL CUSTOMIZABLE TEXTBOX & WORDART ---
   if (it.kind === "text") {
-    const curTxt = it.isAdded ? (it.text || "") : (bc.textEdit ?? it.text ?? "");
+    const curTxt = it.isAdded ? (it.text || "") : (bc.textEdit ?? it.origText ?? it.text ?? it.label ?? "");
     const curFont = (it.isAdded ? it.fontFamily : bc.fontFamily) || FONT_FAMILIES[0].id;
     const isB = Boolean(it.isAdded ? it.bold : bc.boldToggle);
     const isI = Boolean(it.isAdded ? it.italic : bc.italicToggle);
@@ -316,8 +316,8 @@ function renderPropsTab(body, fig) {
     bindCommonHeader(); bindZRow(body);
     const ta = document.getElementById("propText");
     bindImeGuard(ta);
-    ta.addEventListener("input", () => { if (it.isAdded) it.text = ta.value; else bc.textEdit = ta.value; commitChange(false); });
-    ta.addEventListener("change", () => commitChange(true));
+    ta.addEventListener("input", () => { if (it.isAdded) it.text = ta.value; else bc.textEdit = ta.value; commitChange(true); });
+    ta.addEventListener("change", () => commitChange(false));
     document.getElementById("propFont").onchange = (e) => { pushHistory(); if (it.isAdded) it.fontFamily = e.target.value; else bc.fontFamily = e.target.value; commitChange(); };
     document.getElementById("btnFDec").onclick = () => { pushHistory(); if (it.isAdded) it.fontSize = Math.max(8, (it.fontSize || 13) - 1); else bc.fontDelta = Math.max(-8, (bc.fontDelta || 0) - 1); commitChange(); };
     document.getElementById("btnFInc").onclick = () => { pushHistory(); if (it.isAdded) it.fontSize = Math.min(54, (it.fontSize || 13) + 1); else bc.fontDelta = Math.min(24, (bc.fontDelta || 0) + 1); commitChange(); };
@@ -329,13 +329,14 @@ function renderPropsTab(body, fig) {
     body.querySelectorAll("[data-tva]").forEach((b) => b.onclick = () => { pushHistory(); it.valign = b.dataset.tva; commitChange(); });
     document.getElementById("btnTxtHoriz")?.addEventListener("click", () => { pushHistory(); it.vertical = false; commitChange(); });
     document.getElementById("btnTxtVert")?.addEventListener("click", () => { pushHistory(); it.vertical = true; const ow = it.w ?? it.width ?? 160, oh = it.h ?? it.height ?? 42; if (ow > oh) { it.w = Math.max(34, oh); it.h = Math.max(120, ow); } commitChange(); });
-    document.getElementById("slLineH")?.addEventListener("input", (e) => { it.lineHeight = Number(e.target.value) / 10; commitChange(false); });
-    document.getElementById("slLetterS")?.addEventListener("input", (e) => { it.letterSpacing = Number(e.target.value); commitChange(false); });
+    const syncVal = (el, txt) => { const v = el?.parentElement?.querySelector(".val"); if (v) v.textContent = txt; };
+    document.getElementById("slLineH")?.addEventListener("input", (e) => { it.lineHeight = Number(e.target.value) / 10; syncVal(e.target, it.lineHeight.toFixed(1)); commitChange(true); });
+    document.getElementById("slLetterS")?.addEventListener("input", (e) => { it.letterSpacing = Number(e.target.value); syncVal(e.target, `${Math.round(it.letterSpacing)}px`); commitChange(true); });
     document.getElementById("tbW")?.addEventListener("change", (e) => { pushHistory(); it.w = Math.max(24, Number(e.target.value) || 120); it.width = it.w; commitChange(); });
     document.getElementById("tbH")?.addEventListener("change", (e) => { pushHistory(); it.h = Math.max(22, Number(e.target.value) || 40); it.height = it.h; commitChange(); });
-    document.getElementById("slTbRx")?.addEventListener("input", (e) => { it.rx = Number(e.target.value); commitChange(false); });
-    document.getElementById("slTbPad")?.addEventListener("input", (e) => { it.padX = Number(e.target.value); it.padY = Math.max(2, Math.round(it.padX * 0.7)); commitChange(false); });
-    document.getElementById("slTbBw")?.addEventListener("input", (e) => { it.borderWidth = Number(e.target.value); commitChange(false); });
+    document.getElementById("slTbRx")?.addEventListener("input", (e) => { it.rx = Number(e.target.value); syncVal(e.target, `${Math.round(it.rx)}px`); commitChange(true); });
+    document.getElementById("slTbPad")?.addEventListener("input", (e) => { it.padX = Number(e.target.value); it.padY = Math.max(2, Math.round(it.padX * 0.7)); syncVal(e.target, `${Math.round(it.padX)}px`); commitChange(true); });
+    document.getElementById("slTbBw")?.addEventListener("input", (e) => { it.borderWidth = Number(e.target.value); syncVal(e.target, `${it.borderWidth}px`); commitChange(true); });
     body.querySelectorAll("[data-tbdash]").forEach((b) => b.onclick = () => { pushHistory(); it.borderDash = b.dataset.tbdash; commitChange(); });
     body.querySelectorAll("[data-eff]").forEach((b) => b.onclick = () => { pushHistory(); it.effect = b.dataset.eff; commitChange(); });
 
@@ -396,7 +397,7 @@ function renderPropsTab(body, fig) {
       title: "连线颜色", hex: it.colorHex || "#1E56C5",
       onApply: (hex) => { pushHistory(); it.colorHex = hex || "#1E56C5"; commitChange(); },
     });
-    document.getElementById("slCsw").oninput = (e) => { it.strokeWidth = Number(e.target.value); commitChange(false); };
+    document.getElementById("slCsw").oninput = (e) => { it.strokeWidth = Number(e.target.value); const v = e.target.parentElement?.querySelector(".val"); if (v) v.textContent = `${it.strokeWidth}px`; commitChange(true); };
     body.querySelectorAll("[data-cdash]").forEach((b) => b.onclick = () => { pushHistory(); it.strokeDash = b.dataset.cdash; commitChange(); });
     document.getElementById("selStartM").onchange = (e) => { pushHistory(); it.startMarker = e.target.value; commitChange(); };
     document.getElementById("selEndM").onchange = (e) => { pushHistory(); it.endMarker = e.target.value; commitChange(); };
@@ -462,8 +463,8 @@ function renderPropsTab(body, fig) {
   const stxt = document.getElementById("inShapeTxt");
   if (stxt) {
     bindImeGuard(stxt);
-    stxt.oninput = () => { it.innerText = stxt.value; it.text = stxt.value; commitChange(false); };
-    stxt.onchange = () => commitChange(true);
+    stxt.oninput = () => { it.innerText = stxt.value; it.text = stxt.value; commitChange(true); };
+    stxt.onchange = () => commitChange(false);
   }
   document.getElementById("btnShapeTxtCol")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
     title: "图形内文字色", hex: it.textColor || "#0F172A",
@@ -495,7 +496,9 @@ function renderPropsTab(body, fig) {
   document.getElementById("slFillOp")?.addEventListener("input", (e) => {
     const v = Number(e.target.value) / 100;
     if (it.isAdded) it.fillOpacity = v; else if (bc) bc.fillOpacity = v;
-    commitChange(false);
+    const lbl = e.target.parentElement?.querySelector(".val");
+    if (lbl) lbl.textContent = `${Math.round(v * 100)}%`;
+    commitChange(true);
   });
   document.getElementById("btnNoStroke")?.addEventListener("click", () => {
     pushHistory();
@@ -510,7 +513,9 @@ function renderPropsTab(body, fig) {
   document.getElementById("slSw")?.addEventListener("input", (e) => {
     const v = Number(e.target.value);
     if (it.isAdded) it.strokeWidth = v; else if (bc) bc.strokeWidth = v;
-    commitChange(false);
+    const lbl = e.target.parentElement?.querySelector(".val");
+    if (lbl) lbl.textContent = `${v}px`;
+    commitChange(true);
   });
   body.querySelectorAll("[data-sdash]").forEach((b) => b.onclick = () => { pushHistory(); if (it.isAdded) it.strokeDash = b.dataset.sdash; else if (bc) bc.strokeDash = b.dataset.sdash; commitChange(); });
   body.querySelectorAll("[data-eff]").forEach((b) => b.onclick = () => { pushHistory(); it.effect = b.dataset.eff; commitChange(); });

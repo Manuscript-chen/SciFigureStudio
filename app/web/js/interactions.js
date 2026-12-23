@@ -1,11 +1,11 @@
 /* Canvas Pointer Interactions: Snap Guides, Overlap Alt-Click Cycle, Right-Click Menu, Drag, Resize & IME Editor */
 
-import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { closeContextMenu, openContextMenu, updateFloatBar } from "/js/context-menu.js";
 import { openMathModal } from "/js/math-modal.js";
 import { APP, bindImeGuard, commitChange, expandWithGroups, findItem, getBc, getCurFig, getScene, hexRgba, isImeEvent, isLocked, pushHistory, showToast } from "/js/state.js";
 import { composeTransform, renderCanvas } from "/js/svg-render.js";
+import { buildConnectorItem, buildShapeItem, renderConnectorMarkup, renderShapeMarkup } from "/js/svg-shapes.js";
 import { checkTouchDoubleTap, isMultiTouchActive } from "/js/touch-gestures.js";
 import { applyBrushTo, duplicateSelected, hitTestStackAtPoint, setTool } from "/js/wps-commands.js";
 
@@ -505,58 +505,55 @@ export function initStageEvents() {
     const draft = document.getElementById("draftLayer");
     const om = (ev) => {
       curPt = clientToSvg(ev.clientX, ev.clientY);
-      if (APP.tool === "shape" && (ev.shiftKey || APP.activeShape === "circle" || APP.activeShape === "donut" || APP.activeShape === "pie_wedge")) {
+      const isSym = ["circle", "donut", "pie_wedge", "op_plus", "op_mul", "op_sigma", "no_symbol", "flow_sum", "star4", "star5", "star6"].includes(APP.activeShape);
+      if (APP.tool === "shape" && (ev.shiftKey || isSym)) {
         const s = Math.max(Math.abs(curPt.x - startPt.x), Math.abs(curPt.y - startPt.y));
         curPt = { x: startPt.x + Math.sign(curPt.x - startPt.x || 1) * s, y: startPt.y + Math.sign(curPt.y - startPt.y || 1) * s };
       }
       if (!draft) return;
       if (APP.tool === "connector") {
-        draft.innerHTML = `<line x1="${startPt.x}" y1="${startPt.y}" x2="${curPt.x}" y2="${curPt.y}" stroke="#2563eb" stroke-width="2" stroke-dasharray="4 2"/>`;
+        draft.innerHTML = `<g opacity="0.88">${renderConnectorMarkup(svg, buildConnectorItem("draft_c", startPt.x, startPt.y, curPt.x, curPt.y))}</g>`;
+      } else if (APP.tool === "shape") {
+        const x = Math.min(startPt.x, curPt.x), y = Math.min(startPt.y, curPt.y);
+        draft.innerHTML = `<g opacity="0.88">${renderShapeMarkup(svg, buildShapeItem("draft_s", APP.activeShape, x, y, Math.max(12, Math.abs(curPt.x - startPt.x)), Math.max(12, Math.abs(curPt.y - startPt.y))))}</g>`;
       } else {
         const x = Math.min(startPt.x, curPt.x), y = Math.min(startPt.y, curPt.y);
-        const w = Math.abs(curPt.x - startPt.x), h = Math.abs(curPt.y - startPt.y);
-        const col = APP.tool === "ai_region" ? "#0f766e" : "#1d4ed8";
-        draft.innerHTML = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="${hexRgba(col, 0.1)}" stroke="${col}" stroke-width="1.6" stroke-dasharray="5 3"/>`;
+        draft.innerHTML = `<rect x="${x}" y="${y}" width="${Math.abs(curPt.x - startPt.x)}" height="${Math.abs(curPt.y - startPt.y)}" rx="5" fill="${hexRgba("#0f766e", 0.1)}" stroke="#0f766e" stroke-width="1.6" stroke-dasharray="5 3"/>`;
       }
     };
     const ou = () => {
       window.removeEventListener("pointermove", om); window.removeEventListener("pointerup", ou);
       APP.dragMode = null; if (draft) draft.innerHTML = "";
-      if (Math.hypot(curPt.x - startPt.x, curPt.y - startPt.y) < 10) return;
+      const dist = Math.hypot(curPt.x - startPt.x, curPt.y - startPt.y);
+
+      if (APP.tool === "shape" && dist < 10) {
+        pushHistory();
+        const nid = `add_shp_${Date.now().toString(36)}`;
+        const isSq = ["circle", "donut", "pie_wedge", "op_plus", "op_mul", "op_sigma", "no_symbol", "flow_sum", "math_plus", "math_minus", "math_eq", "math_neq"].includes(APP.activeShape);
+        const dw = isSq ? 64 : (APP.activeShape === "subfig_badge" ? 40 : (APP.activeShape === "table3" || APP.activeShape === "legend_strip" ? 210 : 128));
+        const dh = isSq ? 64 : (APP.activeShape === "subfig_badge" ? 28 : (APP.activeShape === "table3" ? 96 : (APP.activeShape === "legend_strip" ? 30 : 72)));
+        sc.addedItems.push(buildShapeItem(nid, APP.activeShape, startPt.x - dw / 2, startPt.y - dh / 2, dw, dh));
+        setTool("select"); APP.selectedIds = [nid]; commitChange();
+        return;
+      }
+      if (dist < 10) return;
 
       pushHistory();
       if (APP.tool === "connector") {
         const nid = `add_conn_${Date.now().toString(36)}`;
-        sc.addedItems.push({
-          id: nid, isAdded: true, addType: "connector", kind: "connector",
-          connStyle: APP.activeConn, label: `连线·${CONNECTOR_STYLES.find((c) => c.id === APP.activeConn)?.name || "箭头"}`,
-          x: Math.round(startPt.x), y: Math.round(startPt.y), x2: Math.round(curPt.x), y2: Math.round(curPt.y),
-          midRatio: 0.5, curveOffset: 34, colorHex: "#2563eb", strokeWidth: 2, strokeDash: "none",
-          startMarker: "none", endMarker: "arrow", zOffset: 10, locked: false,
-        });
+        sc.addedItems.push(buildConnectorItem(nid, startPt.x, startPt.y, curPt.x, curPt.y));
         setTool("select"); APP.selectedIds = [nid]; commitChange();
       } else if (APP.tool === "shape") {
         const nid = `add_shp_${Date.now().toString(36)}`;
-        const x = Math.min(startPt.x, curPt.x), y = Math.min(startPt.y, curPt.y);
-        const shpMeta = SHAPES_CATALOG.find((s) => s.id === APP.activeShape);
-        sc.addedItems.push({
-          id: nid, isAdded: true, addType: "shape",
-          kind: ["rect", "roundrect", "dashed_frame", "corners", "slab25d"].includes(APP.activeShape) ? "plate" : "module",
-          shapeType: APP.activeShape, label: `形状·${shpMeta?.name || APP.activeShape}`,
-          x: Math.round(x), y: Math.round(y), w: Math.round(Math.abs(curPt.x - startPt.x)), h: Math.round(Math.abs(curPt.y - startPt.y)),
-          rx: 8, rotate: 0, fillHex: "#2563eb", fillOpacity: 0.12, gradient: APP.activeShape === "slab25d",
-          strokeHex: "#2563eb", strokeWidth: 1.6, strokeDash: APP.activeShape === "dashed_frame" ? "6,4" : "none", zOffset: 5, locked: false,
-        });
+        sc.addedItems.push(buildShapeItem(nid, APP.activeShape, Math.min(startPt.x, curPt.x), Math.min(startPt.y, curPt.y), Math.abs(curPt.x - startPt.x), Math.abs(curPt.y - startPt.y)));
         setTool("select"); APP.selectedIds = [nid]; commitChange();
       } else if (APP.tool === "ai_region") {
         const nid = `ai_reg_${Date.now().toString(36)}`;
-        const x = Math.min(startPt.x, curPt.x), y = Math.min(startPt.y, curPt.y);
         sc.aiRegions.push({
           id: nid, isAiRegion: true, kind: "region", label: `AI 圈选区 ${(sc.aiRegions || []).length + 1}`,
-          rect: { x: Math.round(x), y: Math.round(y), w: Math.round(Math.abs(curPt.x - startPt.x)), h: Math.round(Math.abs(curPt.y - startPt.y)) },
+          rect: { x: Math.round(Math.min(startPt.x, curPt.x)), y: Math.round(Math.min(startPt.y, curPt.y)), w: Math.round(Math.abs(curPt.x - startPt.x)), h: Math.round(Math.abs(curPt.y - startPt.y)) },
         });
-        setTool("select"); APP.selectedIds = [nid];
-        _toggleAiDrawer(true); commitChange();
+        setTool("select"); APP.selectedIds = [nid]; _toggleAiDrawer(true); commitChange();
         document.getElementById("aiPromptInput")?.focus();
       }
     };

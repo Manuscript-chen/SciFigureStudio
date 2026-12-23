@@ -21,6 +21,7 @@ export const APP = {
   tool: "select",
   activeShape: "roundrect",
   activeConn: "elbow",
+  activeConnCfg: { conn: "elbow", startM: "none", endM: "arrow", dash: "none", name: "折线箭头" },
   brushMode: 0,
   brushStyle: null,
   sideTab: "props",

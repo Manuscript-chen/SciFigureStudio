@@ -141,7 +141,7 @@ export function isSciSpecialShape(shapeType) {
   return Boolean(ICON_PATHS[shapeType]) || ["table3", "scalebar", "legend_strip", "subfig_badge"].includes(shapeType);
 }
 
-export function renderSciSpecialMarkup(shapeType, x, y, w, h, f, op, st, sw) {
+export function renderSciSpecialMarkup(shapeType, x, y, w, h, f, op, st, sw, customText = "") {
   const fill = hexRgba(f || "#2563eb", Math.max(op ?? 0.14, 0.12));
   const stroke = st || "#2563eb";
   const width = Math.max(w || 48, 16);
@@ -158,7 +158,7 @@ export function renderSciSpecialMarkup(shapeType, x, y, w, h, f, op, st, sw) {
   if (shapeType === "table3") {
     const r1 = y + height * 0.28;
     const r2 = y + height * 0.64;
-    const fs = Math.max(8, Math.min(12, height * 0.13));
+    const fs = Math.max(6, Math.min(12, height * 0.14, width * 0.066));
     return `<g>
       <rect x="${x}" y="${y}" width="${width}" height="${height}" fill="#ffffff" fill-opacity="0.96"/>
       <line x1="${x}" y1="${y + 1}" x2="${x + width}" y2="${y + 1}" stroke="#0f172a" stroke-width="1.8"/>
@@ -190,23 +190,25 @@ export function renderSciSpecialMarkup(shapeType, x, y, w, h, f, op, st, sw) {
   }
 
   if (shapeType === "legend_strip") {
-    const fs = Math.max(8, Math.min(11.5, height * 0.42));
+    const seg = width / 3;
+    const swBox = Math.max(6, Math.min(11, seg * 0.18, height * 0.34));
+    const fs = Math.max(5.8, Math.min(11.5, height * 0.42, (seg - swBox - 8) / 3.2));
     const cy = y + height * 0.5;
     const cols = ["#3C5488", "#00A087", "#E64B35"];
     const lbls = ["控制流", "数据流", "反馈流"];
-    const seg = width / 3;
     const parts = cols.map((c, i) => {
-      const sx = x + i * seg + 8;
-      return `<rect x="${sx.toFixed(1)}" y="${(cy - 4.5).toFixed(1)}" width="11" height="9" rx="2" fill="${c}"/>`
-        + `<text x="${(sx + 15).toFixed(1)}" y="${(cy + fs * 0.34).toFixed(1)}" font-size="${fs.toFixed(1)}" font-weight="600" fill="#0f172a">${lbls[i]}</text>`;
+      const sx = x + i * seg + Math.max(4, seg * 0.08);
+      return `<rect x="${sx.toFixed(1)}" y="${(cy - swBox * 0.42).toFixed(1)}" width="${swBox.toFixed(1)}" height="${(swBox * 0.84).toFixed(1)}" rx="2" fill="${c}"/>`
+        + `<text x="${(sx + swBox + 3).toFixed(1)}" y="${(cy + fs * 0.34).toFixed(1)}" font-size="${fs.toFixed(1)}" font-weight="600" fill="#0f172a">${lbls[i]}</text>`;
     }).join("");
     return `<g><rect x="${x}" y="${y}" width="${width}" height="${height}" rx="6" fill="#ffffff" fill-opacity="0.94" stroke="#cbd5e1" stroke-width="1"/>${parts}</g>`;
   }
 
-  // subfig_badge: crisp bold Nature/IEEE panel label (a)
+  // subfig_badge: crisp bold Nature/IEEE panel label (a), (b), (c)...
   const fs = Math.max(12, Math.min(24, height * 0.62));
+  const safeLbl = String(customText || "(a)").replace(/&/g, "&amp;").replace(/</g, "&lt;");
   return `<g>
-    <rect x="${x}" y="${y}" width="${width}" height="${height}" rx="6" fill="#ffffff" fill-opacity="0.92" stroke="${stroke}" stroke-width="1.2"/>
-    <text x="${(x + width / 2).toFixed(1)}" y="${(y + height / 2 + fs * 0.34).toFixed(1)}" text-anchor="middle" font-family="Arial, Noto Sans SC, sans-serif" font-size="${fs.toFixed(1)}" font-weight="700" fill="#0f172a">(a)</text>
+    <rect x="${x}" y="${y}" width="${width}" height="${height}" rx="6" fill="#ffffff" fill-opacity="0.94" stroke="${stroke}" stroke-width="1.2"/>
+    <text x="${(x + width / 2).toFixed(1)}" y="${(y + height / 2 + fs * 0.34).toFixed(1)}" text-anchor="middle" font-family="Arial, Noto Sans SC, sans-serif" font-size="${fs.toFixed(1)}" font-weight="700" fill="#0f172a">${safeLbl}</text>
   </g>`;
 }

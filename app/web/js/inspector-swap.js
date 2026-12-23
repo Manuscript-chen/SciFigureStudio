@@ -251,8 +251,8 @@ export function renderSameTypeSwapTab(body, fig) {
         </button>
         ${cands.map((c) => `
           <button type="button" class="swap-card ${bc?.assetId === c.id ? "active" : ""}" data-sw-aid="${escAttr(c.id)}">
-            <div class="swap-thumb">${c.dataUri ? `<img src="${c.dataUri}" alt=""/>` : (c.svg || "")}</div>
-            <div class="swap-lbl">${escAttr(c.name || c.id)}</div>
+            <div class="swap-thumb">${c.preview || (c.dataUri ? `<img src="${c.dataUri}" alt=""/>` : (c.svg || ""))}</div>
+            <div class="swap-lbl">${escAttr(c.label || c.name || c.id)}</div>
           </button>`).join("")}
       </div>` : `<div class="sec-sub">当前模块暂无本地同槽位候选，可上传本地图片或让 AI 按语义生成</div>`}
       <div class="row">
@@ -277,8 +277,8 @@ export function renderSameTypeSwapTab(body, fig) {
     el.onclick = () => {
       if (!bc) return;
       const cand = cands.find((x) => x.id === el.dataset.swAid);
-      pushHistory(); bc.assetId = el.dataset.swAid; bc.assetName = cand?.name || ""; bc.customAssetUri = ""; commitChange();
-      showToast(`已精准互换为“${cand?.name || "同型素材"}”`);
+      pushHistory(); bc.assetId = el.dataset.swAid; bc.assetName = cand?.aname || cand?.label || cand?.name || ""; bc.customAssetUri = ""; commitChange();
+      showToast(`已精准互换为“${cand?.label || cand?.name || "同型素材"}”`);
     };
   });
   body.querySelectorAll("[data-sw-pst]").forEach((el) => {

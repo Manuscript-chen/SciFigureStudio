@@ -331,6 +331,7 @@
   .slide-meta { padding: 4px 6px; display: flex; flex-direction: column; gap: 1px; background: #ffffff; }
   .slide-name { font-size: 11px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slide-dim { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .slide-new-btn { margin-top: 2px; border-style: dashed; color: var(--ink-2); background: var(--chrome); }
 
   /* Right Panel: Clean Flat Swiss Inspector (Zero Box-in-Box Noise) */
   .side-tabs-wrap { padding: 8px 12px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
@@ -686,19 +687,19 @@
   .ic-fav-btn.active { color: #d97706; }
   .ic-fav-btn.active svg { fill: #d97706; }
 
-  /* Spacious 3-Column WYSIWYG Publication Template Gallery */
+  /* Spacious 2-Column Editorial Visual Template Showcase */
   .tpl-save-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line-strong); }
   .tpl-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .tpl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; max-height: 440px; overflow-y: auto; padding-right: 2px; }
+  .tpl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; max-height: 460px; overflow-y: auto; padding-right: 2px; }
   .tpl-card { position: relative; border: 1px solid var(--line-strong); border-radius: 9px; background: #ffffff; overflow: hidden; display: flex; flex-direction: column; transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease; }
-  .tpl-card-main { width: 100%; border: none; background: transparent; padding: 9px; text-align: left; cursor: pointer; font-family: inherit; display: flex; flex-direction: column; gap: 6px; color: var(--ink); }
+  .tpl-card-main { width: 100%; border: none; background: transparent; padding: 10px; text-align: left; cursor: pointer; font-family: inherit; display: flex; flex-direction: column; gap: 7px; color: var(--ink); }
   .tpl-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .tpl-card-main strong { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+  .tpl-card-main strong { font-size: 13px; font-weight: 600; color: var(--ink); }
   .tpl-venue-tag { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--inset); color: var(--ink-2); flex-shrink: 0; }
-  .tpl-card-main span.tpl-desc { font-size: 11px; color: var(--ink-3); line-height: 1.4; }
-  .tpl-thumb { width: 100%; aspect-ratio: 16 / 10; border-radius: 6px; border: 1px solid var(--line); background: #ffffff; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 4px; }
+  .tpl-card-main span.tpl-desc { font-size: 11.5px; color: var(--ink-3); line-height: 1.45; }
+  .tpl-thumb { width: 100%; aspect-ratio: 16 / 9.6; border-radius: 6px; border: 1px solid var(--line); background: #ffffff; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 6px; }
   .tpl-thumb svg { width: 100%; height: 100%; display: block; }
-  .tpl-del-btn { position: absolute; top: 7px; right: 7px; height: 21px; padding: 0 7px; border: 1px solid #fecaca; border-radius: 5px; background: #fef2f2; color: var(--danger); font-size: 11px; cursor: pointer; }
+  .tpl-del-btn { position: absolute; top: 8px; right: 8px; height: 21px; padding: 0 7px; border: 1px solid #fecaca; border-radius: 5px; background: #fef2f2; color: var(--danger); font-size: 11px; cursor: pointer; }
 
   /* Visual 16-Type Scientific Chart Gallery */
   .chart-modal-body { flex-direction: row; padding: 0; gap: 0; min-height: 470px; }

@@ -18,7 +18,7 @@ import uuid
 from typing import Any, Optional, Set, Tuple
 from urllib.parse import urlparse
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 
 LOGGER = logging.getLogger("scifigure.storage")
 
@@ -180,3 +180,31 @@ def is_valid_origin_header(origin_header: str, host_header: str, lan_mode: bool)
     if not lan_mode:
         return orig_host in {"127.0.0.1", "localhost", "::1"}
     return orig_host in {"127.0.0.1", "localhost", "::1", req_host}
+
+
+def load_custom_figures(scenes_dir: pathlib.Path) -> list:
+    """Load user-created blank canvas figures without touching original project SVGs."""
+    data = load_json_checked(scenes_dir / "_custom_figures.json", [], LOGGER)
+    return data if isinstance(data, list) else []
+
+
+def append_custom_figure(scenes_dir: pathlib.Path, name: str, width: int = 900, height: int = 540) -> dict:
+    """Create and persist a clean blank canvas figure entry."""
+    figs = load_custom_figures(scenes_dir)
+    fid = f"fig_blank_{uuid.uuid4().hex[:6]}"
+    entry = {
+        "id": fid,
+        "name": name or "新建科研画布",
+        "fileName": f"{fid}.svg",
+        "viewBox": f"0 0 {int(width)} {int(height)}",
+        "width": int(width),
+        "height": int(height),
+        "defs": "",
+        "passiveUnder": "",
+        "passiveOver": "",
+        "blocks": [],
+        "isBlank": True,
+    }
+    figs.append(entry)
+    atomic_write_json(scenes_dir / "_custom_figures.json", figs)
+    return entry

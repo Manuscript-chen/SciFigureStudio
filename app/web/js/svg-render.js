@@ -91,7 +91,17 @@ function computeOverlaps(fig, sc) {
     if (!it || (it.kind !== "text" && it.kind !== "formula")) continue;
     const bc = it.isAdded ? null : sc.blocks[id];
     if (bc && bc.hidden) continue;
-    texts.push({ id, b });
+    let tb = b;
+    if (it.isAdded && it.addType === "text" && !it.boxFill && !it.boxStroke) {
+      const tEl = document.querySelector(`#addedLayer [data-bid="${id}"] text`);
+      if (tEl) {
+        try {
+          const r = tEl.getBBox();
+          if (r.width > 1 && r.height > 1) tb = { x: r.x, y: r.y, width: r.width, height: r.height };
+        } catch (err) { void err; }
+      }
+    }
+    texts.push({ id, b: tb });
   }
   const pairs = [];
   for (let i = 0; i < texts.length; i++) {

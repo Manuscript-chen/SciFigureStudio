@@ -12,10 +12,12 @@ import { alignDistributeSelected, nudgeZOrder } from "/js/wps-commands.js";
 const _thumbCache = new Map();
 let _onSwitchFig = () => {};
 let _onFitViewport = () => {};
+let _onCreateBlankFig = () => {};
 
 export function registerWpsChromeCallbacks(cbs) {
   if (cbs.onSwitchFig) _onSwitchFig = cbs.onSwitchFig;
   if (cbs.onFitViewport) _onFitViewport = cbs.onFitViewport;
+  if (cbs.onCreateBlankFig) _onCreateBlankFig = cbs.onCreateBlankFig;
 }
 
 function buildFigureThumbUrl(fig, isActive) {
@@ -29,11 +31,10 @@ function buildFigureThumbUrl(fig, isActive) {
     const body = (fig.blocks || []).map((blk) => blk.svg || "").join("");
     svgStr = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="${vb}"><defs>${fig.defs || ""}</defs><rect width="100%" height="100%" fill="#ffffff"/>${fig.passiveUnder || ""}${body}${fig.passiveOver || ""}</svg>`;
   }
-  const key = isActive ? `__act_${fig.id}` : fig.id;
-  const prev = _thumbCache.get(key);
+  const prev = _thumbCache.get(fig.id);
   if (prev) URL.revokeObjectURL(prev);
   const url = URL.createObjectURL(new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" }));
-  _thumbCache.set(key, url);
+  _thumbCache.set(fig.id, url);
   return url;
 }
 
@@ -93,10 +94,11 @@ export function renderLeftSlidePane() {
         </div>
       </div>
     </button>`;
-  }).join("");
+  }).join("") + `<button type="button" class="btn-sm btn-full slide-new-btn" id="btnNewBlankFig">+ 新建空白画布</button>`;
   host.querySelectorAll("[data-slide-id]").forEach((b) => {
     b.onclick = () => { if (b.dataset.slideId !== APP.figId) _onSwitchFig(b.dataset.slideId); };
   });
+  document.getElementById("btnNewBlankFig")?.addEventListener("click", () => _onCreateBlankFig());
 }
 
 function getSelCtx() {
@@ -362,7 +364,7 @@ export function initWpsChrome() {
   document.getElementById("btnOpenSettings")?.addEventListener("click", openSettingsModal);
   document.getElementById("btnCloseSettings")?.addEventListener("click", closeSettingsModal);
   document.getElementById("settingsModal")?.addEventListener("click", (e) => { if (e.target.id === "settingsModal") closeSettingsModal(); });
-  document.getElementById("chkSetSnap")?.addEventListener("change", (e) => { APP.snapEnabled = e.target.checked; commitChange(false); });
+  document.getElementById("chkSetSnap")?.addEventListener("change", (e) => { APP.snapEnabled = e.target.checked; commitChange(true); });
   document.getElementById("chkSetRulers")?.addEventListener("change", (e) => setRulersVisible(e.target.checked));
   document.getElementById("chkSetLeftPane")?.addEventListener("change", (e) => setLeftPaneVisible(e.target.checked));
 }
