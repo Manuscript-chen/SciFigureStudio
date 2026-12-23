@@ -110,3 +110,38 @@ def export_native_pptx(
         "auditErrors": audit_errs,
         "log": (res.stdout + "\n" + res.stderr).strip(),
     }
+
+
+def export_fast_png_bytes(svg_text: str, scale: float = 3.0) -> Dict[str, Any]:
+    """Render an exact high-DPI PNG in headless Chromium so fonts, markers, halos and vector
+    LaTeX formulas match the live canvas 1:1 (avoids browser canvas SVG security/font bugs)."""
+    import re
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        return {"ok": False, "code": "ERR_EXPORT_FAILED", "error": f"Playwright unavailable: {exc}"}
+
+    vb_m = re.search(r'viewBox="([^"]+)"', svg_text)
+    vw, vh = 900, 540
+    if vb_m:
+        parts = [float(x) for x in re.split(r"[\s,]+", vb_m.group(1).strip()) if x]
+        if len(parts) == 4:
+            vw, vh = max(100, int(round(parts[2]))), max(100, int(round(parts[3])))
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=max(1.0, min(4.0, scale)))
+                page.set_content(
+                    f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{{margin:0;padding:0;background:#fff;overflow:hidden;}}svg{{display:block;width:{vw}px;height:{vh}px;}}</style></head><body>{svg_text}</body></html>',
+                    wait_until="load",
+                )
+                page.wait_for_timeout(80)
+                png_bytes = page.locator("svg").first.screenshot(type="png")
+            finally:
+                browser.close()
+        return {"ok": True, "bytes": png_bytes, "width": vw, "height": vh}
+    except (OSError, RuntimeError, ValueError) as exc:
+        LOGGER.error("Fast PNG headless render failed: %s", exc)
+        return {"ok": False, "code": "ERR_EXPORT_FAILED", "error": str(exc)}

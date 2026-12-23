@@ -339,6 +339,32 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
             if st_c != 200 or not canc.get("ok"):
                 errs.append(f"/api/ai/cancel failed: {st_c} {canc}")
 
+            # Vector LaTeX math render + invalid syntax handling
+            st_m, math_ok = _http_req(f"{srv_url}/api/math/render", payload={"latex": r"\mathcal{L} = \alpha L_1 + \beta \sum_{i=1}^N x_i^2", "color": "#0f172a", "fontSize": 16})
+            if st_m != 200 or not math_ok.get("ok") or "<path" not in math_ok.get("svg", ""):
+                errs.append(f"/api/math/render failed: {st_m} {math_ok}")
+            st_mb, math_bad = _http_req(f"{srv_url}/api/math/render", payload={"latex": r"\frac{1}{", "color": "#0f172a", "fontSize": 16})
+            if st_mb != 400 or math_bad.get("code") != "ERR_MATH_SYNTAX":
+                errs.append(f"/api/math/render bad syntax not rejected cleanly: {st_mb} {math_bad}")
+
+            # 0.1s local quick fix API
+            t_q0 = time.time()
+            st_q, q_res = _http_req(f"{srv_url}/api/ai/quick", payload={"figId": fig_id, "action": "fix_halo", "selectedIds": []})
+            if st_q != 200 or not q_res.get("ok") or (time.time() - t_q0) > 2.0:
+                errs.append(f"/api/ai/quick failed or slow: {st_q} {q_res}")
+
+            # Fast PNG headless binary endpoint
+            req_fp = urllib.request.Request(
+                f"{srv_url}/api/export/fast_png",
+                data=json.dumps({"svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#fff"/><text x="100" y="55" text-anchor="middle">OK</text></svg>', "scale": 2.0}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_fp, timeout=20) as resp_fp:
+                png_magic = resp_fp.read(8)
+                if png_magic != b"\x89PNG\r\n\x1a\n":
+                    errs.append(f"/api/export/fast_png invalid PNG header: {png_magic!r}")
+
             # swap_asset sensitive path hard wall over HTTP
             st_sw, sw_res = _http_req(f"{srv_url}/api/ops", payload={
                 "figId": fig_id,
@@ -478,12 +504,20 @@ def _run_playwright_probes(
             if u3_sel:
                 errs.append(f"U3 unstyled native select detected: {u3_sel}")
 
-            # U4: Rotating SVG chevrons on Shape, Arrow, Export buttons
+            # U4: Rotating SVG chevrons on Shape (4 tabs x 8 = 32 shapes), Arrow, Export buttons
             for btn_id, menu_id in [("btnShapeTool", "shapeMenu"), ("btnConnTool", "connMenu"), ("btnExportMenu", "exportMenu")]:
                 page.click(f"#{btn_id}")
-                page.wait_for_timeout(200)
-                if btn_id == "btnShapeTool" and screenshots_dir:
-                    page.screenshot(path=str(screenshots_dir / "desktop_1440_shape_open.png"))
+                page.wait_for_timeout(180)
+                if btn_id == "btnShapeTool":
+                    total_shapes = 0
+                    for g_id in ("basic", "flow", "sci3d", "callout"):
+                        page.click(f'.shape-tab[data-sgrp="{g_id}"]')
+                        page.wait_for_timeout(50)
+                        total_shapes += page.locator("#shapePickerGrid .pick-tile").count()
+                        if g_id == "sci3d" and screenshots_dir:
+                            page.screenshot(path=str(screenshots_dir / "desktop_1440_shape_open.png"))
+                    if total_shapes != 32:
+                        errs.append(f"Expected 32 shapes across 4 groups, got {total_shapes}")
                 state = page.evaluate(f"""() => {{
                   const b = document.getElementById('{btn_id}');
                   const m = document.getElementById('{menu_id}');
@@ -497,7 +531,40 @@ def _run_playwright_probes(
                 if state["expanded"] != "true" or not state["open"] or state["transform"] in ("none", "MISSING"):
                     errs.append(f"U4 chevron rotation/open failed for {btn_id}: {state}")
                 page.keyboard.press("Escape")
-                page.wait_for_timeout(150)
+                page.wait_for_timeout(140)
+
+            # Vector LaTeX Formula modal -> live vector preview -> insert onto canvas
+            page.click("#btnMathTool")
+            page.wait_for_selector("#mathModal.open", timeout=5000)
+            page.wait_for_selector("#mathPreviewBox svg use", timeout=8000)
+            page.wait_for_timeout(220)
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_math_modal.png"))
+            page.click("#btnMathConfirm")
+            page.wait_for_timeout(150)
+            if page.locator('#mainSvg [data-bid^="add_math_"]').count() < 1:
+                errs.append("Math formula was not inserted onto SVG canvas")
+
+            # Right-click context menu (overlap layer picker + z-order + explode)
+            comp_atom = page.locator("#mainSvg .svg-atom.kind-microplot, #mainSvg .svg-atom.kind-module").first
+            if comp_atom.count() > 0:
+                box_c = comp_atom.bounding_box()
+                if box_c:
+                    page.mouse.click(box_c["x"] + box_c["width"] / 2, box_c["y"] + box_c["height"] / 2, button="right")
+                    page.wait_for_timeout(160)
+                    if page.locator("#ctxMenu.open").count() != 1:
+                        errs.append("Right-click context menu did not open")
+                    if screenshots_dir:
+                        page.screenshot(path=str(screenshots_dir / "desktop_1440_ctx_menu.png"))
+                    exp_btn = page.locator('#ctxMenu [data-act="explode"]')
+                    if exp_btn.count() > 0:
+                        exp_btn.click()
+                        page.wait_for_timeout(150)
+                        if page.locator('#mainSvg [data-bid^="exp_part_"], #mainSvg [data-bid^="exp_txt_"]').count() < 2:
+                            errs.append("Explode composite block did not create independent sub-parts")
+                    else:
+                        page.keyboard.press("Escape")
+                        page.wait_for_timeout(100)
 
             # U6: No raw dev jargon in visible default UI
             u6_text = page.evaluate("() => document.body.innerText")
@@ -575,6 +642,11 @@ def _run_playwright_probes(
                 errs.append("Spam-click state mismatch on #aiDrawer (expected closed after 6 clicks)")
             page.click("#btnToggleAiDrawer")
             page.wait_for_timeout(220)
+            # Test 0.1s instant local AI quick chip
+            page.click('.ai-chip[data-qaction="fix_punct"]')
+            page.wait_for_timeout(300)
+            if page.locator("#aiResultCard:not(.is-hidden)").count() != 1:
+                errs.append("0.1s local quick fix did not show structured result card")
             page.click("#aiContextDetails summary")
             page.wait_for_timeout(250)
             preview_txt = page.locator("#aiContextPreview").inner_text()
@@ -623,6 +695,10 @@ def _run_playwright_probes(
             modal_txt = page.locator("#reviewBody").inner_text()
             if "600 DPI" not in modal_txt:
                 errs.append("600 DPI export modal missing output paths")
+            if screenshots_dir:
+                m_png = re.search(r"600 DPI 彩稿：([^\r\n]+)", modal_txt)
+                if m_png and pathlib.Path(m_png.group(1).strip()).exists():
+                    shutil.copy2(m_png.group(1).strip(), screenshots_dir / "exported_600dpi_check.png")
             page.click("#btnSaveLearn")
             page.wait_for_timeout(200)
 

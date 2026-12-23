@@ -1,4 +1,4 @@
-/* Live SVG Canvas Renderer, Selection Overlay & Clean SVG Serializer */
+/* Live SVG Canvas Renderer (Formula + Exploded Raw Parts + True Stack Order + Overlap Highlighter) */
 
 import { CANVAS_STYLES } from "/js/catalogs.js";
 import { APP, escAttr, findItem, getCurFig, getPal, getScene, hexRgba, isLocked } from "/js/state.js";
@@ -67,6 +67,30 @@ function buildPlateReplacement(sid, bb, col, fillOp) {
   return "";
 }
 
+function computeOverlaps(fig, sc) {
+  const texts = [];
+  for (const [id, b] of Object.entries(APP.bboxMap)) {
+    const it = findItem(id, fig);
+    if (!it || (it.kind !== "text" && it.kind !== "formula")) continue;
+    const bc = it.isAdded ? null : sc.blocks[id];
+    if (bc && bc.hidden) continue;
+    texts.push({ id, b });
+  }
+  const pairs = [];
+  for (let i = 0; i < texts.length; i++) {
+    for (let j = i + 1; j < texts.length; j++) {
+      const a = texts[i].b, b = texts[j].b;
+      const ox = Math.min(a.x + a.width, b.x + b.width) - max2(a.x, b.x);
+      const oy = Math.min(a.y + a.height, b.y + b.height) - max2(a.y, b.y);
+      if (ox > 2.5 && oy > 2.5) {
+        pairs.push({ ids: [texts[i].id, texts[j].id], x: max2(a.x, b.x), y: max2(a.y, b.y), w: ox, h: oy });
+      }
+    }
+  }
+  return pairs;
+}
+function max2(a, b) { return a > b ? a : b; }
+
 export function renderCanvas() {
   const svg = document.getElementById("mainSvg");
   const fig = getCurFig();
@@ -75,8 +99,7 @@ export function renderCanvas() {
   const pal = getPal(sc.paletteId);
   const bgObj = CANVAS_STYLES.find((c) => c.id === sc.canvasBgId) || CANVAS_STYLES[0];
   const vb = (fig.viewBox || "0 0 900 540").split(/[\s,]+/).map(Number);
-  const vw = vb[2] || fig.width || 900;
-  const vh = vb[3] || fig.height || 540;
+  const vw = vb[2] || fig.width || 900, vh = vb[3] || fig.height || 540;
 
   svg.setAttribute("viewBox", fig.viewBox || `0 0 ${vw} ${vh}`);
   svg.setAttribute("width", String(vw));
@@ -102,6 +125,8 @@ export function renderCanvas() {
       <g id="addedLayer"></g>
     </g>
     <g id="aiMarkersLayer" pointer-events="none"></g>
+    <g id="overlapLayer" pointer-events="none"></g>
+    <g id="ctxHoverLayer" pointer-events="none"></g>
     <g id="snapGuidesLayer" pointer-events="none"></g>
     <g id="overlayLayer"></g>
     <g id="draftLayer" pointer-events="none"></g>
@@ -115,8 +140,9 @@ export function renderCanvas() {
 
   APP.bboxMap = {};
   APP.rawBboxMap = {};
+  const renderedStack = [];
 
-  const rank = (b) => (b.kind === "plate" ? 0 : (b.kind === "text" ? 200 : 100));
+  const rank = (b) => (b.kind === "plate" ? 0 : (b.kind === "text" || b.kind === "formula" ? 200 : 100));
   const ordered = [...(fig.blocks || [])].sort((a, b) => {
     const za = APP.compareOrig ? 0 : ((sc.blocks[a.id]?.zOffset) || 0);
     const zb = APP.compareOrig ? 0 : ((sc.blocks[b.id]?.zOffset) || 0);
@@ -195,8 +221,13 @@ export function renderCanvas() {
             savedTexts.forEach((t) => g.appendChild(t));
           } else if (vecXml) {
             const vbM = vecXml.match(/viewBox="([^"]+)"/);
+            const vbP = (vbM ? vbM[1] : "0 0 120 100").trim().split(/[\s,]+/).map(Number);
+            const vbw = vbP[2] || 120, vbh = vbP[3] || 100;
+            const s = Math.min(rawBb.width / vbw, rawBb.height / vbh);
+            const ox = rawBb.x + (rawBb.width - vbw * s) / 2 - (vbP[0] || 0) * s;
+            const oy = rawBb.y + (rawBb.height - vbh * s) / 2 - (vbP[1] || 0) * s;
             const inner = vecXml.replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
-            g.innerHTML = `<svg x="${rawBb.x}" y="${rawBb.y}" width="${rawBb.width}" height="${rawBb.height}" viewBox="${vbM ? vbM[1] : "0 0 120 100"}" preserveAspectRatio="xMidYMid meet">${inner}</svg>`;
+            g.innerHTML = `<g transform="translate(${ox.toFixed(1)},${oy.toFixed(1)}) scale(${s.toFixed(4)})">${inner}</g>`;
             if (bc.colorHex || bc.strokeHex) applyVecRecolor(g, bc.colorHex, bc.strokeHex || bc.colorHex, blk.kind, bc.fillOpacity);
             savedTexts.forEach((t) => g.appendChild(t));
           }
@@ -262,6 +293,7 @@ export function renderCanvas() {
       const s = (bc && !bc.hidden) ? (bc.scale || 1) : 1;
       const cx = rawBb.x + rawBb.width / 2 + dx, cy = rawBb.y + rawBb.height / 2 + dy;
       APP.bboxMap[blk.id] = { x: cx - rawBb.width * s / 2, y: cy - rawBb.height * s / 2, width: rawBb.width * s, height: rawBb.height * s };
+      if (!(bc && bc.hidden)) renderedStack.push(blk.id);
     }
     _bindElementEvents(g, blk);
   }
@@ -272,6 +304,8 @@ export function renderCanvas() {
       const g = document.createElementNS(ns, "g");
       g.setAttribute("class", `svg-atom kind-${item.kind}${item.locked ? " is-locked" : ""}`);
       g.setAttribute("data-bid", item.id);
+      if (item.opacity != null) g.setAttribute("opacity", String(item.opacity));
+
       if (item.addType === "text") {
         const lns = String(item.text || "双击改字").split(/\r?\n/);
         const fs = item.fontSize || 13;
@@ -289,20 +323,49 @@ export function renderCanvas() {
           ? `<rect x="${item.x}" y="${item.y}" width="${item.w || 130}" height="${Math.max(item.h || 32, lns.length * fs * 1.35 + boxPadY * 2)}" rx="${item.rx ?? 5}" fill="${item.boxFill || "#ffffff"}" stroke="${item.boxStroke || "none"}" stroke-width="1.3"/>`
           : "";
         g.innerHTML = `${bgRect}<text x="${textX}" y="${textY}" font-family="${escAttr(item.fontFamily || "Noto Sans SC, Microsoft YaHei, sans-serif")}" font-size="${fs}" font-weight="${item.bold ? "700" : "400"}" font-style="${item.italic ? "italic" : "normal"}" text-decoration="${item.underline ? "underline" : "none"}" text-anchor="${align}" fill="${item.colorHex || "#0f172a"}" ${halo}>${tspans}</text>`;
+      } else if (item.addType === "formula") {
+        const ow = Math.max(item.origW || item.w || 100, 1);
+        const oh = Math.max(item.origH || item.h || 30, 1);
+        const sx = (item.w || ow) / ow, sy = (item.h || oh) / oh;
+        const inner = (item.svgMarkup || "").replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
+        const bg = item.whiteBg !== false
+          ? `<rect x="${(item.x - 4).toFixed(1)}" y="${(item.y - 3).toFixed(1)}" width="${(item.w + 8).toFixed(1)}" height="${(item.h + 6).toFixed(1)}" rx="4" fill="rgba(255,255,255,0.92)" stroke="none"/>`
+          : `<rect data-hit-pad="1" x="${(item.x - 3).toFixed(1)}" y="${(item.y - 2).toFixed(1)}" width="${(item.w + 6).toFixed(1)}" height="${(item.h + 4).toFixed(1)}" fill="transparent"/>`;
+        g.innerHTML = `${bg}<g transform="translate(${item.x.toFixed(1)},${item.y.toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})">${inner}</g>`;
+      } else if (item.addType === "raw_svg") {
+        g.innerHTML = item.svgMarkup || "";
+        if (item.colorHex || item.strokeHex) applyVecRecolor(g, item.colorHex, item.strokeHex || item.colorHex, item.kind, item.fillOpacity);
+        const dx = (item.x || 0) - (item.origX || 0);
+        const dy = (item.y || 0) - (item.origY || 0);
+        const scVal = item.scale || 1;
+        const cx = (item.origX || 0) + (item.w || 20) / 2, cy = (item.origY || 0) + (item.h || 20) / 2;
+        const pts = [];
+        if (dx || dy) pts.push(`translate(${dx.toFixed(1)},${dy.toFixed(1)})`);
+        if (Math.abs(scVal - 1) >= 0.002) pts.push(`translate(${cx.toFixed(1)},${cy.toFixed(1)}) scale(${scVal.toFixed(4)}) translate(${(-cx).toFixed(1)},${(-cy).toFixed(1)})`);
+        if (pts.length) g.setAttribute("transform", pts.join(" "));
       } else if (item.addType === "shape") {
         g.innerHTML = renderShapeMarkup(svg, item);
       } else if (item.addType === "connector") {
         g.innerHTML = renderConnectorMarkup(svg, item);
       }
-      if (item.rotate) {
+      if (item.rotate && item.addType !== "raw_svg") {
         const cx = item.x + (item.w || 40) / 2, cy = item.y + (item.h || 20) / 2;
         g.setAttribute("transform", `rotate(${item.rotate} ${cx} ${cy})`);
       }
       addedHost.appendChild(g);
       try {
         const bb = g.getBBox();
+        const dx = item.addType === "raw_svg" ? ((item.x || 0) - (item.origX || 0)) : 0;
+        const dy = item.addType === "raw_svg" ? ((item.y || 0) - (item.origY || 0)) : 0;
+        const scVal = item.addType === "raw_svg" ? (item.scale || 1) : 1;
         APP.rawBboxMap[item.id] = { x: bb.x, y: bb.y, width: bb.width, height: bb.height };
-        APP.bboxMap[item.id] = { x: bb.x, y: bb.y, width: bb.width, height: bb.height };
+        APP.bboxMap[item.id] = {
+          x: bb.x + dx + bb.width * (1 - scVal) / 2,
+          y: bb.y + dy + bb.height * (1 - scVal) / 2,
+          width: bb.width * scVal,
+          height: bb.height * scVal,
+        };
+        renderedStack.push(item.id);
       } catch (err) {
         // Skip empty SVG nodes
       }
@@ -317,22 +380,42 @@ export function renderCanvas() {
       rg.innerHTML = `<rect x="${reg.rect.x}" y="${reg.rect.y}" width="${reg.rect.w}" height="${reg.rect.h}" rx="5" fill="rgba(15,118,110,0.08)" stroke="#0f766e" stroke-width="1.5" stroke-dasharray="5 3"/>`;
       aiHost.appendChild(rg);
       APP.bboxMap[reg.id] = { x: reg.rect.x, y: reg.rect.y, width: reg.rect.w, height: reg.rect.h };
+      renderedStack.push(reg.id);
       _bindElementEvents(rg, reg);
     }
+  }
+
+  // True front-to-back stacking order for Layers tab & Overlap Click-Through
+  APP.stackOrder = renderedStack.reverse();
+  APP.overlapPairs = computeOverlaps(fig, sc);
+
+  // Overlap red highlight overlay when toggled on
+  const ovLayer = document.getElementById("overlapLayer");
+  if (ovLayer && APP.showOverlaps && APP.overlapPairs.length) {
+    ovLayer.innerHTML = APP.overlapPairs.map((o) => `<rect x="${(o.x - 4).toFixed(1)}" y="${(o.y - 4).toFixed(1)}" width="${(o.w + 8).toFixed(1)}" height="${(o.h + 8).toFixed(1)}" rx="4" fill="rgba(220,38,38,0.14)" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="4 2"/>`).join("");
   }
 
   if (!APP.compareOrig && APP.selectedIds.length) renderSelectionOverlay(ovHost, fig);
 
   document.getElementById("artboard").classList.toggle("grayscale", APP.grayscale);
   const btnGray = document.getElementById("btnGray");
-  btnGray.classList.toggle("active", APP.grayscale);
-  btnGray.setAttribute("aria-pressed", String(APP.grayscale));
+  btnGray?.classList.toggle("active", APP.grayscale);
+  btnGray?.setAttribute("aria-pressed", String(APP.grayscale));
   const btnSnap = document.getElementById("btnSnapToggle");
-  btnSnap.classList.toggle("active", APP.snapEnabled);
-  btnSnap.setAttribute("aria-pressed", String(APP.snapEnabled));
-  document.getElementById("origBanner").classList.toggle("show", APP.compareOrig);
-  document.getElementById("fpBanner").classList.toggle("show", APP.brushMode > 0);
-  document.getElementById("sbDims").textContent = `${vw} × ${vh} · 横版`;
+  btnSnap?.classList.toggle("active", APP.snapEnabled);
+  btnSnap?.setAttribute("aria-pressed", String(APP.snapEnabled));
+  document.getElementById("origBanner")?.classList.toggle("show", APP.compareOrig);
+  document.getElementById("fpBanner")?.classList.toggle("show", APP.brushMode > 0);
+
+  const dims = document.getElementById("sbDims");
+  if (dims) dims.textContent = `${vw} × ${vh} · 选中 ${APP.selectedIds.length}`;
+  const ovBtn = document.getElementById("btnOverlapBadge");
+  if (ovBtn) {
+    const n = APP.overlapPairs.length;
+    ovBtn.textContent = n > 0 ? `重叠 ${n}` : "无重叠";
+    ovBtn.classList.toggle("has-warn", n > 0);
+    ovBtn.classList.toggle("active", Boolean(APP.showOverlaps && n > 0));
+  }
   _applyCanvasTransform();
   _updateFloatBar();
 }
@@ -398,11 +481,12 @@ export function renderSelectionOverlay(ovHost, fig) {
 
 export function serializeCleanSvg() {
   const clone = document.getElementById("mainSvg").cloneNode(true);
-  ["overlayLayer", "draftLayer", "aiMarkersLayer", "snapGuidesLayer"].forEach((id) => {
+  ["overlayLayer", "draftLayer", "aiMarkersLayer", "snapGuidesLayer", "overlapLayer", "ctxHoverLayer"].forEach((id) => {
     const el = clone.querySelector(`#${id}`);
     if (el) el.remove();
   });
   clone.querySelectorAll('[data-hit-pad="1"], [data-hidden="1"]').forEach((el) => el.remove());
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
 }

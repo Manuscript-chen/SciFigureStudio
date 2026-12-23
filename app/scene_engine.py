@@ -18,6 +18,7 @@ from learning_memory import (
     get_relevant_memories as _get_relevant_memories,
     save_learning_decisions as _save_learning_decisions,
 )
+from math_renderer import render_latex_svg
 from storage_guard import atomic_write_json, load_json_checked, validate_safe_path
 
 LOGGER = logging.getLogger("scifigure.scene")
@@ -507,6 +508,35 @@ class SceneStore:
             }
             sc.setdefault("addedItems", []).append(item)
             return {"ok": True, "id": nid}
+
+        if act == "add_formula":
+            latex = str(op.get("latex", "")).strip()
+            col = str(op.get("color", "#0f172a"))
+            fs = float(op.get("font_size", 16.0))
+            rendered = render_latex_svg(latex, color=col, font_size=fs)
+            if not rendered.get("ok"):
+                return rendered
+            nid = f"add_math_{uuid.uuid4().hex[:7]}"
+            item = {
+                "id": nid, "isAdded": True, "addType": "formula", "kind": "formula",
+                "label": f"公式·{rendered['latex'][:14]}",
+                "latex": rendered["latex"],
+                "svgMarkup": rendered["innerGroup"],
+                "origW": rendered["width"],
+                "origH": rendered["height"],
+                "x": round(float(op.get("x", 220)), 1),
+                "y": round(float(op.get("y", 140)), 1),
+                "w": rendered["width"],
+                "h": rendered["height"],
+                "whiteBg": bool(op.get("white_bg", True)),
+                "colorHex": col,
+                "fontSize": fs,
+                "rotate": float(op.get("rotate", 0)),
+                "zOffset": int(op.get("z_offset", 10)),
+                "locked": False,
+            }
+            sc.setdefault("addedItems", []).append(item)
+            return {"ok": True, "id": nid, "w": item["w"], "h": item["h"]}
 
         if act == "add_shape":
             nid = f"add_shp_{uuid.uuid4().hex[:7]}"

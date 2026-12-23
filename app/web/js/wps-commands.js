@@ -1,4 +1,4 @@
-/* WPS Editing Commands: Format Painter, Tool Switcher, 8-Way Align/Distribute, Group, Lock, Duplicate & Delete */
+/* WPS Editing Commands: Format Painter, Z-Order, Explode Sub-Parts, Overlap Stack Hit-Test, Align, Group & Lock */
 
 import {
   APP,
@@ -88,7 +88,7 @@ export function applyBrushTo(id) {
 }
 
 export function activateFormatPainter(mode) {
-  if (!APP.selectedIds.length) { showToast("请先选中一个源元素，再点格式刷"); return; }
+  if (!APP.selectedIds.length) { showToast("请先选中一个源元素"); return; }
   APP.brushStyle = captureBrushStyle(APP.selectedIds[0]);
   if (!APP.brushStyle) return;
   setTool("select");
@@ -99,11 +99,156 @@ export function activateFormatPainter(mode) {
   document.getElementById("canvasStage")?.classList.add("tool-painter");
   const banner = document.getElementById("fpBanner");
   if (banner) {
-    banner.textContent = mode === 2
-      ? "格式刷已锁定 · 连续点击多个元素刷样式（Esc 退出）"
-      : "格式刷已激活 · 点击目标元素应用样式（双击格式刷可连续刷）";
+    banner.textContent = mode === 2 ? "格式刷已锁定（连续刷样式，Esc 退出）" : "格式刷已激活（点击目标刷样式）";
     banner.classList.add("show");
   }
+}
+
+export function hitTestStackAtPoint(svgPt) {
+  const hits = [];
+  const order = APP.stackOrder || Object.keys(APP.bboxMap);
+  for (const id of order) {
+    const b = APP.bboxMap[id];
+    if (!b || b.width <= 0 || b.height <= 0) continue;
+    const pad = b.width < 12 || b.height < 12 ? 5 : 2;
+    if (svgPt.x >= b.x - pad && svgPt.x <= b.x + b.width + pad && svgPt.y >= b.y - pad && svgPt.y <= b.y + b.height + pad) {
+      hits.push(id);
+    }
+  }
+  return hits;
+}
+
+export function nudgeZOrder(ids, mode) {
+  const fig = getCurFig();
+  if (!fig || !ids.length) return;
+  pushHistory();
+  for (const id of ids) {
+    const it = findItem(id, fig);
+    if (!it || it.isAiRegion) continue;
+    const target = it.isAdded ? it : getBc(fig.id, id);
+    if (mode === "front") target.zOffset = 45;
+    else if (mode === "back") target.zOffset = -45;
+    else target.zOffset = (target.zOffset || 0) + (mode === "up" ? 2 : -2);
+  }
+  commitChange();
+  showToast({ front: "已置顶", up: "已上移一层", down: "已下移一层", back: "已置底" }[mode] || "已调整层级");
+}
+
+function collectAtomicChildren(rootG) {
+  const out = [];
+  const ATOM_TAGS = new Set(["rect", "path", "polygon", "circle", "ellipse", "line", "polyline", "text", "image"]);
+  function walk(node) {
+    for (const ch of Array.from(node.children || [])) {
+      const tag = ch.tagName.toLowerCase();
+      if (["defs", "title", "desc", "metadata"].includes(tag)) continue;
+      if (ch.getAttribute("data-hit-pad") === "1" || ch.getAttribute("display") === "none") continue;
+      if (ATOM_TAGS.has(tag)) out.push(ch);
+      else if (tag === "g") walk(ch);
+    }
+  }
+  walk(rootG);
+  return out;
+}
+
+export function canExplodeBlock(id) {
+  const fig = getCurFig();
+  if (!fig || !id) return false;
+  const it = findItem(id, fig);
+  if (!it || it.isAdded || it.isAiRegion || it.kind === "text") return false;
+  const node = document.querySelector(`.svg-atom[data-bid="${id}"]`);
+  if (!node) return false;
+  return collectAtomicChildren(node).length >= 2;
+}
+
+export function explodeSelectedBlock(id = APP.selectedIds[0]) {
+  const fig = getCurFig();
+  if (!fig || !id) return false;
+  const it = findItem(id, fig);
+  if (!it || it.isAdded || it.isAiRegion || isLocked(id, fig)) {
+    showToast("当前对象不支持打散或已锁定");
+    return false;
+  }
+  const svg = document.getElementById("mainSvg");
+  const rootG = document.querySelector(`.svg-atom[data-bid="${id}"]`);
+  if (!svg || !rootG) return false;
+  const children = collectAtomicChildren(rootG);
+  if (children.length < 2) {
+    showToast("该对象已是最小单件，无需打散");
+    return false;
+  }
+
+  const rctm = svg.getCTM();
+  const sc = getScene(fig.id);
+  const baseZ = (sc.blocks[id]?.zOffset || 0) + 1;
+  const createdIds = [];
+  const ser = new XMLSerializer();
+
+  pushHistory();
+  children.forEach((ch, idx) => {
+    let bb = null;
+    try { bb = ch.getBBox(); } catch (err) { bb = null; }
+    if (!bb || (bb.width < 0.8 && bb.height < 0.8)) return;
+    const tag = ch.tagName.toLowerCase();
+    const ctm = ch.getCTM();
+    let matrixAttr = "";
+    let rx = bb.x, ry = bb.y, rw = bb.width, rh = bb.height;
+    if (rctm && ctm) {
+      const m = rctm.inverse().multiply(ctm);
+      const isIdentity = Math.abs(m.a - 1) < 1e-4 && Math.abs(m.b) < 1e-4 && Math.abs(m.c) < 1e-4 && Math.abs(m.d - 1) < 1e-4 && Math.abs(m.e) < 0.05 && Math.abs(m.f) < 0.05;
+      if (!isIdentity) matrixAttr = `matrix(${m.a.toFixed(4)} ${m.b.toFixed(4)} ${m.c.toFixed(4)} ${m.d.toFixed(4)} ${m.e.toFixed(2)} ${m.f.toFixed(2)})`;
+      const pt = (px, py) => ({ x: m.a * px + m.c * py + m.e, y: m.b * px + m.d * py + m.f });
+      const pts = [pt(bb.x, bb.y), pt(bb.x + bb.width, bb.y), pt(bb.x, bb.y + bb.height), pt(bb.x + bb.width, bb.y + bb.height)];
+      const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+      rx = Math.min(...xs); ry = Math.min(...ys);
+      rw = Math.max(...xs) - rx; rh = Math.max(...ys) - ry;
+    }
+
+    if (tag === "text") {
+      const txt = (ch.textContent || "").trim();
+      if (!txt) return;
+      const cs = getComputedStyle(ch);
+      const nid = `exp_txt_${Date.now().toString(36)}_${idx}`;
+      sc.addedItems.push({
+        id: nid, isAdded: true, addType: "text", kind: "text", label: txt.slice(0, 14),
+        x: Math.round(rx + rw / 2), y: Math.round(ry + rh * 0.82), w: Math.round(rw + 10), h: Math.round(rh + 4),
+        text: txt, fontFamily: ch.getAttribute("font-family") || "Noto Sans SC, Microsoft YaHei, sans-serif",
+        fontSize: parseFloat(ch.getAttribute("font-size") || cs.fontSize || "12") || 12,
+        bold: parseInt(ch.getAttribute("font-weight") || cs.fontWeight || "400", 10) >= 600,
+        italic: (ch.getAttribute("font-style") || "") === "italic",
+        underline: false, textAlign: "middle",
+        colorHex: ch.getAttribute("fill") || "#0f172a", whiteHalo: false,
+        boxFill: "", boxStroke: "", rx: 4, rotate: 0, zOffset: baseZ + 2, locked: false,
+      });
+      createdIds.push(nid);
+      return;
+    }
+
+    const clone = ch.cloneNode(true);
+    clone.removeAttribute("transform");
+    const inner = ser.serializeToString(clone);
+    const wrapped = matrixAttr ? `<g transform="${matrixAttr}">${inner}</g>` : inner;
+    const nid = `exp_part_${Date.now().toString(36)}_${idx}`;
+    const tagZh = { rect: "小框", path: "路径", polygon: "多边形", circle: "圆点", ellipse: "椭圆", line: "线段", polyline: "折线", image: "图片" }[tag] || "零件";
+    sc.addedItems.push({
+      id: nid, isAdded: true, addType: "raw_svg",
+      kind: tag === "line" || tag === "polyline" ? "connector" : "module",
+      label: `${(it.label || "模块").slice(0, 8)}·${tagZh}${idx + 1}`,
+      svgMarkup: wrapped,
+      origX: Math.round(rx * 10) / 10, origY: Math.round(ry * 10) / 10,
+      x: Math.round(rx * 10) / 10, y: Math.round(ry * 10) / 10,
+      w: Math.max(4, Math.round(rw * 10) / 10), h: Math.max(4, Math.round(rh * 10) / 10),
+      scale: 1, opacity: null, colorHex: "", strokeHex: "", fillOpacity: null,
+      zOffset: baseZ, locked: false,
+    });
+    createdIds.push(nid);
+  });
+
+  if (!createdIds.length) return false;
+  getBc(fig.id, id).hidden = true;
+  APP.selectedIds = [createdIds[0]];
+  commitChange();
+  showToast(`已打散为 ${createdIds.length} 个独立小零件（Ctrl+Z 可复原）`);
+  return true;
 }
 
 export function alignDistributeSelected(mode) {
@@ -143,13 +288,13 @@ export function alignDistributeSelected(mode) {
 }
 
 export function groupSelected() {
-  if (APP.selectedIds.length < 2) { showToast("请先框选或按住 Shift 选中 2 个以上元素"); return; }
+  if (APP.selectedIds.length < 2) { showToast("请先多选 2 个以上元素"); return; }
   pushHistory();
   const sc = getScene();
   const gid = `grp_${Date.now().toString(36)}`;
   sc.groups = (sc.groups || []).filter((g) => !g.memberIds.some((m) => APP.selectedIds.includes(m)));
   sc.groups.push({ id: gid, name: `组合 ${sc.groups.length + 1}`, memberIds: [...APP.selectedIds] });
-  commitChange(); showToast(`已将 ${APP.selectedIds.length} 项编组（Ctrl+Shift+G 解组）`);
+  commitChange(); showToast(`已成组（${APP.selectedIds.length} 项）`);
 }
 
 export function ungroupSelected() {
@@ -172,7 +317,7 @@ export function toggleLockSelected() {
     else if (!it.isAiRegion) getBc(fig.id, id).locked = nextLock;
   }
   commitChange();
-  showToast(nextLock ? "已锁定，防误拖且禁止 AI 改动" : "已解锁");
+  showToast(nextLock ? "已锁定" : "已解锁");
 }
 
 export function duplicateSelected(offset = true) {
@@ -212,7 +357,7 @@ export function deleteSelected() {
   if (!fig || !APP.selectedIds.length) return;
   const sc = getScene(fig.id);
   const unlocked = APP.selectedIds.filter((id) => !isLocked(id, fig));
-  if (!unlocked.length) { showToast("选中对象已锁定，请先解锁再删除"); return; }
+  if (!unlocked.length) { showToast("选中对象已锁定"); return; }
   pushHistory();
   for (const id of unlocked) {
     const it = findItem(id, fig);
@@ -222,5 +367,5 @@ export function deleteSelected() {
     else getBc(fig.id, id).hidden = true;
   }
   APP.selectedIds = [];
-  commitChange(); showToast("已删除，按 Ctrl+Z 可撤销");
+  commitChange(); showToast("已删除");
 }

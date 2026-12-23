@@ -9,7 +9,7 @@
 
 | 总条目 | 已修复 | 部分修复 | 未修复 | 复发 >= 2 次（已升级门禁 / 总数） |
 | :-: | :-: | :-: | :-: | :-: |
-| 12 | 12 | 0 | 0 | 0 / 0 |
+| 14 | 14 | 0 | 0 | 0 / 0 |
 
 ## 问题明细
 
@@ -27,3 +27,5 @@
 | `BUG-010` | `app/web/styles.css` | P2 | 1 | `U9` 缺陷：桌面 `:hover` 未隔离触控粘滞态，手机端输入框 `< 16px` 易自动放大 | 移动端触控规则未独立 | 桌面 `:hover` 包入 `@media (hover: hover) and (pointer: fine)`；移动端输入框与下拉框字号设为 `16px`、多行框高 `86px` | Layer 4 CSS 规则检查 + Layer 6 390×844 深色模式探针与实拍通过 | 已修复 |
 | `BUG-011` | `app/web/styles.css` | P1 | 1 | 首次高分辨率审图发现闲置态 `AI 助手` 冒出 `0` 徽标且 `停止 AI` 按钮可见 | `.is-hidden` 放在 `@layer base`，被 `@layer components` 的 `display: inline-flex` 覆盖 | 新增末位 `@layer utilities` 承接 `.is-hidden`，不借助 `!important` 根除层叠覆盖；v2 实拍确认闲置态清爽无误 | Layer 6 补入闲置态 `#topAiBadge`/`#btnCancelAi` `display: none` 永久断言 | 已修复 |
 | `BUG-012` | `app/web/styles.css` / `js/svg-render.js` | P1 | 1 | 首次 `1024×768` 实拍发现右侧 `AI 助手`/`导出` 与画布右边缘被裁切；部分块状态导致 `<rect rx="undefined">` 控制台报错 | 中宽屏工具栏未折叠低频按钮；`bc.rx !== null` 未排除 `undefined` | 新增 `max-width: 1240px` 中宽断点与 `.tb-hide-md`，`svg-render.js` 全量改为 `!= null` 与 `Number.isFinite` 保护；v2 实拍 0 裁切、0 控制台报错 | Layer 6 补入 `1024×768` 右边界 `<= 1024.5` 与零控制台报错永久断言 | 已修复 |
+| `BUG-013` | `app/math_renderer.py` / `js/svg-render.js` | P0 | 1 | 插入矢量数学公式或矢量换图后导 600 DPI PNG 触发 Playwright `locator("svg") strict mode violation` 导出失败 | 嵌套 `<svg>` 被写入主画布内部，导致整图导出定位到 2 个 `<svg>` 节点且内联 `<style>` 污染全局样式 | 架构级消除嵌套 `<svg>`：公式与矢量换图改为纯 `<g transform="...">` 嵌入并剥离全局 `<style>`，主 `<svg>` 统一补 `xmlns:xlink`；真实导出 600 DPI PNG 与原生 PPTX（0 错）均已肉眼核验通过 | Layer 6 补入插入公式+打散零件后再导 600 DPI 与 PPTX 的永久端到端验收 | 已修复 |
+| `BUG-014` | `app/web/styles.css` / `js/context-menu.js` | P2 | 1 | 组内子图层存在单侧色边条；右键选层菜单弹出时背后仍叠显示悬浮快捷条与悬停标签 | 样式沿用左边框标记；打开右键菜单未隐藏浮层 | 子图层改用缩进+浅底色；`openContextMenu` 自动隐藏 `#floatBar` 与 `#hoverTag`，审图干净无叠影 | Impeccable 钩子 0 告警 + `desktop_1440_ctx_menu.png` 实拍核验 | 已修复 |

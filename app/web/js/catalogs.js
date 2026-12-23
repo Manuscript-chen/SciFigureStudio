@@ -1,26 +1,72 @@
-/* Catalogs for Shapes, Connectors, Markers, Palettes, Fonts, and ERR_* Human Messages */
+/* Catalogs: 32 Categorized Scientific Shapes, 5 Connectors, 7 Markers, 10 Fonts, Math Symbols & ERR_* Map */
 
-export const SHAPES_CATALOG = [
-  { id: "rect", name: "矩形", icon: `<svg viewBox="0 0 44 28"><rect x="6" y="5" width="32" height="18" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
-  { id: "roundrect", name: "圆角框", icon: `<svg viewBox="0 0 44 28"><rect x="6" y="5" width="32" height="18" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
-  { id: "ellipse", name: "椭圆/圆", icon: `<svg viewBox="0 0 44 28"><ellipse cx="22" cy="14" rx="16" ry="9" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
-  { id: "dashed_frame", name: "虚线分组框", icon: `<svg viewBox="0 0 44 28"><rect x="5" y="4" width="34" height="20" rx="5" fill="#f8fafc" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="4 2.5"/></svg>` },
-  { id: "corners", name: "开放四角标", icon: `<svg viewBox="0 0 44 28"><path d="M6,11V5h6 M32,5h6v6 M6,17v6h6 M32,23h6v-6" fill="none" stroke="#2563eb" stroke-width="1.8"/></svg>` },
-  { id: "diamond", name: "菱形判断", icon: `<svg viewBox="0 0 44 28"><polygon points="22,3 38,14 22,25 6,14" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
-  { id: "parallelogram", name: "输入输出", icon: `<svg viewBox="0 0 44 28"><polygon points="11,5 39,5 33,23 5,23" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
-  { id: "hexagon", name: "六边形核", icon: `<svg viewBox="0 0 44 28"><polygon points="12,5 32,5 39,14 32,23 12,23 5,14" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
-  { id: "slab25d", name: "2.5D 托台", icon: `<svg viewBox="0 0 44 28"><polygon points="10,8 34,8 40,20 4,20" fill="#bfdbfe"/><rect x="4" y="20" width="36" height="3.5" fill="#2563eb"/></svg>` },
-  { id: "cylinder", name: "圆柱存储", icon: `<svg viewBox="0 0 44 28"><path d="M11,8v12c0,2.8 4.9,5 11,5s11-2.2 11-5V8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/><ellipse cx="22" cy="8" rx="11" ry="4" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/></svg>` },
-  { id: "cloud", name: "云端轮廓", icon: `<svg viewBox="0 0 44 28"><path d="M13,22h19a6,6 0 0,0 1-11.9A8,8 0 0,0 17.5,8a6.5,6.5 0 0,0-5.5,6.4A5,5 0 0,0 13,22z" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/></svg>` },
-  { id: "brace_l", name: "花括号 {", icon: `<svg viewBox="0 0 44 28"><path d="M27,4c-5,0-5,4-5,8 0,2-2,2-4,2 2,0 4,0 4,2 0,4 0,8 5,8" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/></svg>` },
+export const SHAPE_GROUPS = [
+  {
+    id: "basic",
+    name: "基础",
+    items: [
+      { id: "rect", name: "矩形", icon: `<svg viewBox="0 0 44 28"><rect x="6" y="5" width="32" height="18" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "roundrect", name: "圆角框", icon: `<svg viewBox="0 0 44 28"><rect x="6" y="5" width="32" height="18" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "pill", name: "胶囊", icon: `<svg viewBox="0 0 44 28"><rect x="5" y="7" width="34" height="14" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "ellipse", name: "椭圆", icon: `<svg viewBox="0 0 44 28"><ellipse cx="22" cy="14" rx="16" ry="9" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "triangle", name: "三角形", icon: `<svg viewBox="0 0 44 28"><polygon points="22,4 38,24 6,24" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "trapezoid", name: "梯形", icon: `<svg viewBox="0 0 44 28"><polygon points="12,5 32,5 39,23 5,23" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "pentagon", name: "五边形", icon: `<svg viewBox="0 0 44 28"><polygon points="22,3 38,12 32,24 12,24 6,12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "hexagon", name: "六边形", icon: `<svg viewBox="0 0 44 28"><polygon points="12,5 32,5 39,14 32,23 12,23 5,14" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+    ],
+  },
+  {
+    id: "flow",
+    name: "流程卡片",
+    items: [
+      { id: "diamond", name: "菱形判断", icon: `<svg viewBox="0 0 44 28"><polygon points="22,3 38,14 22,25 6,14" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "parallelogram", name: "输入输出", icon: `<svg viewBox="0 0 44 28"><polygon points="11,5 39,5 33,23 5,23" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "header_card", name: "标题卡片", icon: `<svg viewBox="0 0 44 28"><rect x="6" y="4" width="32" height="20" rx="3" fill="#fff" stroke="#2563eb" stroke-width="1.5"/><rect x="6" y="4" width="32" height="6" rx="2" fill="#2563eb"/></svg>` },
+      { id: "stacked_cards", name: "堆叠卡片", icon: `<svg viewBox="0 0 44 28"><rect x="11" y="3" width="27" height="16" rx="3" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2"/><rect x="6" y="8" width="27" height="16" rx="3" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/></svg>` },
+      { id: "doc_fold", name: "折角文档", icon: `<svg viewBox="0 0 44 28"><path d="M9,4h19l7,7v13H9z" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/><path d="M28,4v7h7" fill="none" stroke="#2563eb" stroke-width="1.3"/></svg>` },
+      { id: "subroutine", name: "子流程框", icon: `<svg viewBox="0 0 44 28"><rect x="6" y="5" width="32" height="18" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/><line x1="11" y1="5" x2="11" y2="23" stroke="#2563eb" stroke-width="1.4"/><line x1="33" y1="5" x2="33" y2="23" stroke="#2563eb" stroke-width="1.4"/></svg>` },
+      { id: "dashed_frame", name: "虚线分组", icon: `<svg viewBox="0 0 44 28"><rect x="5" y="4" width="34" height="20" rx="5" fill="#f8fafc" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="4 2.5"/></svg>` },
+      { id: "corners", name: "四角标框", icon: `<svg viewBox="0 0 44 28"><path d="M6,11V5h6 M32,5h6v6 M6,17v6h6 M32,23h6v-6" fill="none" stroke="#2563eb" stroke-width="1.8"/></svg>` },
+    ],
+  },
+  {
+    id: "sci3d",
+    name: "立体算子",
+    items: [
+      { id: "slab25d", name: "2.5D 托台", icon: `<svg viewBox="0 0 44 28"><polygon points="10,8 34,8 40,20 4,20" fill="#bfdbfe"/><rect x="4" y="20" width="36" height="3.5" fill="#2563eb"/></svg>` },
+      { id: "cube3d", name: "3D 算力盒", icon: `<svg viewBox="0 0 44 28"><polygon points="13,5 37,5 31,11 7,11" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/><rect x="7" y="11" width="24" height="13" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3"/><polygon points="31,11 37,5 37,18 31,24" fill="#93c5fd" stroke="#2563eb" stroke-width="1.3"/></svg>` },
+      { id: "layer_stack3d", name: "层叠网络", icon: `<svg viewBox="0 0 44 28"><polygon points="12,5 38,5 32,11 6,11" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2"/><polygon points="12,11 38,11 32,17 6,17" fill="#bfdbfe" stroke="#2563eb" stroke-width="1.2"/><polygon points="12,17 38,17 32,23 6,23" fill="#93c5fd" stroke="#2563eb" stroke-width="1.2"/></svg>` },
+      { id: "cylinder", name: "圆柱存储", icon: `<svg viewBox="0 0 44 28"><path d="M11,8v12c0,2.8 4.9,5 11,5s11-2.2 11-5V8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/><ellipse cx="22" cy="8" rx="11" ry="4" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/></svg>` },
+      { id: "cloud", name: "云端轮廓", icon: `<svg viewBox="0 0 44 28"><path d="M13,22h19a6,6 0 0,0 1-11.9A8,8 0 0,0 17.5,8a6.5,6.5 0 0,0-5.5,6.4A5,5 0 0,0 13,22z" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/></svg>` },
+      { id: "op_plus", name: "求和 ⊕", icon: `<svg viewBox="0 0 44 28"><circle cx="22" cy="14" r="9.5" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/><path d="M22,9v10 M17,14h10" stroke="#2563eb" stroke-width="1.7"/></svg>` },
+      { id: "op_mul", name: "乘积 ⊗", icon: `<svg viewBox="0 0 44 28"><circle cx="22" cy="14" r="9.5" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/><path d="M18,10l8,8 M26,10l-8,8" stroke="#2563eb" stroke-width="1.7"/></svg>` },
+      { id: "op_sigma", name: "聚合 Σ", icon: `<svg viewBox="0 0 44 28"><circle cx="22" cy="14" r="9.5" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/><path d="M26,9.5h-8l4.5,4.5-4.5,4.5h8" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-linejoin="round"/></svg>` },
+    ],
+  },
+  {
+    id: "callout",
+    name: "标注导向",
+    items: [
+      { id: "brace_l", name: "左花括号 {", icon: `<svg viewBox="0 0 44 28"><path d="M27,4c-5,0-5,4-5,8 0,2-2,2-4,2 2,0 4,0 4,2 0,4 0,8 5,8" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/></svg>` },
+      { id: "brace_r", name: "右花括号 }", icon: `<svg viewBox="0 0 44 28"><path d="M17,4c5,0 5,4 5,8 0,2 2,2 4,2 -2,0-4,0-4,2 0,4 0,8-5,8" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/></svg>` },
+      { id: "brace_t", name: "横花括号", icon: `<svg viewBox="0 0 44 28"><path d="M6,20c0-5 5-5 12-5 3,0 4-2 4-4 0,2 1,4 4,4 7,0 12,0 12,5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/></svg>` },
+      { id: "callout", name: "气泡批注", icon: `<svg viewBox="0 0 44 28"><path d="M7,5h30a2,2 0 0,1 2,2v11a2,2 0 0,1-2,2H18l-6,5v-5H7a2,2 0 0,1-2-2V7a2,2 0 0,1 2-2z" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/></svg>` },
+      { id: "banner_tag", name: "标签旗", icon: `<svg viewBox="0 0 44 28"><polygon points="6,6 32,6 39,14 32,22 6,22" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "chevron_step", name: "步骤人字", icon: `<svg viewBox="0 0 44 28"><polygon points="6,6 31,6 38,14 31,22 6,22 13,14" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/></svg>` },
+      { id: "wide_bi_arrow", name: "双向宽箭", icon: `<svg viewBox="0 0 44 28"><polygon points="5,14 13,7 13,11 31,11 31,7 39,14 31,21 31,17 13,17 13,21" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/></svg>` },
+      { id: "cycle_arc", name: "循环箭头", icon: `<svg viewBox="0 0 44 28"><path d="M31,10a9,9 0 1,0 1.5,8" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/><polygon points="33,6 35,12 29,11" fill="#2563eb"/></svg>` },
+    ],
+  },
 ];
+
+export const SHAPES_CATALOG = SHAPE_GROUPS.flatMap((g) => g.items);
 
 export const CONNECTOR_STYLES = [
   { id: "straight", name: "直线箭头", icon: `<svg viewBox="0 0 44 24"><line x1="6" y1="18" x2="35" y2="6" stroke="#2563eb" stroke-width="2"/><polygon points="32,3 39,5 35,10" fill="#2563eb"/></svg>` },
   { id: "elbow", name: "正交折线", icon: `<svg viewBox="0 0 44 24"><path d="M6,18 H22 V6 H35" fill="none" stroke="#2563eb" stroke-width="2"/><polygon points="33,3 40,6 33,9" fill="#2563eb"/></svg>` },
   { id: "curved", name: "贝塞尔弧线", icon: `<svg viewBox="0 0 44 24"><path d="M6,18 Q22,2 36,15" fill="none" stroke="#2563eb" stroke-width="2"/><polygon points="33,17 40,17 37,11" fill="#2563eb"/></svg>` },
   { id: "block_arrow", name: "实心块状箭", icon: `<svg viewBox="0 0 44 24"><polygon points="5,9 29,9 29,5 39,12 29,19 29,15 5,15" fill="#2563eb"/></svg>` },
-  { id: "double_chevron", name: "双折角跨层箭", icon: `<svg viewBox="0 0 44 24"><path d="M8,6l10,6-10,6h6l10-6-10-6z M22,6l10,6-10,6h6l10-6-10-6z" fill="#2563eb"/></svg>` },
+  { id: "double_chevron", name: "双折跨层箭", icon: `<svg viewBox="0 0 44 24"><path d="M8,6l10,6-10,6h6l10-6-10-6z M22,6l10,6-10,6h6l10-6-10-6z" fill="#2563eb"/></svg>` },
 ];
 
 export const MARKER_OPTIONS = [
@@ -42,10 +88,44 @@ export const DASH_OPTIONS = [
 ];
 
 export const FONT_FAMILIES = [
-  { id: "Noto Sans SC, Microsoft YaHei, sans-serif", name: "思源黑体 / 雅黑" },
-  { id: "Noto Serif SC, STZhongsong, serif", name: "思源宋体 / 中宋" },
-  { id: "Times New Roman, Noto Serif SC, serif", name: "Times New Roman" },
-  { id: "Arial, Noto Sans SC, sans-serif", name: "Arial 无衬线" },
+  { id: "Noto Sans SC, Microsoft YaHei, sans-serif", name: "思源黑体（推荐·中文）" },
+  { id: "Microsoft YaHei, Noto Sans SC, sans-serif", name: "微软雅黑（中文通用）" },
+  { id: "SimHei, Noto Sans SC, sans-serif", name: "黑体（标题加粗）" },
+  { id: "Noto Serif SC, SimSun, serif", name: "思源宋体（论文正文）" },
+  { id: "SimSun, Noto Serif SC, serif", name: "宋体（国标传统）" },
+  { id: "KaiTi, STKaiti, serif", name: "楷体（注释说明）" },
+  { id: "Times New Roman, Noto Serif SC, serif", name: "Times New Roman（推荐·英数）" },
+  { id: "Arial, Noto Sans SC, sans-serif", name: "Arial（无衬线英数）" },
+  { id: "Cambria, Times New Roman, serif", name: "Cambria（数学英数）" },
+  { id: "Consolas, Courier New, monospace", name: "Consolas（代码协议）" },
+];
+
+export const MATH_SYMBOLS = [
+  { label: "α", code: "\\alpha " },
+  { label: "β", code: "\\beta " },
+  { label: "θ", code: "\\theta " },
+  { label: "λ", code: "\\lambda " },
+  { label: "σ", code: "\\sigma " },
+  { label: "Δ", code: "\\Delta " },
+  { label: "分式", code: "\\frac{a}{b}" },
+  { label: "上下标", code: "x_i^{(k)}" },
+  { label: "求和", code: "\\sum_{i=1}^{N} " },
+  { label: "积分", code: "\\int_{a}^{b} " },
+  { label: "根号", code: "\\sqrt{x}" },
+  { label: "梯度", code: "\\nabla_{\\theta} " },
+  { label: "偏导", code: "\\frac{\\partial y}{\\partial x}" },
+  { label: "≤", code: "\\le " },
+  { label: "≥", code: "\\ge " },
+  { label: "≠", code: "\\neq " },
+  { label: "→", code: "\\to " },
+  { label: "∈", code: "\\in " },
+];
+
+export const MATH_PRESETS = [
+  { name: "损失函数", latex: "\\mathcal{L} = \\alpha L_{\\mathrm{rec}} + \\beta \\sum_{i=1}^{N} \\|x_i - \\hat{x}_i\\|_2^2" },
+  { name: "注意力", latex: "\\mathrm{Attn}(Q,K,V) = \\mathrm{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V" },
+  { name: "状态更新", latex: "h_t = \\sigma(W_x x_t + W_h h_{t-1} + b)" },
+  { name: "双时间", latex: "t_0 \\le t_r,\\quad v_0 \\to v_1" },
 ];
 
 export const GLOBAL_PALETTES = [
@@ -90,22 +170,23 @@ export const SWATCHES = [
 ];
 
 export const ERROR_MESSAGES = {
-  ERR_EMPTY_INSTRUCTION: "请先写一句想让 AI 怎么修改。",
-  ERR_AI_UNAVAILABLE: "本机未找到 Antigravity 命令行，可改用“复制指令”交给外部对话窗口。",
-  ERR_AI_BUSY: "AI 正在处理上一条修改，请稍等或先点“停止 AI”。",
-  ERR_NON_LOOPBACK: "为了保护电脑安全，这项操作仅允许在本机桌面窗口里执行。",
-  ERR_INVALID_HOST: "请求来源地址不受信任，已被本地安全边界拦截。",
-  ERR_INVALID_ORIGIN: "跨站请求已被本地安全边界拦截。",
-  ERR_PATH_BLOCKED: "目标路径包含受保护系统目录或敏感文件，已拦截。",
-  ERR_DIR_NOT_FOUND: "找不到对应的项目目录，请确认文件夹仍然存在。",
+  ERR_EMPTY_INSTRUCTION: "请先输入修改要求。",
+  ERR_AI_UNAVAILABLE: "本机未找到 Antigravity 命令行，可点“复制指令”交给外部对话窗口。",
+  ERR_AI_BUSY: "AI 正在改图，请稍等或点“停止”。",
+  ERR_NON_LOOPBACK: "为了安全，这项操作只允许在本机桌面窗口执行。",
+  ERR_INVALID_HOST: "请求地址不受信任，已拦截。",
+  ERR_INVALID_ORIGIN: "跨站请求已拦截。",
+  ERR_PATH_BLOCKED: "路径包含受保护系统目录或敏感文件，已拦截。",
+  ERR_DIR_NOT_FOUND: "找不到对应的项目目录。",
   ERR_NOT_FOUND: "找不到对应的画布元素或接口。",
-  ERR_INVALID_JSON: "提交的数据格式有误，请刷新后重试。",
-  ERR_LOCKED_BY_HUMAN: "该元素已被你锁定，请先解锁再修改。",
-  ERR_INVALID_OP: "画布修改参数不完整，未执行改动。",
-  ERR_UNSUPPORTED_OP: "包含当前版本未支持的画布操作。",
-  ERR_RENDER_TOOL_MISSING: "本机缺少 600 DPI 渲染脚本，已先保存纯净 SVG。",
-  ERR_PPTX_TOOL_MISSING: "本机缺少 PPTX 转换脚本，无法生成演示文稿。",
-  ERR_EXPORT_FAILED: "导出未能完成，请查看日志提示后重试。",
-  ERR_PICKER_FAILED: "无法弹出系统目录选择器，请重试。",
-  ERR_NETWORK: "无法连接本地画布服务，请确认工作台仍在运行。",
+  ERR_INVALID_JSON: "提交的数据格式有误，请重试。",
+  ERR_LOCKED_BY_HUMAN: "该元素已锁定，请先解锁再改。",
+  ERR_INVALID_OP: "画布修改参数不完整。",
+  ERR_UNSUPPORTED_OP: "包含当前版本未支持的操作。",
+  ERR_MATH_SYNTAX: "公式语法有误，请检查括号或 LaTeX 写法。",
+  ERR_RENDER_TOOL_MISSING: "缺少 600 DPI 渲染脚本，已先保存 SVG。",
+  ERR_PPTX_TOOL_MISSING: "缺少 PPTX 转换脚本。",
+  ERR_EXPORT_FAILED: "导出未完成，请重试。",
+  ERR_PICKER_FAILED: "无法弹出目录选择器。",
+  ERR_NETWORK: "无法连接本地服务，请确认工作台仍在运行。",
 };

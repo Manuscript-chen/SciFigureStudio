@@ -1,4 +1,4 @@
-/* Pure SVG Geometry Generators, Arrow Markers, Semantic Slot Matcher & White-Key Transparency */
+/* Pure SVG Geometry Generators for 32 Scientific Shapes, Arrow Markers, Semantic Slot Matcher & White-Key */
 
 import { APP, hexRgba } from "/js/state.js";
 
@@ -60,28 +60,79 @@ export function renderShapeMarkup(svgRoot, item) {
     fillAttr = `url(#${gid})`;
   }
 
+  // Group 1: Basic geometry
   if (shapeType === "rect") return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  if (shapeType === "pill") return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(w, h) / 2}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
   if (shapeType === "ellipse") return `<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w / 2}" ry="${h / 2}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  if (shapeType === "triangle") return `<polygon points="${x + w / 2},${y} ${x + w},${y + h} ${x},${y + h}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  if (shapeType === "trapezoid") {
+    const dx = Math.min(26, w * 0.18);
+    return `<polygon points="${x + dx},${y} ${x + w - dx},${y} ${x + w},${y + h} ${x},${y + h}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  }
+  if (shapeType === "pentagon") return `<polygon points="${x + w / 2},${y} ${x + w},${y + h * 0.38} ${x + w * 0.81},${y + h} ${x + w * 0.19},${y + h} ${x},${y + h * 0.38}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  if (shapeType === "hexagon") {
+    const dx = Math.min(22, w * 0.2);
+    return `<polygon points="${x + dx},${y} ${x + w - dx},${y} ${x + w},${y + h / 2} ${x + w - dx},${y + h} ${x + dx},${y + h} ${x},${y + h / 2}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  }
+
+  // Group 2: Flowchart & Cards
+  if (shapeType === "diamond") return `<polygon points="${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  if (shapeType === "parallelogram") {
+    const sk = Math.min(22, w * 0.18);
+    return `<polygon points="${x + sk},${y} ${x + w},${y} ${x + w - sk},${y + h} ${x},${y + h}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  }
+  if (shapeType === "header_card") {
+    const hh = Math.max(16, Math.min(26, h * 0.28));
+    const r = rx ?? 7;
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="#ffffff" stroke="${sCol}" stroke-width="${sw}" ${dash}/>
+      <path d="M${x},${y + r} A${r},${r} 0 0,1 ${x + r},${y} H${x + w - r} A${r},${r} 0 0,1 ${x + w},${y + r} V${y + hh} H${x} Z" fill="${hexRgba(fCol, Math.max(0.28, op + 0.18))}"/>`;
+  }
+  if (shapeType === "stacked_cards") {
+    const off = Math.min(10, w * 0.08, h * 0.14);
+    const r = rx ?? 6;
+    return `<rect x="${x + off}" y="${y}" width="${w - off}" height="${h - off}" rx="${r}" fill="${hexRgba(fCol, op * 0.7)}" stroke="${sCol}" stroke-width="${sw * 0.85}" ${dash}/>
+      <rect x="${x}" y="${y + off}" width="${w - off}" height="${h - off}" rx="${r}" fill="#ffffff" stroke="${sCol}" stroke-width="${sw}" ${dash}/>
+      <rect x="${x}" y="${y + off}" width="${w - off}" height="${h - off}" rx="${r}" fill="${fillAttr}" stroke="none"/>`;
+  }
+  if (shapeType === "doc_fold") {
+    const f = Math.min(18, w * 0.22, h * 0.26);
+    return `<path d="M${x},${y} H${x + w - f} L${x + w},${y + f} V${y + h} H${x} Z" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>
+      <path d="M${x + w - f},${y} V${y + f} H${x + w}" fill="none" stroke="${sCol}" stroke-width="${sw * 0.9}"/>`;
+  }
+  if (shapeType === "subroutine") {
+    const inset = Math.max(8, Math.min(18, w * 0.12));
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>
+      <line x1="${x + inset}" y1="${y}" x2="${x + inset}" y2="${y + h}" stroke="${sCol}" stroke-width="${sw}"/>
+      <line x1="${x + w - inset}" y1="${y}" x2="${x + w - inset}" y2="${y + h}" stroke="${sCol}" stroke-width="${sw}"/>`;
+  }
   if (shapeType === "dashed_frame") return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx ?? 10}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" stroke-dasharray="${strokeDash && strokeDash !== "none" ? strokeDash : "6,4"}"/>`;
   if (shapeType === "corners") {
     const k = Math.min(20, w * 0.18, h * 0.24);
     return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${op > 0.02 ? hexRgba(fCol, op * 0.3) : "transparent"}" stroke="none"/>
       <path d="M${x},${y + k}V${y}h${k} M${x + w - k},${y}h${k}v${k} M${x},${y + h - k}v${k}h${k} M${x + w - k},${y + h}h${k}v${-k}" fill="none" stroke="${sCol}" stroke-width="${Math.max(sw, 2)}" stroke-linecap="round"/>`;
   }
-  if (shapeType === "diamond") return `<polygon points="${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
-  if (shapeType === "parallelogram") {
-    const sk = Math.min(22, w * 0.18);
-    return `<polygon points="${x + sk},${y} ${x + w},${y} ${x + w - sk},${y + h} ${x},${y + h}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
-  }
-  if (shapeType === "hexagon") {
-    const dx = Math.min(22, w * 0.2);
-    return `<polygon points="${x + dx},${y} ${x + w - dx},${y} ${x + w},${y + h / 2} ${x + w - dx},${y + h} ${x + dx},${y + h} ${x},${y + h / 2}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
-  }
+
+  // Group 3: 3D & Scientific Operators
   if (shapeType === "slab25d") {
     const dx = Math.min(22, w * 0.06);
     const lip = Math.max(4, Math.min(7, h * 0.14));
     return `<polygon points="${x + dx},${y} ${x + w - dx},${y} ${x + w},${y + h - lip} ${x},${y + h - lip}" fill="${fillAttr}" stroke="none"/>
       <rect x="${x}" y="${y + h - lip}" width="${w}" height="${lip}" rx="2" fill="${hexRgba(sCol, 0.78)}"/>`;
+  }
+  if (shapeType === "cube3d") {
+    const d = Math.min(18, w * 0.2, h * 0.25);
+    return `<polygon points="${x + d},${y} ${x + w},${y} ${x + w - d},${y + d} ${x},${y + d}" fill="${hexRgba(fCol, Math.min(0.55, op + 0.14))}" stroke="${sCol}" stroke-width="${sw}"/>
+      <rect x="${x}" y="${y + d}" width="${w - d}" height="${h - d}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}"/>
+      <polygon points="${x + w - d},${y + d} ${x + w},${y} ${x + w},${y + h - d} ${x + w - d},${y + h}" fill="${hexRgba(fCol, Math.min(0.75, op + 0.28))}" stroke="${sCol}" stroke-width="${sw}"/>`;
+  }
+  if (shapeType === "layer_stack3d") {
+    const sk = Math.min(20, w * 0.18);
+    const sh = h * 0.28;
+    const step = (h - sh) / 2;
+    return [0, 1, 2].map((i) => {
+      const yy = y + i * step;
+      return `<polygon points="${x + sk},${yy} ${x + w},${yy} ${x + w - sk},${yy + sh} ${x},${yy + sh}" fill="${hexRgba(fCol, Math.min(0.8, op + i * 0.12))}" stroke="${sCol}" stroke-width="${sw * 0.9}"/>`;
+    }).join("");
   }
   if (shapeType === "cylinder") {
     const ry = Math.min(12, h * 0.2);
@@ -91,6 +142,21 @@ export function renderShapeMarkup(svgRoot, item) {
   if (shapeType === "cloud") {
     return `<path d="M${x + w * 0.24},${y + h * 0.84} H${x + w * 0.78} C${x + w * 0.96},${y + h * 0.84} ${x + w * 0.98},${y + h * 0.48} ${x + w * 0.82},${y + h * 0.44} C${x + w * 0.8},${y + h * 0.14} ${x + w * 0.44},${y + h * 0.08} ${x + w * 0.34},${y + h * 0.32} C${x + w * 0.16},${y + h * 0.26} ${x + w * 0.04},${y + h * 0.48} ${x + w * 0.12},${y + h * 0.66} C${x + w * 0.06},${y + h * 0.78} ${x + w * 0.14},${y + h * 0.84} ${x + w * 0.24},${y + h * 0.84} Z" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
   }
+  if (shapeType === "op_plus" || shapeType === "op_mul" || shapeType === "op_sigma") {
+    const cx = x + w / 2, cy = y + h / 2, r = Math.min(w, h) / 2;
+    const arm = r * 0.52;
+    let sym = `<path d="M${cx},${cy - arm} V${cy + arm} M${cx - arm},${cy} H${cx + arm}" stroke="${sCol}" stroke-width="${Math.max(sw, 1.8)}" stroke-linecap="round"/>`;
+    if (shapeType === "op_mul") {
+      const d = arm * 0.78;
+      sym = `<path d="M${cx - d},${cy - d} L${cx + d},${cy + d} M${cx + d},${cy - d} L${cx - d},${cy + d}" stroke="${sCol}" stroke-width="${Math.max(sw, 1.8)}" stroke-linecap="round"/>`;
+    } else if (shapeType === "op_sigma") {
+      const a = arm * 0.85;
+      sym = `<path d="M${cx + a * 0.8},${cy - a} H${cx - a * 0.8} L${cx + a * 0.15},${cy} L${cx - a * 0.8},${cy + a} H${cx + a * 0.8}" fill="none" stroke="${sCol}" stroke-width="${Math.max(sw, 1.8)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    }
+    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}"/>${sym}`;
+  }
+
+  // Group 4: Braces & Callouts
   if (shapeType === "brace_l" || shapeType === "brace_r") {
     const dir = shapeType === "brace_l" ? 1 : -1;
     const bx = dir > 0 ? x + w : x;
@@ -99,6 +165,36 @@ export function renderShapeMarkup(svgRoot, item) {
     return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="transparent" stroke="none"/>
       <path d="M${bx},${y} Q${mx},${y} ${mx},${y + h * 0.25} L${mx},${y + h * 0.4} Q${mx},${y + h * 0.5} ${tip},${y + h * 0.5} Q${mx},${y + h * 0.5} ${mx},${y + h * 0.6} L${mx},${y + h * 0.75} Q${mx},${y + h} ${bx},${y + h}" fill="none" stroke="${sCol}" stroke-width="${Math.max(sw, 1.8)}" stroke-linecap="round"/>`;
   }
+  if (shapeType === "brace_t") {
+    const my = y + h * 0.52;
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="transparent" stroke="none"/>
+      <path d="M${x},${y + h} Q${x},${my} ${x + w * 0.22},${my} L${x + w * 0.42},${my} Q${x + w * 0.5},${my} ${x + w * 0.5},${y} Q${x + w * 0.5},${my} ${x + w * 0.58},${my} L${x + w * 0.78},${my} Q${x + w},${my} ${x + w},${y + h}" fill="none" stroke="${sCol}" stroke-width="${Math.max(sw, 1.8)}" stroke-linecap="round"/>`;
+  }
+  if (shapeType === "callout") {
+    const bh = h * 0.76, r = Math.min(8, rx ?? 6);
+    return `<path d="M${x + r},${y} H${x + w - r} A${r},${r} 0 0,1 ${x + w},${y + r} V${y + bh - r} A${r},${r} 0 0,1 ${x + w - r},${y + bh} H${x + w * 0.34} L${x + w * 0.16},${y + h} V${y + bh} H${x + r} A${r},${r} 0 0,1 ${x},${y + bh - r} V${y + r} A${r},${r} 0 0,1 ${x + r},${y} Z" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  }
+  if (shapeType === "banner_tag") {
+    const tip = Math.min(20, w * 0.22);
+    return `<polygon points="${x},${y} ${x + w - tip},${y} ${x + w},${y + h / 2} ${x + w - tip},${y + h} ${x},${y + h}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  }
+  if (shapeType === "chevron_step") {
+    const tip = Math.min(20, w * 0.22);
+    return `<polygon points="${x},${y} ${x + w - tip},${y} ${x + w},${y + h / 2} ${x + w - tip},${y + h} ${x},${y + h} ${x + tip},${y + h / 2}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  }
+  if (shapeType === "wide_bi_arrow") {
+    const hd = Math.min(24, w * 0.24), sh = h * 0.26;
+    return `<polygon points="${x},${y + h / 2} ${x + hd},${y} ${x + hd},${y + sh} ${x + w - hd},${y + sh} ${x + w - hd},${y} ${x + w},${y + h / 2} ${x + w - hd},${y + h} ${x + w - hd},${y + h - sh} ${x + hd},${y + h - sh} ${x + hd},${y + h}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
+  }
+  if (shapeType === "cycle_arc") {
+    const cx = x + w / 2, cy = y + h / 2, r = Math.max(8, Math.min(w, h) * 0.42);
+    const sx = cx + r * 0.72, sy = cy - r * 0.68;
+    const ex = cx + r * 0.85, ey = cy + r * 0.52;
+    const mE = ensureMarker(svgRoot, "arrow", sCol, false);
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="transparent" stroke="none"/>
+      <path d="M${sx.toFixed(1)},${sy.toFixed(1)} A${r.toFixed(1)},${r.toFixed(1)} 0 1,0 ${ex.toFixed(1)},${ey.toFixed(1)}" fill="none" stroke="${sCol}" stroke-width="${Math.max(sw, 2)}" stroke-linecap="round" ${dash} marker-end="${mE}"/>`;
+  }
+
   return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx ?? 8}" fill="${fillAttr}" stroke="${sCol}" stroke-width="${sw}" ${dash}/>`;
 }
 
@@ -167,7 +263,7 @@ function isAspectCompatible(a, b) {
 }
 
 export function inferSlot(blk) {
-  if (!blk || blk.isAdded || blk.isAiRegion || ["text", "plate", "connector"].includes(blk.kind)) return "";
+  if (!blk || blk.isAdded || blk.isAiRegion || ["text", "plate", "connector", "formula"].includes(blk.kind)) return "";
   const raw = `${blk.label || ""} ${blk.group || ""} ${blk.id || ""}`;
   if (/^(?:step\s*\d|0[1-9]\s|规则\s*\d)/i.test((blk.label || "").trim())) return "";
   const rules = (APP.payload.slotManifest && APP.payload.slotManifest.slotRules) || [];

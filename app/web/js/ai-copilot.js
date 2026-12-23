@@ -1,4 +1,4 @@
-/* In-App AI Copilot Drawer, Cancellation, Transparent Context Preview, SSE Sync & Publication Export */
+/* In-App AI Copilot (0.1s Local Quick Fixes + Slow CLI Agent), Context Preview, SSE Sync & Publication Export */
 
 import { renderSidebar } from "/js/inspector.js";
 import {
@@ -25,13 +25,29 @@ export function registerCopilotCallbacks(cbs) {
   if (cbs.bootApp) _bootApp = cbs.bootApp;
 }
 
-export function setAiBusyUi(busy) {
+export function setAiBusyUi(busy, stageText = "") {
   APP.aiRunning = Boolean(busy);
   document.getElementById("aiDot")?.classList.toggle("busy", APP.aiRunning);
   const runBtn = document.getElementById("btnRunInAppAi");
   const cancelBtn = document.getElementById("btnCancelAi");
+  const prog = document.getElementById("aiProgressPill");
   if (runBtn) runBtn.disabled = APP.aiRunning;
   if (cancelBtn) cancelBtn.classList.toggle("is-hidden", !APP.aiRunning);
+  if (prog) {
+    prog.classList.toggle("is-hidden", !APP.aiRunning && !stageText);
+    if (stageText) prog.textContent = stageText;
+  }
+}
+
+export function showAiSummaryCard(summary, details = [], isError = false) {
+  const card = document.getElementById("aiResultCard");
+  if (!card) return;
+  card.classList.remove("is-hidden");
+  card.classList.toggle("is-err", isError);
+  const itemsHtml = (details || []).length
+    ? `<ul class="ai-res-list">${details.map((d) => `<li>${escAttr(d)}</li>`).join("")}</ul>`
+    : "";
+  card.innerHTML = `<div class="ai-res-title">${escAttr(summary)}</div>${itemsHtml}`;
 }
 
 export function toggleAiDrawer(forceState) {
@@ -57,33 +73,34 @@ export function renderAiDrawerMeta() {
   if (hint) {
     if (APP.selectedIds.length === 1) {
       const it = findItem(APP.selectedIds[0], fig);
-      hint.textContent = `针对“${it?.label || it?.text || APP.selectedIds[0]}”下达指令`;
+      hint.textContent = `改选中项：${(it?.label || it?.text || APP.selectedIds[0]).slice(0, 14)}`;
     } else if (APP.selectedIds.length > 1) {
-      hint.textContent = `针对当前选中的 ${APP.selectedIds.length} 个元素下达指令`;
+      hint.textContent = `改选中 ${APP.selectedIds.length} 项`;
     } else {
-      hint.textContent = "针对当前整张图下达指令";
+      hint.textContent = "改当前整图";
     }
   }
 
   const hl = document.getElementById("aiHistoryList");
-  if (hl) {
-    const hist = (sc.aiHistory || []).slice(-5).reverse();
-    hl.innerHTML = hist.length
-      ? hist.map((h) => `<div class="hist-card"><div><b>${escAttr(h.note)}</b>（${h.opsCount} 项操作）</div><div class="h-meta">${escAttr(h.ts)}</div></div>`).join("")
-      : `<div class="sec-sub">暂无 AI 修改记录，输入要求后点上方按钮即可看到画布实时变化。</div>`;
+  const histSec = document.getElementById("aiHistorySec");
+  const hist = (sc.aiHistory || []).slice(-4).reverse();
+  if (histSec) histSec.classList.toggle("is-hidden", hist.length === 0);
+  if (hl && hist.length) {
+    hl.innerHTML = hist.map((h) => `<div class="hist-card"><b>${escAttr(h.note)}</b><span>${h.opsCount} 项 · ${escAttr(h.ts.slice(11, 16))}</span></div>`).join("");
   }
 
   const ml = document.getElementById("aiMemoryList");
+  const memSec = document.getElementById("aiMemorySec");
   const pr = APP.memories.projectRules || [];
   const up = APP.memories.userPreferences || [];
   const cnt = document.getElementById("memSummaryCount");
-  if (cnt) cnt.textContent = `项目 ${pr.length} · 个人 ${up.length}`;
-  if (ml) {
-    const merged = [...pr.slice(-3).map((r) => `[项目] ${r.summary}`), ...up.slice(-2).map((r) => `[长期] ${r.summary}`)];
-    ml.innerHTML = merged.length
-      ? merged.map((t) => `<div class="hist-card">${escAttr(t)}</div>`).join("")
-      : `<div class="sec-sub">导出成图后可以花 10 秒记下常用习惯，之后 AI 会自动沿用。</div>`;
+  if (cnt) cnt.textContent = `${pr.length + up.length}`;
+  const merged = [...pr.slice(-3).map((r) => `[项目] ${r.summary}`), ...up.slice(-2).map((r) => `[个人] ${r.summary}`)];
+  if (memSec) memSec.classList.toggle("is-hidden", merged.length === 0);
+  if (ml && merged.length) {
+    ml.innerHTML = merged.map((t) => `<div class="hist-card">${escAttr(t)}</div>`).join("");
   }
+
   const det = document.getElementById("aiContextDetails");
   if (APP.aiDrawerOpen && det && det.open) refreshAiContextPreview();
 }
@@ -97,36 +114,46 @@ export async function refreshAiContextPreview() {
   const inst = (document.getElementById("aiPromptInput")?.value || "").trim();
   const res = await apiPost("/api/ai/preview", { figId: fig.id, instruction: inst, selectedIds: APP.selectedIds });
   if (!isLatestSeq("aiPreview", seq)) return;
-  if (!res.ok) {
-    pre.textContent = humanError(res, "无法加载上下文预览。");
-    return;
-  }
+  if (!res.ok) { pre.textContent = humanError(res); return; }
   if (meta) {
-    const modeTxt = APP.boot?.lanMode ? "局域网浏览模式（AI 仍仅限本机执行）" : "本机回环安全模式";
-    const cliTxt = APP.boot?.agyAvailable ? "本机 Antigravity 命令行已就绪" : "未找到本机命令行（可复制指令协同）";
-    meta.textContent = `${modeTxt} · ${cliTxt} · 附带项目规则 ${res.projectRulesCount || 0} 条、个人偏好 ${res.userPreferencesCount || 0} 条`;
+    const modeTxt = APP.boot?.lanMode ? "局域网浏览（AI 仅限本机）" : "本机回环安全模式";
+    meta.textContent = `${modeTxt} · 项目规则 ${res.projectRulesCount || 0} · 个人偏好 ${res.userPreferencesCount || 0}`;
   }
   pre.textContent = res.prompt || "";
+}
+
+/* 0.1s Instant Local Deterministic Fix (No slow CLI wait!) */
+export async function runQuickLocalFix(action) {
+  const fig = getCurFig();
+  if (!fig) return;
+  await flushSyncScene(false);
+  const res = await apiPost("/api/ai/quick", { figId: fig.id, action, selectedIds: APP.selectedIds });
+  if (!res.ok) {
+    showAiSummaryCard(humanError(res), [], true);
+    showToast(humanError(res));
+    return;
+  }
+  showAiSummaryCard(res.summary || "已完成", res.details || [], false);
+  showToast(res.summary || "已完成");
 }
 
 export async function runInAppAi(instruction) {
   const fig = getCurFig();
   if (!fig) return;
   const txt = (instruction || document.getElementById("aiPromptInput")?.value || "").trim();
-  if (!txt) { showToast("请先写一句你想让 AI 怎么修改"); return; }
+  if (!txt) { showToast("请先输入修改要求"); return; }
 
   await flushSyncScene(false);
   const box = document.getElementById("aiStreamBox");
-  if (box) {
-    box.classList.remove("is-hidden");
-    box.textContent = "正在连接本机助手读取画布...\n";
-  }
-  setAiBusyUi(true);
+  const logDet = document.getElementById("aiRawLogDetails");
+  if (box) box.textContent = "已发送指令至本机助手...\n";
+  if (logDet) logDet.classList.remove("is-hidden");
+  setAiBusyUi(true, "本机 AI 正在读取画布并执行修改...");
   const res = await apiPost("/api/ai/run", { figId: fig.id, instruction: txt, selectedIds: APP.selectedIds });
   if (!res.ok) {
     setAiBusyUi(false);
     const msg = humanError(res, "启动 AI 失败");
-    if (box) box.textContent += `\n提示：${msg}`;
+    showAiSummaryCard(msg, [], true);
     showToast(msg);
   }
 }
@@ -134,7 +161,7 @@ export async function runInAppAi(instruction) {
 export async function cancelInAppAi() {
   const res = await apiPost("/api/ai/cancel", {});
   setAiBusyUi(false);
-  showToast(res.cancelled ? "已停止本次 AI 修改" : "当前没有正在运行的 AI 任务");
+  showToast(res.cancelled ? "已停止 AI" : "当前无运行任务");
 }
 
 export function disconnectLiveEvents() {
@@ -156,7 +183,7 @@ export function connectLiveEvents() {
         if (d.figId === APP.figId) pushHistory(true);
         APP.scenes[d.figId] = d.scene;
         if (d.figId === APP.figId) { renderCanvas(); renderSidebar(); renderAiDrawerMeta(); }
-        showToast(`AI 已实时更新画布：${d.note || "完成"}（按 Ctrl+Z 可撤回）`);
+        showToast(`AI 已更新：${d.note || "完成"}（Ctrl+Z 可撤回）`);
       }
     } catch (err) {
       console.warn("Malformed SSE scene_update:", err);
@@ -165,10 +192,10 @@ export function connectLiveEvents() {
   es.addEventListener("ai_status", (ev) => {
     try {
       const d = JSON.parse(ev.data);
-      setAiBusyUi(Boolean(d.running));
+      setAiBusyUi(Boolean(d.running), d.stage || "");
       if (d.stage) {
         const b = document.getElementById("aiStreamBox");
-        if (b) { b.classList.remove("is-hidden"); b.textContent += d.stage + "\n"; b.scrollTop = b.scrollHeight; }
+        if (b) { b.textContent += d.stage + "\n"; b.scrollTop = b.scrollHeight; }
       }
     } catch (err) {
       console.warn("Malformed SSE ai_status:", err);
@@ -178,7 +205,7 @@ export function connectLiveEvents() {
     try {
       const d = JSON.parse(ev.data);
       const b = document.getElementById("aiStreamBox");
-      if (b) { b.classList.remove("is-hidden"); b.textContent += d.text + "\n"; b.scrollTop = b.scrollHeight; }
+      if (b) { b.textContent += d.text + "\n"; b.scrollTop = b.scrollHeight; }
     } catch (err) {
       console.warn("Malformed SSE ai_stream:", err);
     }
@@ -187,13 +214,10 @@ export function connectLiveEvents() {
     try {
       const d = JSON.parse(ev.data);
       setAiBusyUi(false);
+      const reply = (d.reply || "").trim() || (d.ok ? "修改完成" : "已结束");
+      showAiSummaryCard(d.ok ? "AI 修改完成" : (d.cancelled ? "已停止本次修改" : "AI 返回提示"), [reply.slice(0, 180)], !d.ok && !d.cancelled);
       const b = document.getElementById("aiStreamBox");
-      if (b) {
-        b.classList.remove("is-hidden");
-        const prefix = d.ok ? "完成：" : (d.cancelled ? "已停止：" : "提示：");
-        b.textContent += `\n${prefix}${d.reply || ""}`;
-        b.scrollTop = b.scrollHeight;
-      }
+      if (b) { b.textContent += `\n${reply}`; b.scrollTop = b.scrollHeight; }
     } catch (err) {
       console.warn("Malformed SSE ai_done:", err);
     }
@@ -201,11 +225,11 @@ export function connectLiveEvents() {
   es.addEventListener("project_changed", () => _bootApp());
   es.onerror = () => {
     const st = document.getElementById("sbLiveStatus");
-    if (st) st.textContent = "○ 正在重连本地协同服务...";
+    if (st) st.textContent = "○ 重连中";
   };
   es.onopen = () => {
     const st = document.getElementById("sbLiveStatus");
-    if (st) st.textContent = "● 实时协同已连接";
+    if (st) st.textContent = "● 已连接";
   };
 }
 
@@ -219,39 +243,56 @@ export function dlBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(u), 1200);
 }
 
+export async function doExportFastPng() {
+  const fig = getCurFig();
+  if (!fig) return;
+  const seq = nextSeq("fastPng");
+  showToast("正在渲染高清 PNG...");
+  await flushSyncScene(false);
+  try {
+    const r = await fetch("/api/export/fast_png", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ svg: serializeCleanSvg(), scale: 3.0 }),
+    });
+    if (!isLatestSeq("fastPng", seq)) return;
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ code: "ERR_EXPORT_FAILED" }));
+      showToast(humanError(err, "高清 PNG 渲染失败"));
+      return;
+    }
+    const blob = await r.blob();
+    dlBlob(blob, `${fig.name}_高清.png`);
+    showToast("已下载高清 PNG");
+  } catch (err) {
+    showToast(humanError({ code: "ERR_NETWORK" }));
+  }
+}
+
 export async function doExportPublication(kind) {
   const fig = getCurFig();
   if (!fig) return;
   const seq = nextSeq("export");
-  showToast(kind === "pptx" ? "正在生成原生可拆改 PPTX..." : "正在渲染 600 DPI 彩稿与灰度稿...");
+  showToast(kind === "pptx" ? "正在生成原生 PPTX..." : "正在渲染 600 DPI 彩/灰稿...");
   await flushSyncScene(false);
   const svgStr = serializeCleanSvg();
   const res = await apiPost(kind === "pptx" ? "/api/export/pptx" : "/api/export/png", { figId: fig.id, svg: svgStr });
   if (!isLatestSeq("export", seq)) return;
-  if (!res.ok) {
-    showToast(humanError(res, "导出未能完成"));
-    return;
-  }
+  if (!res.ok) { showToast(humanError(res, "导出失败")); return; }
   APP.lastExportDir = res.pptxPath || res.pngPath || res.svgPath || "";
-  openLearningReviewModal(kind === "pptx" ? "原生可拆改 PPTX 已生成" : "600 DPI 出版彩稿和灰度稿已生成", res);
+  openLearningReviewModal(kind === "pptx" ? "原生 PPTX 已生成" : "600 DPI 彩/灰稿已生成", res);
 }
 
 function handleModalFocusTrap(ev) {
   if (ev.key !== "Tab") return;
   const modal = document.getElementById("reviewModal");
   if (!modal || !modal.classList.contains("open")) return;
-  const focusables = Array.from(modal.querySelectorAll('button:not(:disabled):not(.is-hidden), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'))
+  const focusables = Array.from(modal.querySelectorAll('button:not(:disabled):not(.is-hidden), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'))
     .filter((el) => el.offsetParent !== null);
   if (!focusables.length) return;
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  if (ev.shiftKey && document.activeElement === first) {
-    ev.preventDefault();
-    last.focus();
-  } else if (!ev.shiftKey && document.activeElement === last) {
-    ev.preventDefault();
-    first.focus();
-  }
+  const first = focusables[0], last = focusables[focusables.length - 1];
+  if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+  else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
 }
 
 export function isReviewModalOpen() {
@@ -264,18 +305,15 @@ export function closeLearningReviewModal() {
   modal.classList.remove("open");
   modal.setAttribute("aria-hidden", "true");
   modal.removeEventListener("keydown", handleModalFocusTrap);
-  if (_modalReturnFocus && typeof _modalReturnFocus.focus === "function") {
-    _modalReturnFocus.focus();
-  }
+  if (_modalReturnFocus && typeof _modalReturnFocus.focus === "function") _modalReturnFocus.focus();
   _modalReturnFocus = null;
 }
 
 export function openLearningReviewModal(title, exportRes = null) {
   _modalReturnFocus = document.activeElement;
-  document.getElementById("reviewTitle").textContent = `${title} · 10 秒协作经验微复盘`;
+  document.getElementById("reviewTitle").textContent = title;
   const body = document.getElementById("reviewBody");
-  const openBtn = document.getElementById("btnOpenExportDir");
-  openBtn.classList.toggle("is-hidden", !exportRes);
+  document.getElementById("btnOpenExportDir").classList.toggle("is-hidden", !exportRes);
 
   let html = "";
   if (exportRes) {
@@ -283,29 +321,28 @@ export function openLearningReviewModal(title, exportRes = null) {
     if (exportRes.pngPath) lines.push(`600 DPI 彩稿：${exportRes.pngPath}`);
     if (exportRes.grayPath) lines.push(`600 DPI 灰度稿：${exportRes.grayPath}`);
     if (exportRes.pptxPath) lines.push(`原生可拆改 PPTX：${exportRes.pptxPath}（校验错误：${(exportRes.auditErrors || []).length}）`);
-    if (exportRes.svgPath) lines.push(`纯净矢量 SVG：${exportRes.svgPath}`);
-    html += `<div class="export-result-box"><strong>本地出版文件已导出：</strong><br/>${lines.map(escAttr).join("<br/>")}</div>`;
+    if (exportRes.svgPath) lines.push(`矢量 SVG：${exportRes.svgPath}`);
+    html += `<div class="export-result-box">${lines.map(escAttr).join("<br/>")}</div>`;
   }
 
   const lessons = (exportRes && exportRes.trace && exportRes.trace.lessons) || APP.lastLessons || [];
   APP.lastLessons = lessons;
   if (lessons.length) {
-    html += `<div style="font-size:12px;color:var(--ink-2);font-weight:600;margin-top:4px;">对比 AI 初稿和你的手修记录，整理出 ${lessons.length} 条可复用习惯，按需勾选保存位置：</div>`;
     lessons.forEach((ls, idx) => {
       const def = ls.suggestedTier || "project";
       html += `<div class="lesson-card" data-lidx="${idx}">
         <div class="l-cat">${escAttr(ls.category)}</div>
         <div class="l-txt">${escAttr(ls.summary)}</div>
         <div class="seg" data-lseg="${idx}">
-          <button type="button" data-tier="skip">本次特例不记</button>
-          <button type="button" data-tier="project" class="${def === "project" ? "active" : ""}">仅本项目记住</button>
-          <button type="button" data-tier="user_pref" class="${def === "user_pref" ? "active" : ""}">长期个人偏好</button>
-          <button type="button" data-tier="skill_proposal" class="${def === "skill_proposal" ? "active" : ""}">提报升级 Skill</button>
+          <button type="button" data-tier="skip">不记</button>
+          <button type="button" data-tier="project" class="${def === "project" ? "active" : ""}">本项目</button>
+          <button type="button" data-tier="user_pref" class="${def === "user_pref" ? "active" : ""}">个人偏好</button>
+          <button type="button" data-tier="skill_proposal" class="${def === "skill_proposal" ? "active" : ""}">提报 Skill</button>
         </div>
       </div>`;
     });
   } else {
-    html += `<div class="sec-sub" style="padding:10px 0;">本次没有新增的重复手修规律，可直接关闭继续改图。</div>`;
+    html += `<div class="sec-sub">本次无新增重复规律，可直接关闭。</div>`;
   }
 
   body.innerHTML = html;

@@ -34,6 +34,11 @@ export const APP = {
   spaceDown: false,
   bboxMap: {},
   rawBboxMap: {},
+  stackOrder: [],
+  overlapPairs: [],
+  showOverlaps: false,
+  activeShapeGroup: "basic",
+  collapsedGroups: {},
 };
 
 const _seqCounters = {};

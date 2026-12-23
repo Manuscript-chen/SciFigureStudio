@@ -1,4 +1,4 @@
-/* Application Bootstrap, Popover Aria-Expanded Sync, Unified Esc Stack & Global Shortcuts */
+/* Application Bootstrap: 32-Shape Tabs, Math Modal, Right-Click Context Menu, Unified Esc Stack & Shortcuts */
 
 import {
   cancelInAppAi,
@@ -6,6 +6,7 @@ import {
   connectLiveEvents,
   disconnectLiveEvents,
   dlBlob,
+  doExportFastPng,
   doExportPublication,
   isReviewModalOpen,
   openLearningReviewModal,
@@ -13,10 +14,12 @@ import {
   registerCopilotCallbacks,
   renderAiDrawerMeta,
   runInAppAi,
+  runQuickLocalFix,
   setAiBusyUi,
   toggleAiDrawer,
 } from "/js/ai-copilot.js";
-import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
+import { CONNECTOR_STYLES, SHAPE_GROUPS } from "/js/catalogs.js";
+import { closeContextMenu, isContextMenuOpen, registerContextMenuCallbacks, updateFloatBar } from "/js/context-menu.js";
 import { registerInspectorCallbacks, renderSidebar } from "/js/inspector.js";
 import {
   applyCanvasTransform,
@@ -25,20 +28,12 @@ import {
   fitViewport,
   initStageEvents,
   isInlineEditorOpen,
+  openInlineTextEditor,
   registerInteractionCallbacks,
   startConnectorHandleDrag,
   startCornerResize,
-  updateFloatBar,
 } from "/js/interactions.js";
-import {
-  activateFormatPainter,
-  deleteSelected,
-  duplicateSelected,
-  exitFormatPainter,
-  groupSelected,
-  setTool,
-  ungroupSelected,
-} from "/js/wps-commands.js";
+import { closeMathModal, initMathModal, isMathModalOpen, openMathModal } from "/js/math-modal.js";
 import {
   APP,
   apiGet,
@@ -46,6 +41,7 @@ import {
   bindImeGuard,
   commitChange,
   escAttr,
+  findItem,
   flushSyncScene,
   getBc,
   getCurFig,
@@ -62,20 +58,29 @@ import {
   showToast,
   undo,
   updateHistoryButtons,
-  findItem,
 } from "/js/state.js";
 import { registerRenderCallbacks, renderCanvas, serializeCleanSvg } from "/js/svg-render.js";
+import {
+  activateFormatPainter,
+  deleteSelected,
+  duplicateSelected,
+  exitFormatPainter,
+  groupSelected,
+  setTool,
+  ungroupSelected,
+} from "/js/wps-commands.js";
 
-// Wire module hooks cleanly with zero circular dependency
 registerHooks({ renderCanvas, renderSidebar, renderAiDrawerMeta });
 registerRenderCallbacks({ bindElementEvents, startCornerResize, startConnectorHandleDrag, applyCanvasTransform, updateFloatBar });
 registerInteractionCallbacks({ renderSidebar, toggleAiDrawer });
 registerInspectorCallbacks({ toggleAiDrawer });
+registerContextMenuCallbacks({ renderSidebar, toggleAiDrawer, openInlineTextEditor });
 
 const POPOVERS = [
   { menuId: "shapeMenu", btnId: "btnShapeTool" },
   { menuId: "connMenu", btnId: "btnConnTool" },
   { menuId: "exportMenu", btnId: "btnExportMenu" },
+  { menuId: "helpMenu", btnId: "btnHelpPop" },
 ];
 
 function closeAllPopovers() {
@@ -83,10 +88,7 @@ function closeAllPopovers() {
   for (const p of POPOVERS) {
     const m = document.getElementById(p.menuId);
     const b = document.getElementById(p.btnId);
-    if (m?.classList.contains("open")) {
-      m.classList.remove("open");
-      closedAny = true;
-    }
+    if (m?.classList.contains("open")) { m.classList.remove("open"); closedAny = true; }
     b?.setAttribute("aria-expanded", "false");
   }
   return closedAny;
@@ -98,35 +100,53 @@ function togglePopover(menuId, btnId) {
   if (!m || !b) return;
   const willOpen = !m.classList.contains("open");
   closeAllPopovers();
+  closeContextMenu();
   if (willOpen) {
     m.classList.add("open");
     b.setAttribute("aria-expanded", "true");
   }
 }
 
+function renderShapePicker() {
+  const tabsHost = document.getElementById("shapeGroupTabs");
+  const gridHost = document.getElementById("shapePickerGrid");
+  if (!tabsHost || !gridHost) return;
+
+  tabsHost.innerHTML = SHAPE_GROUPS.map((g) => `<button type="button" class="shape-tab ${APP.activeShapeGroup === g.id ? "active" : ""}" data-sgrp="${g.id}">${g.name}</button>`).join("");
+  const curGrp = SHAPE_GROUPS.find((g) => g.id === APP.activeShapeGroup) || SHAPE_GROUPS[0];
+  gridHost.innerHTML = curGrp.items.map((s) => `<button type="button" class="pick-tile ${APP.activeShape === s.id ? "active" : ""}" data-pick-shape="${s.id}">${s.icon}<span>${s.name}</span></button>`).join("");
+
+  tabsHost.querySelectorAll("[data-sgrp]").forEach((b) => b.onclick = (e) => {
+    e.stopPropagation();
+    APP.activeShapeGroup = b.dataset.sgrp;
+    renderShapePicker();
+  });
+  gridHost.querySelectorAll("[data-pick-shape]").forEach((b) => b.onclick = () => {
+    APP.activeShape = b.dataset.pickShape;
+    closeAllPopovers();
+    setTool("shape");
+    showToast(`已选“${b.innerText.trim()}”，在画布拖拽绘制`);
+  });
+}
+
 async function bootApp() {
   const seq = nextSeq("boot");
   const data = await apiGet("/api/bootstrap");
   if (!isLatestSeq("boot", seq)) return;
-  if (!data.ok) {
-    showToast(humanError(data, "初始化项目失败"));
-    return;
-  }
+  if (!data.ok) { showToast(humanError(data, "初始化失败")); return; }
   APP.boot = data;
   APP.payload = data.payload;
   APP.scenes = data.scenes || {};
   APP.memories = data.memories || APP.memories;
   setAiBusyUi(Boolean(data.aiRunning));
 
-  const projName = (data.projectDir || "").split(/[\\/]/).filter(Boolean).pop() || "当前工程";
+  const projName = (data.projectDir || "").split(/[\\/]/).filter(Boolean).pop() || "工程";
   const projLbl = document.getElementById("projNameLabel");
   if (projLbl) projLbl.textContent = projName.slice(0, 12);
 
   const subbar = document.getElementById("aiSubbar");
   if (subbar) {
-    subbar.textContent = data.agyAvailable
-      ? "本机助手已就绪（无需额外 API）· 实时修改当前画布"
-      : "未检测到本机命令行 · 可通过“复制指令”协同外部 AI";
+    subbar.textContent = data.agyAvailable ? "本机助手就绪 · 零额外 API" : "离线模式 · 可用下方快捷工具或复制指令";
   }
 
   const sel = document.getElementById("figureSelect");
@@ -135,10 +155,7 @@ async function bootApp() {
   APP.figId = data.activeFigId || (figs[0]?.id || "");
   sel.value = APP.figId;
   APP.selectedIds = [];
-  renderCanvas();
-  renderSidebar();
-  renderAiDrawerMeta();
-  updateHistoryButtons();
+  renderCanvas(); renderSidebar(); renderAiDrawerMeta(); updateHistoryButtons();
   requestAnimationFrame(fitViewport);
 }
 
@@ -146,25 +163,10 @@ registerCopilotCallbacks({ bootApp });
 
 function initUI() {
   initMotionScale();
+  renderShapePicker();
+  initMathModal();
 
-  document.getElementById("shapePickerGrid").innerHTML = SHAPES_CATALOG.map((s) => `<button type="button" class="pick-tile ${APP.activeShape === s.id ? "active" : ""}" data-pick-shape="${s.id}">${s.icon}<span>${s.name}</span></button>`).join("");
   document.getElementById("connPickerGrid").innerHTML = CONNECTOR_STYLES.map((c) => `<button type="button" class="pick-tile ${APP.activeConn === c.id ? "active" : ""}" data-pick-conn="${c.id}">${c.icon}<span>${c.name}</span></button>`).join("");
-
-  document.addEventListener("click", (e) => {
-    if (!e.target.closest(".pop-wrap")) closeAllPopovers();
-  });
-
-  document.getElementById("btnShapeTool").onclick = (e) => { e.stopPropagation(); togglePopover("shapeMenu", "btnShapeTool"); };
-  document.getElementById("btnConnTool").onclick = (e) => { e.stopPropagation(); togglePopover("connMenu", "btnConnTool"); };
-  document.getElementById("btnExportMenu").onclick = (e) => { e.stopPropagation(); togglePopover("exportMenu", "btnExportMenu"); };
-
-  document.querySelectorAll("[data-pick-shape]").forEach((b) => b.onclick = () => {
-    APP.activeShape = b.dataset.pickShape;
-    document.querySelectorAll("[data-pick-shape]").forEach((x) => x.classList.toggle("active", x === b));
-    closeAllPopovers();
-    setTool("shape");
-    showToast(`已选形状“${b.innerText.trim()}”，在画布拖拽绘制`);
-  });
   document.querySelectorAll("[data-pick-conn]").forEach((b) => b.onclick = () => {
     APP.activeConn = b.dataset.pickConn;
     document.querySelectorAll("[data-pick-conn]").forEach((x) => x.classList.toggle("active", x === b));
@@ -172,6 +174,17 @@ function initUI() {
     setTool("connector");
     showToast(`已选“${b.innerText.trim()}”，在画布拖拽绘制`);
   });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".pop-wrap")) closeAllPopovers();
+    if (!e.target.closest("#ctxMenu")) closeContextMenu();
+  });
+
+  document.getElementById("btnShapeTool").onclick = (e) => { e.stopPropagation(); renderShapePicker(); togglePopover("shapeMenu", "btnShapeTool"); };
+  document.getElementById("btnConnTool").onclick = (e) => { e.stopPropagation(); togglePopover("connMenu", "btnConnTool"); };
+  document.getElementById("btnExportMenu").onclick = (e) => { e.stopPropagation(); togglePopover("exportMenu", "btnExportMenu"); };
+  document.getElementById("btnHelpPop").onclick = (e) => { e.stopPropagation(); togglePopover("helpMenu", "btnHelpPop"); };
+  document.getElementById("btnMathTool").onclick = () => { closeAllPopovers(); openMathModal(null); };
 
   document.querySelectorAll("[data-tool]").forEach((b) => b.onclick = () => { closeAllPopovers(); setTool(b.dataset.tool); });
 
@@ -192,7 +205,7 @@ function initUI() {
   };
   document.getElementById("btnUndo").onclick = undo;
   document.getElementById("btnRedo").onclick = redo;
-  document.getElementById("btnSnapToggle").onclick = () => { APP.snapEnabled = !APP.snapEnabled; renderCanvas(); showToast(APP.snapEnabled ? "已开启红线吸附对齐" : "已关闭红线吸附"); };
+  document.getElementById("btnSnapToggle").onclick = () => { APP.snapEnabled = !APP.snapEnabled; renderCanvas(); showToast(APP.snapEnabled ? "红线吸附已开" : "红线吸附已关"); };
 
   const cmp = document.getElementById("btnCompare");
   cmp.addEventListener("pointerdown", () => { APP.compareOrig = true; renderCanvas(); });
@@ -202,84 +215,72 @@ function initUI() {
   document.getElementById("btnZoomIn").onclick = () => { APP.zoom = Math.min(3.5, APP.zoom + 0.12); applyCanvasTransform(); updateFloatBar(); };
   document.getElementById("btnZoomFit").onclick = fitViewport;
 
+  document.getElementById("btnOverlapBadge").onclick = () => {
+    if (!APP.overlapPairs.length) { showToast("当前没有文字或公式重叠"); return; }
+    if (APP.showOverlaps) {
+      runQuickLocalFix("fix_overlap");
+      APP.showOverlaps = false;
+    } else {
+      APP.showOverlaps = true;
+      renderCanvas();
+      showToast(`已标红 ${APP.overlapPairs.length} 处重叠，再点一次即可自动散开`);
+    }
+  };
+
   document.querySelectorAll("[data-stab]").forEach((t) => t.onclick = () => { APP.sideTab = t.dataset.stab; renderSidebar(); });
-  document.getElementById("btnToggleAiDrawer").onclick = () => { closeAllPopovers(); toggleAiDrawer(); };
+  document.getElementById("btnToggleAiDrawer").onclick = () => { closeAllPopovers(); closeContextMenu(); toggleAiDrawer(); };
   document.getElementById("btnCloseAiDrawer").onclick = () => toggleAiDrawer(false);
 
   const aiPromptInp = document.getElementById("aiPromptInput");
   bindImeGuard(aiPromptInp);
   aiPromptInp.addEventListener("keydown", (ev) => {
     if (isImeEvent(ev, aiPromptInp)) return;
-    if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
-      ev.preventDefault();
-      runInAppAi();
-    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); runInAppAi(); }
   });
 
   document.getElementById("aiContextDetails").addEventListener("toggle", (ev) => {
     if (ev.target.open) refreshAiContextPreview();
   });
 
-  document.querySelectorAll("[data-qprompt]").forEach((b) => b.onclick = () => {
-    aiPromptInp.value = b.dataset.qprompt;
-    runInAppAi(b.dataset.qprompt);
-  });
+  // 0.1s Instant Local Deterministic AI Quick Chips
+  document.querySelectorAll("[data-qaction]").forEach((b) => b.onclick = () => runQuickLocalFix(b.dataset.qaction));
   document.getElementById("btnRunInAppAi").onclick = () => runInAppAi();
   document.getElementById("btnCancelAi").onclick = () => cancelInAppAi();
   document.getElementById("btnCopyExtAi").onclick = () => {
     const req = aiPromptInp.value.trim() || "请检查并优化当前画布";
     const srv = APP.boot?.serverUrl || "http://127.0.0.1:8788";
     const cmd = `请使用本地实时画布工具连接 ${srv}（当前图 ${APP.figId}，选中元素 ${JSON.stringify(APP.selectedIds)}），先 inspect 再调用基本工具完成：${req}`;
-    navigator.clipboard?.writeText(cmd).then(() => showToast("已复制外部 AI 协同指令"));
+    navigator.clipboard?.writeText(cmd).then(() => showToast("已复制指令"));
   };
   document.getElementById("btnAiRollback").onclick = async () => {
     const r = await apiPost("/api/ops", { figId: APP.figId, actor: "human", note: "回滚上次 AI 改动", ops: [{ op: "rollback" }] });
-    if (r.ok) { await bootApp(); showToast("已回滚上一步 AI 改动"); }
-    else showToast("没有可回滚的 AI 改动");
+    if (r.ok) { await bootApp(); showToast("已撤回上次 AI 改动"); }
+    else showToast("没有可撤回的 AI 改动");
   };
 
   // Export Menu Actions
   document.getElementById("miPubPng").onclick = () => { closeAllPopovers(); doExportPublication("png"); };
   document.getElementById("miPubPptx").onclick = () => { closeAllPopovers(); doExportPublication("pptx"); };
-  document.getElementById("miFastSvg").onclick = () => { closeAllPopovers(); dlBlob(new Blob([serializeCleanSvg()], { type: "image/svg+xml;charset=utf-8" }), `${getCurFig()?.name || "fig"}_edited.svg`); showToast("已保存纯净 SVG"); };
-  document.getElementById("miFastPng").onclick = () => {
-    closeAllPopovers();
-    const fig = getCurFig();
-    if (!fig) return;
-    const u = URL.createObjectURL(new Blob([serializeCleanSvg()], { type: "image/svg+xml;charset=utf-8" }));
-    const im = new Image();
-    im.onload = () => {
-      const cv = document.createElement("canvas");
-      cv.width = (fig.width || 900) * 4; cv.height = (fig.height || 540) * 4;
-      const ctx = cv.getContext("2d");
-      ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, cv.width, cv.height);
-      ctx.drawImage(im, 0, 0, cv.width, cv.height);
-      URL.revokeObjectURL(u);
-      cv.toBlob((b) => b && dlBlob(b, `${fig.name}_4x.png`), "image/png");
-      showToast("已下载 4× 高清 PNG");
-    };
-    im.src = u;
-  };
+  document.getElementById("miFastSvg").onclick = () => { closeAllPopovers(); dlBlob(new Blob([serializeCleanSvg()], { type: "image/svg+xml;charset=utf-8" }), `${getCurFig()?.name || "fig"}_edited.svg`); showToast("已保存 SVG"); };
+  document.getElementById("miFastPng").onclick = () => { closeAllPopovers(); doExportFastPng(); };
   document.getElementById("miLearnReview").onclick = async () => {
     closeAllPopovers();
     await flushSyncScene(false);
     const tr = await apiGet(`/api/trace?fig=${encodeURIComponent(APP.figId)}`);
     if (!tr.ok && tr.code) { showToast(humanError(tr)); return; }
     APP.lastLessons = tr.lessons || [];
-    openLearningReviewModal("协作经验微复盘", null);
+    openLearningReviewModal("10 秒习惯微复盘", null);
   };
   document.getElementById("miResetFig").onclick = () => {
     closeAllPopovers(); pushHistory();
     APP.scenes[APP.figId] = { figId: APP.figId, version: 1, paletteId: "original", canvasBgId: "pure_white", blocks: {}, addedItems: [], groups: [], aiRegions: [], geometry: {}, aiUndoCount: 0, aiHistory: [] };
-    APP.selectedIds = []; commitChange(); showToast("已还原当前图，按 Ctrl+Z 可撤回");
+    APP.selectedIds = []; commitChange(); showToast("已还原初稿");
   };
 
   // Learning Review Modal Buttons
   document.getElementById("btnCloseReview").onclick = closeLearningReviewModal;
   document.getElementById("btnSkipLearn").onclick = closeLearningReviewModal;
-  document.getElementById("reviewModal").addEventListener("click", (e) => {
-    if (e.target.id === "reviewModal") closeLearningReviewModal();
-  });
+  document.getElementById("reviewModal").addEventListener("click", (e) => { if (e.target.id === "reviewModal") closeLearningReviewModal(); });
   document.getElementById("btnOpenExportDir").onclick = async () => {
     const r = await apiPost("/api/open-folder", { path: APP.lastExportDir });
     if (!r.ok) showToast(humanError(r));
@@ -298,25 +299,25 @@ function initUI() {
       renderAiDrawerMeta();
       closeLearningReviewModal();
       const s = r.saved || {};
-      showToast(`已保存经验：项目 ${s.project || 0} 条 · 长期 ${s.user_pref || 0} 条 · Skill 提案 ${s.skill_proposal || 0} 条`);
-    } else {
-      showToast(humanError(r));
-    }
+      showToast(`已保存：项目 ${s.project || 0} · 个人 ${s.user_pref || 0} · Skill ${s.skill_proposal || 0}`);
+    } else showToast(humanError(r));
   };
 
   document.getElementById("btnCopyLan").onclick = () => {
     if (APP.boot?.lanMode && APP.boot?.lanUrl) {
-      navigator.clipboard?.writeText(APP.boot.lanUrl).then(() => showToast(`手机同一 Wi-Fi 打开：${APP.boot.lanUrl}`));
+      navigator.clipboard?.writeText(APP.boot.lanUrl).then(() => showToast(`手机访问：${APP.boot.lanUrl}`));
     } else {
-      showToast("当前为本机安全模式，如需手机同连请双击“启动局域网手机同连模式.bat”");
+      showToast("当前为本机安全模式，需手机同连请用“启动局域网手机同连模式.bat”");
     }
   };
 
-  // Unified Esc Stack + Global WPS Keyboard Shortcuts
+  // Unified Esc Stack + Global WPS Shortcuts
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (isInlineEditorOpen()) { closeInlineTextEditor(false); return; }
+      if (isMathModalOpen()) { closeMathModal(); return; }
       if (isReviewModalOpen()) { closeLearningReviewModal(); return; }
+      if (isContextMenuOpen()) { closeContextMenu(); return; }
       if (closeAllPopovers()) return;
       if (APP.brushMode > 0) { exitFormatPainter(); return; }
       if (APP.tool !== "select") { setTool("select"); return; }
@@ -332,7 +333,7 @@ function initUI() {
     if (mod && k === "y") { e.preventDefault(); redo(); return; }
     if (mod && k === "g") { e.preventDefault(); if (e.shiftKey) ungroupSelected(); else groupSelected(); return; }
     if (mod && k === "d") { e.preventDefault(); duplicateSelected(true); return; }
-    if (mod && k === "c") { APP.clipboard = [...APP.selectedIds]; showToast("已复制对象"); return; }
+    if (mod && k === "c") { APP.clipboard = [...APP.selectedIds]; showToast("已复制"); return; }
     if (mod && k === "v" && APP.clipboard.length) { e.preventDefault(); APP.selectedIds = [...APP.clipboard]; duplicateSelected(true); return; }
     if (e.code === "Space") { APP.spaceDown = true; document.getElementById("canvasStage").classList.add("panning"); return; }
     if (e.key === "Delete" || e.key === "Backspace") { if (APP.selectedIds.length) { e.preventDefault(); deleteSelected(); } return; }
@@ -358,6 +359,7 @@ function initUI() {
     else if (k === "p") activateFormatPainter(1);
     else if (k === "r") setTool("shape");
     else if (k === "t") setTool("text");
+    else if (k === "f") openMathModal(null);
     else if (k === "a") setTool("connector");
     else if (k === "m") setTool("ai_region");
   });

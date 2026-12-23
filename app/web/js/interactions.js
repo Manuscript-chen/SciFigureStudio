@@ -1,6 +1,8 @@
-/* Canvas Pointer Interactions: Snap Guides, Drag, Resize, Marquee, Inline IME Editor & Float Bar */
+/* Canvas Pointer Interactions: Snap Guides, Overlap Alt-Click Cycle, Right-Click Menu, Drag, Resize & IME Editor */
 
 import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
+import { closeContextMenu, openContextMenu, updateFloatBar } from "/js/context-menu.js";
+import { openMathModal } from "/js/math-modal.js";
 import {
   APP,
   bindImeGuard,
@@ -18,14 +20,10 @@ import {
 } from "/js/state.js";
 import { composeTransform, renderCanvas } from "/js/svg-render.js";
 import {
-  activateFormatPainter,
-  alignDistributeSelected,
   applyBrushTo,
-  deleteSelected,
   duplicateSelected,
-  groupSelected,
+  hitTestStackAtPoint,
   setTool,
-  toggleLockSelected,
 } from "/js/wps-commands.js";
 
 let _renderSidebar = () => {};
@@ -94,7 +92,7 @@ export function bindElementEvents(g, item) {
     if (APP.tool !== "select" || APP.dragMode) return;
     const tag = document.getElementById("hoverTag");
     if (!tag) return;
-    const kn = { text: "文字", asset3d: "3D 件", plate: "底框", module: "元件", microplot: "微图", connector: "连线", region: "AI 圈选区" }[item.kind] || "元件";
+    const kn = { text: "文字", formula: "公式", asset3d: "3D件", plate: "底框", module: "元件", microplot: "微图", connector: "连线", region: "AI区" }[item.kind] || "元件";
     tag.textContent = `${item.label || item.text || "元件"} · ${kn}${isLocked(item.id) ? " 🔒" : ""}`;
     tag.style.left = `${e.clientX + 12}px`;
     tag.style.top = `${e.clientY - 26}px`;
@@ -106,20 +104,53 @@ export function bindElementEvents(g, item) {
   });
 
   g.addEventListener("dblclick", (e) => {
-    if (item.kind !== "text" || isLocked(item.id)) return;
-    e.stopPropagation();
-    openInlineTextEditor(item);
+    if (isLocked(item.id)) return;
+    if (item.kind === "text") { e.stopPropagation(); openInlineTextEditor(item); }
+    else if (item.addType === "formula") { e.stopPropagation(); openMathModal(item); }
   });
 
   g.addEventListener("pointerdown", (e) => {
     if (APP.compareOrig || APP.spaceDown) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    closeContextMenu();
 
     if (APP.brushMode > 0) { e.stopPropagation(); applyBrushTo(item.id); return; }
     if (APP.tool !== "select") return;
     e.stopPropagation();
     const tag = document.getElementById("hoverTag");
     if (tag) tag.style.display = "none";
+
+    // Alt + Click without dragging cycles through overlapping layers underneath cursor!
+    if (e.altKey) {
+      const pt = clientToSvg(e.clientX, e.clientY);
+      const stack = hitTestStackAtPoint(pt);
+      const sx = e.clientX, sy = e.clientY;
+      let dragged = false;
+      const om = (ev) => {
+        if (!dragged && Math.hypot(ev.clientX - sx, ev.clientY - sy) >= 4) {
+          dragged = true;
+          window.removeEventListener("pointermove", om);
+          window.removeEventListener("pointerup", ou);
+          if (!APP.selectedIds.includes(item.id)) APP.selectedIds = expandWithGroups([item.id]);
+          if (!APP.selectedIds.some((id) => isLocked(id))) { duplicateSelected(false); startMoveDrag(ev); }
+        }
+      };
+      const ou = () => {
+        window.removeEventListener("pointermove", om);
+        window.removeEventListener("pointerup", ou);
+        if (!dragged && stack.length >= 2) {
+          const curIdx = stack.indexOf(APP.selectedIds[0]);
+          const nextId = stack[(curIdx + 1) % stack.length];
+          APP.selectedIds = [nextId];
+          renderCanvas(); _renderSidebar();
+          const picked = findItem(nextId);
+          showToast(`已穿透选中：${picked?.label || picked?.text || nextId}（${((curIdx + 1) % stack.length) + 1}/${stack.length}）`);
+        }
+      };
+      window.addEventListener("pointermove", om);
+      window.addEventListener("pointerup", ou);
+      return;
+    }
 
     if (e.shiftKey) {
       const idx = APP.selectedIds.indexOf(item.id);
@@ -132,8 +163,6 @@ export function bindElementEvents(g, item) {
       renderCanvas(); _renderSidebar();
     }
     if (APP.selectedIds.some((id) => isLocked(id))) return;
-
-    if (e.altKey) duplicateSelected(false);
     startMoveDrag(e);
   });
 }
@@ -171,9 +200,18 @@ export function startMoveDrag(e) {
         s.bc.dy = Math.round((s.dy0 + ddy) * 10) / 10;
         if (node) node.setAttribute("transform", composeTransform(s.rawBb, s.bc));
       } else if (s.kind === "added") {
-        s.it.x = Math.round(s.x + ddx); s.it.y = Math.round(s.y + ddy);
+        s.it.x = Math.round((s.x + ddx) * 10) / 10;
+        s.it.y = Math.round((s.y + ddy) * 10) / 10;
         if (s.it.addType === "connector") { s.it.x2 = Math.round(s.x2 + ddx); s.it.y2 = Math.round(s.y2 + ddy); }
-        if (node) node.setAttribute("transform", `translate(${ddx.toFixed(1)},${ddy.toFixed(1)})`);
+        if (node) {
+          if (s.it.addType === "raw_svg") {
+            const tx = (s.it.x || 0) - (s.it.origX || 0);
+            const ty = (s.it.y || 0) - (s.it.origY || 0);
+            node.setAttribute("transform", `translate(${tx.toFixed(1)},${ty.toFixed(1)})`);
+          } else {
+            node.setAttribute("transform", `translate(${ddx.toFixed(1)},${ddy.toFixed(1)})`);
+          }
+        }
       } else if (s.kind === "reg") {
         s.it.rect.x = Math.round(s.x + ddx); s.it.rect.y = Math.round(s.y + ddy);
         if (node) node.setAttribute("transform", `translate(${ddx.toFixed(1)},${ddy.toFixed(1)})`);
@@ -206,7 +244,8 @@ export function startCornerResize(e, id, corner) {
   const freeBox = it.addType === "shape" || (it.addType === "text" && (it.boxFill || it.boxStroke)) || it.isAiRegion;
   const orig = it.isAiRegion ? { ...it.rect } : { x: it.x, y: it.y, w: it.w || bb.width, h: it.h || bb.height };
   const bc = (!it.isAdded && !it.isAiRegion) ? getBc(fig.id, id) : null;
-  const origSc = bc ? (bc.scale || 1) : 1, origFs = it.fontSize || 13;
+  const origSc = it.addType === "raw_svg" ? (it.scale || 1) : (bc ? (bc.scale || 1) : 1);
+  const origFs = it.fontSize || 13;
 
   let changed = false;
   APP.dragMode = "resize";
@@ -224,6 +263,18 @@ export function startCornerResize(e, id, corner) {
       if (corner.includes("s")) y1 = Math.max(pt.y, y0 + 14);
       target.x = Math.round(x0); target.y = Math.round(y0);
       target.w = Math.round(x1 - x0); target.h = Math.round(y1 - y0);
+      renderCanvas();
+    } else if (it.addType === "formula") {
+      const ratio = Math.max(0.4, Math.min(3.0, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
+      const nw = Math.round(orig.w * ratio * 10) / 10;
+      const nh = Math.round(orig.h * ratio * 10) / 10;
+      it.x = Math.round((cx - nw / 2) * 10) / 10;
+      it.y = Math.round((cy - nh / 2) * 10) / 10;
+      it.w = nw; it.h = nh;
+      renderCanvas();
+    } else if (it.addType === "raw_svg") {
+      const ratio = Math.max(0.35, Math.min(2.8, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
+      it.scale = Math.round(origSc * ratio * 100) / 100;
       renderCanvas();
     } else if (it.addType === "text") {
       const ratio = Math.max(0.5, Math.min(2.8, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
@@ -338,9 +389,16 @@ export function openInlineTextEditor(item) {
 export function initStageEvents() {
   const stage = document.getElementById("canvasStage");
 
+  stage.addEventListener("contextmenu", (e) => {
+    if (e.target.closest(".ai-drawer")) return;
+    e.preventDefault();
+    openContextMenu(e.clientX, e.clientY, clientToSvg(e.clientX, e.clientY));
+  });
+
   stage.addEventListener("wheel", (e) => {
     if (e.target.closest(".ai-drawer")) return;
     e.preventDefault();
+    closeContextMenu();
     const f = e.deltaY < 0 ? 1.1 : 0.91;
     APP.zoom = Math.max(0.25, Math.min(3.5, APP.zoom * f));
     applyCanvasTransform(); updateFloatBar();
@@ -348,6 +406,7 @@ export function initStageEvents() {
 
   stage.addEventListener("pointerdown", (e) => {
     if (e.target.closest(".ai-drawer") || e.target.closest(".float-bar")) return;
+    closeContextMenu();
     if (e.button === 1 || (APP.spaceDown && e.button === 0)) {
       e.preventDefault();
       APP.dragMode = "pan";
@@ -409,7 +468,7 @@ export function initStageEvents() {
         x: Math.round(startPt.x), y: Math.round(startPt.y), w: 130, h: 30,
         text: "新标注文字", fontFamily: "Noto Sans SC, Microsoft YaHei, sans-serif",
         fontSize: 13, bold: true, italic: false, underline: false, textAlign: "middle",
-        colorHex: "#0f172a", whiteHalo: true, boxFill: "", boxStroke: "", rx: 5, rotate: 0, locked: false,
+        colorHex: "#0f172a", whiteHalo: true, boxFill: "", boxStroke: "", rx: 5, rotate: 0, zOffset: 20, locked: false,
       };
       sc.addedItems.push(item);
       setTool("select"); APP.selectedIds = [nid];
@@ -446,10 +505,9 @@ export function initStageEvents() {
           connStyle: APP.activeConn, label: `连线·${CONNECTOR_STYLES.find((c) => c.id === APP.activeConn)?.name || "箭头"}`,
           x: Math.round(startPt.x), y: Math.round(startPt.y), x2: Math.round(curPt.x), y2: Math.round(curPt.y),
           midRatio: 0.5, curveOffset: 34, colorHex: "#2563eb", strokeWidth: 2, strokeDash: "none",
-          startMarker: "none", endMarker: "arrow", locked: false,
+          startMarker: "none", endMarker: "arrow", zOffset: 10, locked: false,
         });
         setTool("select"); APP.selectedIds = [nid]; commitChange();
-        showToast("已绘制连线，可拖两端蓝点和中段黄点微调");
       } else if (APP.tool === "shape") {
         const nid = `add_shp_${Date.now().toString(36)}`;
         const x = Math.min(startPt.x, curPt.x), y = Math.min(startPt.y, curPt.y);
@@ -460,7 +518,7 @@ export function initStageEvents() {
           shapeType: APP.activeShape, label: `形状·${shpMeta?.name || APP.activeShape}`,
           x: Math.round(x), y: Math.round(y), w: Math.round(Math.abs(curPt.x - startPt.x)), h: Math.round(Math.abs(curPt.y - startPt.y)),
           rx: 8, rotate: 0, fillHex: "#2563eb", fillOpacity: 0.12, gradient: APP.activeShape === "slab25d",
-          strokeHex: "#2563eb", strokeWidth: 1.6, strokeDash: APP.activeShape === "dashed_frame" ? "6,4" : "none", locked: false,
+          strokeHex: "#2563eb", strokeWidth: 1.6, strokeDash: APP.activeShape === "dashed_frame" ? "6,4" : "none", zOffset: 5, locked: false,
         });
         setTool("select"); APP.selectedIds = [nid]; commitChange();
       } else if (APP.tool === "ai_region") {
@@ -473,7 +531,6 @@ export function initStageEvents() {
         setTool("select"); APP.selectedIds = [nid];
         _toggleAiDrawer(true); commitChange();
         document.getElementById("aiPromptInput")?.focus();
-        showToast("已圈选区域，在右侧写明修改需求后点“让 AI 直接修改”");
       }
     };
     window.addEventListener("pointermove", om); window.addEventListener("pointerup", ou);
@@ -497,58 +554,4 @@ export function fitViewport() {
   APP.zoom = Math.max(0.2, Math.min((st.clientWidth - pad) / vw, (st.clientHeight - pad) / vh, 1.05));
   APP.panX = 0; APP.panY = 0;
   applyCanvasTransform(); updateFloatBar();
-}
-
-export function updateFloatBar() {
-  const fb = document.getElementById("floatBar");
-  const fig = getCurFig();
-  if (!fb || !fig || APP.compareOrig || !APP.selectedIds.length || window.innerWidth <= 820 || APP.dragMode) {
-    fb?.classList.remove("show"); return;
-  }
-  const stR = document.getElementById("canvasStage").getBoundingClientRect();
-  const node = document.querySelector(`.svg-atom[data-bid="${APP.selectedIds[0]}"]`);
-  if (!node) { fb.classList.remove("show"); return; }
-  const nr = node.getBoundingClientRect();
-  const it = findItem(APP.selectedIds[0], fig);
-  if (!it) { fb.classList.remove("show"); return; }
-  const locked = isLocked(it.id, fig);
-
-  let html = "";
-  if (APP.selectedIds.length > 1) {
-    html = `<span class="fb-count">${APP.selectedIds.length} 项</span>
-      <button class="fb-btn" data-fb="group" type="button">成组</button>
-      <button class="fb-btn" data-fb="dist_h" type="button">横等距</button>
-      <button class="fb-btn" data-fb="dist_v" type="button">竖等距</button>
-      <span class="fb-sep"></span>
-      <button class="fb-btn ai" data-fb="ask_ai" type="button">交给 AI</button>
-      <button class="fb-btn danger" data-fb="del" type="button">删</button>`;
-  } else {
-    html = `<button class="fb-btn" data-fb="brush" type="button">格式刷</button>
-      <button class="fb-btn ${locked ? "active" : ""}" data-fb="lock" type="button">${locked ? "🔒 已锁" : "🔒 锁"}</button>
-      ${it.kind === "text" && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="dbl" type="button">改字</button><button class="fb-btn" data-fb="halo" type="button">挡线白底</button>` : ""}
-      ${!locked ? `<span class="fb-sep"></span><button class="fb-btn ai" data-fb="ask_ai" type="button">交给 AI</button><button class="fb-btn danger" data-fb="del" type="button">删</button>` : ""}`;
-  }
-  fb.innerHTML = html;
-  fb.classList.add("show");
-  const fw = fb.offsetWidth || 210, fh = fb.offsetHeight || 34;
-  const left = Math.max(8, Math.min(stR.width - fw - 8, (nr.left - stR.left) + nr.width / 2 - fw / 2));
-  let top = (nr.top - stR.top) - fh - 10;
-  if (top < 8) top = Math.min(stR.height - fh - 8, (nr.bottom - stR.top) + 10);
-  fb.style.left = `${left.toFixed(0)}px`;
-  fb.style.top = `${top.toFixed(0)}px`;
-
-  fb.querySelectorAll("[data-fb]").forEach((b) => {
-    b.onclick = () => {
-      const a = b.dataset.fb;
-      if (a === "group") groupSelected();
-      else if (a === "dist_h") alignDistributeSelected("distribute_h");
-      else if (a === "dist_v") alignDistributeSelected("distribute_v");
-      else if (a === "lock") toggleLockSelected();
-      else if (a === "del") deleteSelected();
-      else if (a === "dbl") openInlineTextEditor(it);
-      else if (a === "halo") { pushHistory(); if (it.isAdded) it.whiteHalo = !it.whiteHalo; else getBc(fig.id, it.id).whiteHalo = !getBc(fig.id, it.id).whiteHalo; commitChange(); }
-      else if (a === "brush") activateFormatPainter(1);
-      else if (a === "ask_ai") { _toggleAiDrawer(true); document.getElementById("aiPromptInput")?.focus(); }
-    };
-  });
 }

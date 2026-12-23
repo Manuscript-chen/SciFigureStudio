@@ -29,7 +29,8 @@ APP_DIR = pathlib.Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
 sys.path.insert(0, str(APP_DIR))
 
-from publisher import export_native_pptx, export_publication_png
+from math_renderer import render_latex_svg, run_fast_local_fix
+from publisher import export_fast_png_bytes, export_native_pptx, export_publication_png
 from scene_engine import SceneStore
 from storage_guard import (
     APP_VERSION,
@@ -435,6 +436,41 @@ def make_handler(rt: AppRuntime):
 
             if path == "/api/ai/cancel":
                 return self._send_json(rt.cancel_in_app_ai())
+
+            if path == "/api/ai/quick":
+                fid = body.get("figId") or rt.active_fig_id
+                action = str(body.get("action") or "").strip()
+                sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
+                res = run_fast_local_fix(rt.store, fid, action, sel)
+                if res.get("ok") and res.get("changed", 0) > 0:
+                    rt.hub.broadcast("scene_update", {
+                        "figId": fid,
+                        "actor": "ai",
+                        "note": res.get("note", "快捷优化"),
+                        "scene": rt.store.get_scene(fid),
+                    })
+                return self._send_json(res, 200 if res.get("ok") else 400)
+
+            if path == "/api/math/render":
+                res = render_latex_svg(
+                    str(body.get("latex", "")),
+                    color=str(body.get("color", "#0f172a")),
+                    font_size=float(body.get("fontSize", 16.0) or 16.0),
+                )
+                return self._send_json(res, 200 if res.get("ok") else 400)
+
+            if path == "/api/export/fast_png":
+                res = export_fast_png_bytes(str(body.get("svg", "")), scale=float(body.get("scale", 3.0) or 3.0))
+                if not res.get("ok"):
+                    return self._send_json({"ok": False, "code": res.get("code", "ERR_EXPORT_FAILED"), "error": res.get("error", "")}, 500)
+                raw = res["bytes"]
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
 
             if path == "/api/export/png":
                 fid = body.get("figId") or rt.active_fig_id
