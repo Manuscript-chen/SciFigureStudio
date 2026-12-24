@@ -86,8 +86,8 @@ export function buildGradientDef(svgRoot, gid, col1, col2, op, angle) {
   const c1 = col1 || "#2563eb";
   const c2 = col2 || c1;
   const isSingleHue = !col2 || col2.toLowerCase() === c1.toLowerCase();
-  const op1 = isSingleHue ? Math.max(0.06, op * 0.35) : Math.max(0.12, op);
-  const op2 = isSingleHue ? Math.min(0.92, op * 1.35) : Math.max(0.12, op);
+  const op1 = isSingleHue ? Math.max(0.14, op * 0.62) : Math.max(0.14, op);
+  const op2 = isSingleHue ? Math.min(0.95, op * 1.24) : Math.max(0.14, op);
   if (angle === "radial") {
     const rg = document.createElementNS("http://www.w3.org/2000/svg", "radialGradient");
     rg.setAttribute("id", gid);
@@ -321,22 +321,31 @@ export function renderConnectorMarkup(svgRoot, item) {
 
   if (Array.isArray(item.waypoints) && item.waypoints.length >= 2) {
     const pts = item.waypoints.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]);
-    const r = 6;
     let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
-    for (let i = 1; i < pts.length - 1; i++) {
-      const [px, py] = pts[i - 1], [cx, cy] = pts[i], [nx, ny] = pts[i + 1];
-      const d1 = Math.hypot(cx - px, cy - py), d2 = Math.hypot(nx - cx, ny - cy);
-      const rad = Math.min(r, d1 * 0.4, d2 * 0.4);
-      if (rad > 1.2) {
-        const ax = cx - ((cx - px) / d1) * rad, ay = cy - ((cy - py) / d1) * rad;
-        const bx = cx + ((nx - cx) / d2) * rad, by = cy + ((ny - cy) / d2) * rad;
-        d += ` L${ax.toFixed(1)},${ay.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${bx.toFixed(1)},${by.toFixed(1)}`;
-      } else {
-        d += ` L${cx.toFixed(1)},${cy.toFixed(1)}`;
+    if ((connStyle === "spline" || item.smooth) && pts.length >= 3) {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+        const c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = p1[1] + (p2[1] - p0[1]) / 6;
+        const c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = p2[1] - (p3[1] - p1[1]) / 6;
+        d += ` C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
       }
+    } else {
+      const r = Number(item.cornerRadius ?? 6);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const [px, py] = pts[i - 1], [cx, cy] = pts[i], [nx, ny] = pts[i + 1];
+        const d1 = Math.hypot(cx - px, cy - py), d2 = Math.hypot(nx - cx, ny - cy);
+        const rad = Math.min(r, d1 * 0.4, d2 * 0.4);
+        if (rad > 1.2) {
+          const ax = cx - ((cx - px) / d1) * rad, ay = cy - ((cy - py) / d1) * rad;
+          const bx = cx + ((nx - cx) / d2) * rad, by = cy + ((ny - cy) / d2) * rad;
+          d += ` L${ax.toFixed(1)},${ay.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${bx.toFixed(1)},${by.toFixed(1)}`;
+        } else {
+          d += ` L${cx.toFixed(1)},${cy.toFixed(1)}`;
+        }
+      }
+      const last = pts[pts.length - 1];
+      d += ` L${last[0].toFixed(1)},${last[1].toFixed(1)}`;
     }
-    const last = pts[pts.length - 1];
-    d += ` L${last[0].toFixed(1)},${last[1].toFixed(1)}`;
     return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" ${dash} ${msAttr} ${meAttr}/>
       <path data-hit-pad="1" d="${d}" fill="none" stroke="transparent" stroke-width="16"/>`;
   }
@@ -349,12 +358,31 @@ export function renderConnectorMarkup(svgRoot, item) {
     return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" ${dash} ${msAttr} ${meAttr}/>
       <path data-hit-pad="1" d="${d}" fill="none" stroke="transparent" stroke-width="16"/>`;
   }
-  if (connStyle === "curved") {
-    const off = item.curveOffset ?? 36;
+  if (connStyle === "curved" || connStyle === "spline") {
     const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-    const len = Math.max(Math.hypot(x2 - x1, y2 - y1), 1);
-    const nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
-    const cx = mx + nx * off, cy = my + ny * off;
+    let cx = Number(item.ctrlX), cy = Number(item.ctrlY);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
+      const off = Number(item.curveOffset ?? 36);
+      const len = Math.max(Math.hypot(x2 - x1, y2 - y1), 1);
+      let nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
+      const arch = String(item.curveArch || "").toLowerCase();
+      const mag = Math.abs(off) || 36;
+      if (arch === "up") {
+        if (ny > 0) { nx = -nx; ny = -ny; }
+        cx = mx + nx * mag; cy = my + ny * mag;
+      } else if (arch === "down") {
+        if (ny < 0) { nx = -nx; ny = -ny; }
+        cx = mx + nx * mag; cy = my + ny * mag;
+      } else if (arch === "left") {
+        if (nx > 0) { nx = -nx; ny = -ny; }
+        cx = mx + nx * mag; cy = my + ny * mag;
+      } else if (arch === "right") {
+        if (nx < 0) { nx = -nx; ny = -ny; }
+        cx = mx + nx * mag; cy = my + ny * mag;
+      } else {
+        cx = mx + nx * off; cy = my + ny * off;
+      }
+    }
     const d = `M${x1},${y1} Q${cx.toFixed(1)},${cy.toFixed(1)} ${x2},${y2}`;
     return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linecap="round" ${dash} ${msAttr} ${meAttr}/>
       <path data-hit-pad="1" d="${d}" fill="none" stroke="transparent" stroke-width="16"/>`;

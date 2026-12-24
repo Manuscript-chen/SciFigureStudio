@@ -220,20 +220,10 @@ class SceneStore:
     # ------------------------------------------------------------------
     # Single-Owner Transparent AI Context Builder (Used by both /api/ai/run and /api/ai/preview)
     # ------------------------------------------------------------------
-    def build_ai_prompt(
-        self,
-        fig_id: str,
-        instruction: str,
-        selected_ids: List[str],
-        server_url: str,
-        ref_image_path: str = "",
-    ) -> Dict[str, Any]:
+    def build_ai_prompt(self, fig_id: str, instruction: str, selected_ids: List[str], server_url: str, ref_image_path: str = "", is_followup: bool = False) -> Dict[str, Any]:
         fig = self.get_figure_meta(fig_id) or {"id": fig_id, "name": fig_id}
         tools_py = APP_ROOT / "app" / "studio_tools.py"
-        return build_canvas_ai_prompt(
-            fig, self.get_scene(fig_id), instruction, selected_ids, server_url, tools_py,
-            self.get_relevant_memories(), ref_image_path=ref_image_path,
-        )
+        return build_canvas_ai_prompt(fig, self.get_scene(fig_id), instruction, selected_ids, server_url, tools_py, self.get_relevant_memories(), ref_image_path=ref_image_path, is_followup=is_followup)
 
     # ------------------------------------------------------------------
     # AI Perception: inspect_scene (Exact Geometry + Collision/Alignment Diagnostics)
@@ -610,52 +600,6 @@ class SceneStore:
                 "zOffset": int(op.get("z_offset", -1 if op.get("wrap_ids") else 4)),
                 "locked": False,
             }
-            sc.setdefault("addedItems", []).append(item)
-            return {"ok": True, "id": nid}
-
-        if act == "add_connector":
-            nid = f"add_conn_{uuid.uuid4().hex[:7]}"
-            x1, y1 = float(op.get("x1", 120)), float(op.get("y1", 120))
-            x2, y2 = float(op.get("x2", 260)), float(op.get("y2", 180))
-            if op.get("from_id") and op.get("to_id"):
-                b1, b2 = self._get_bbox(sc, op["from_id"]), self._get_bbox(sc, op["to_id"])
-                if b1 and b2:
-                    c1x, c1y = b1["x"] + b1["w"] / 2, b1["y"] + b1["h"] / 2
-                    c2x, c2y = b2["x"] + b2["w"] / 2, b2["y"] + b2["h"] / 2
-                    dx, dy = c2x - c1x, c2y - c1y
-                    if abs(dx) >= abs(dy):
-                        x1 = (b1["x"] + b1["w"] + 2) if dx >= 0 else (b1["x"] - 2)
-                        y1 = c1y
-                        x2 = (b2["x"] - 2) if dx >= 0 else (b2["x"] + b2["w"] + 2)
-                        y2 = c2y
-                    else:
-                        x1 = c1x
-                        y1 = (b1["y"] + b1["h"] + 2) if dy >= 0 else (b1["y"] - 2)
-                        x2 = c2x
-                        y2 = (b2["y"] - 2) if dy >= 0 else (b2["y"] + b2["h"] + 2)
-            conn_style = str(op.get("style", "elbow"))
-            wps = op.get("waypoints")
-            if isinstance(wps, list) and len(wps) >= 2:
-                x1, y1 = float(wps[0][0]), float(wps[0][1])
-                x2, y2 = float(wps[-1][0]), float(wps[-1][1])
-            item = {
-                "id": nid, "isAdded": True, "addType": "connector", "kind": "connector",
-                "connStyle": conn_style,
-                "label": str(op.get("label") or f"连线·{conn_style}"),
-                "x": round(x1, 1), "y": round(y1, 1), "x2": round(x2, 1), "y2": round(y2, 1),
-                "midRatio": float(op.get("mid_ratio", 0.5)),
-                "curveOffset": float(op.get("curve_offset", 32)),
-                "colorHex": str(op.get("color", "#2563eb")),
-                "strokeWidth": float(op.get("width", 2.0)),
-                "strokeDash": str(op.get("dash", "none")),
-                "startMarker": str(op.get("start_marker", "none")),
-                "endMarker": str(op.get("end_marker", "arrow")),
-                "zOffset": int(op.get("z_offset", 18)),
-                "locked": False,
-            }
-            if isinstance(wps, list) and len(wps) >= 2:
-                item["waypoints"] = [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in wps]
-                item["cornerRadius"] = float(op.get("corner_radius", 6))
             sc.setdefault("addedItems", []).append(item)
             return {"ok": True, "id": nid}
 

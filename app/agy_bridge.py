@@ -241,6 +241,28 @@ class AgyBridge:
                 return str(item.get("label") or clean)
         return clean
 
+    def _resolve_model_effort(self, model_override: str = "", effort_override: str = "") -> Tuple[str, str, str]:
+        with self._lock:
+            eff_model = (model_override or str(self._state.get("model") or "")).strip()
+            eff_effort = (effort_override or str(self._state.get("effort") or "")).strip().lower()
+        if not SAFE_MODEL_RE.match(eff_model):
+            eff_model = ""
+        if eff_effort not in VALID_EFFORTS:
+            eff_effort = ""
+        cli_effort = eff_effort
+        if eff_model:
+            m_suf = re.match(r"^(.*)-(low|medium|high|xhigh)$", eff_model)
+            if m_suf:
+                base_m = m_suf.group(1)
+                if eff_effort in ("low", "medium", "high", "xhigh"):
+                    tier = "high" if (eff_effort == "xhigh" and ("carbon" in base_m or "claude" in base_m)) else eff_effort
+                    eff_model = f"{base_m}-{tier}"
+                    eff_effort = tier
+                    cli_effort = tier
+                else:
+                    cli_effort = ""
+        return eff_model, eff_effort, cli_effort
+
     def build_command(
         self,
         prompt: str,
@@ -251,24 +273,8 @@ class AgyBridge:
         model_override: str = "",
         effort_override: str = "",
     ) -> Tuple[List[str], str, str]:
-        with self._lock:
-            eff_model = (model_override or str(self._state.get("model") or "")).strip()
-            eff_effort = (effort_override or str(self._state.get("effort") or "")).strip().lower()
-            prev_cid = str(self._state.get("sessions", {}).get(_session_key(project_dir, fig_id)) or "")
-        if not SAFE_MODEL_RE.match(eff_model):
-            eff_model = ""
-        if eff_effort not in VALID_EFFORTS:
-            eff_effort = ""
-        if eff_model and eff_effort:
-            m_suf = re.match(r"^(.*)-(low|medium|high|xhigh)$", eff_model)
-            if m_suf:
-                base_m = m_suf.group(1)
-                if eff_effort in ("low", "medium", "high", "xhigh"):
-                    tier = "high" if (eff_effort == "xhigh" and ("carbon" in base_m or "claude" in base_m)) else eff_effort
-                    eff_model = f"{base_m}-{tier}"
-                    eff_effort = tier
-                else:
-                    eff_effort = ""
+        eff_model, eff_effort, cli_effort = self._resolve_model_effort(model_override, effort_override)
+        prev_cid = self.get_session(project_dir, fig_id)
         cmd = [
             self.agy_bin, "-p", prompt,
             "--output-format", "stream-json",
@@ -279,8 +285,39 @@ class AgyBridge:
         ]
         if eff_model:
             cmd.extend(["--model", eff_model])
-        if eff_effort:
-            cmd.extend(["--effort", eff_effort])
+        if cli_effort:
+            cmd.extend(["--effort", cli_effort])
+        if prev_cid:
+            cmd.extend(["-r", prev_cid])
+        return cmd, eff_model, eff_effort
+
+    def build_stream_command(
+        self,
+        app_dir: pathlib.Path,
+        project_dir: pathlib.Path,
+        fig_id: str,
+        *,
+        model_override: str = "",
+        effort_override: str = "",
+        extra_args: Tuple[str, ...] = (),
+    ) -> Tuple[List[str], str, str]:
+        """Build persistent NDJSON stream-json worker command (eliminates per-turn cold boot)."""
+        eff_model, eff_effort, cli_effort = self._resolve_model_effort(model_override, effort_override)
+        prev_cid = self.get_session(project_dir, fig_id)
+        cmd = [
+            self.agy_bin,
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--mode", "auto",
+            "--dangerously-skip-permissions",
+            "--disable-slash-commands",
+            "--add-dir", str(app_dir),
+            *extra_args,
+        ]
+        if eff_model:
+            cmd.extend(["--model", eff_model])
+        if cli_effort:
+            cmd.extend(["--effort", cli_effort])
         if prev_cid:
             cmd.extend(["-r", prev_cid])
         return cmd, eff_model, eff_effort

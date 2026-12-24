@@ -33,9 +33,11 @@ WEB_DIR = APP_DIR / "web"
 sys.path.insert(0, str(APP_DIR))
 
 from agy_bridge import AgyBridge
+from agy_session_pool import AgySessionPool
+from ai_fastpath import try_instant_local_command
 from ai_runtime import (
-    AIJobTracker, ReferenceRegistry, append_ai_trace, format_model_label,
-    handle_render_request, handle_search_request, parse_agy_stream_event, resolve_ref_image_file,
+    AIJobTracker, ReferenceRegistry, format_model_label,
+    handle_render_request, handle_search_request, resolve_ref_image_file,
 )
 from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
@@ -113,6 +115,7 @@ class AppRuntime:
         self.httpd: Optional[ThreadingHTTPServer] = None
         self.agy_bin = find_local_agy_bin()
         self.agy_cfg = AgyBridge(self.agy_bin)
+        self.agy_pool = AgySessionPool(self.agy_cfg, APP_DIR, extra_args=("--print-timeout", "1500s"))
 
     def switch_project(self, new_dir: pathlib.Path) -> Dict[str, Any]:
         self.store = SceneStore(new_dir)
@@ -171,30 +174,30 @@ class AppRuntime:
         self.lan_bridge.disable(); self.pairing.rotate(clear_sessions=True); self.lan_mode = False
         return {"ok": True, "lanMode": False, "dynamicLan": False, **self.pairing.info("")}
 
-    def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "") -> Dict[str, Any]:
+    def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", is_followup: bool = False) -> Dict[str, Any]:
         eff_ref = ref_image_path or self.refs.get_ref(fig_id)
-        return {"ok": True, **self.store.build_ai_prompt(fig_id, instruction, selected_ids, f"http://127.0.0.1:{self.port}", ref_image_path=eff_ref)}
+        return {"ok": True, **self.store.build_ai_prompt(fig_id, instruction, selected_ids, f"http://127.0.0.1:{self.port}", ref_image_path=eff_ref, is_followup=is_followup)}
 
     def cancel_in_app_ai(self, fig_id: str = "") -> Dict[str, Any]:
         with self.ai_lock:
-            targets = [self._ai_procs[fig_id]] if (fig_id and fig_id in self._ai_procs) else list(self._ai_procs.values())
-            if not targets:
-                return {"ok": True, "cancelled": False}
             self.ai_cancelled = True
-        for proc in targets:
-            try:
-                proc.terminate()
-                proc.wait(timeout=3)
-            except (subprocess.TimeoutExpired, OSError) as exc:
-                LOGGER.warning("AI process termination fallback: %s", exc)
-                try:
-                    proc.kill()
-                except OSError as exc2:
-                    LOGGER.debug("Kill after timeout ignored: %s", exc2)
-        self.hub.broadcast("ai_status", {"running": False, "stage": "已停止本次 AI 操作"})
-        return {"ok": True, "cancelled": True}
+        stopped = self.agy_pool.cancel(fig_id)
+        if stopped:
+            self.hub.broadcast("ai_status", {"running": False, "stage": "已停止本次 AI 操作"})
+        return {"ok": True, "cancelled": stopped}
 
-    def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False, model: str = "", effort: str = "") -> Dict[str, Any]:
+    def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False, model: str = "", effort: str = "", client_bboxes: Optional[Dict[str, Any]] = None, client_overlaps: Optional[List[Any]] = None) -> Dict[str, Any]:
+        t_fast = time.monotonic()
+        fast = try_instant_local_command(self.store, fig_id, instruction, selected_ids, ref_image_path=(ref_image_path or self.refs.get_ref(fig_id)), client_bboxes=client_bboxes, client_overlaps=client_overlaps)
+        if fast is not None:
+            run_id = self.jobs.start(fig_id, instruction, "")
+            dur = round(max(0.01, time.monotonic() - t_fast), 2)
+            self.jobs.finish(run_id, ok=bool(fast.get("ok")), cancelled=False, reply=str(fast.get("reply") or ""), exit_code=0)
+            if fast.get("ok") and int(fast.get("changed") or 0) > 0:
+                self.hub.broadcast("scene_update", {"figId": fig_id, "actor": "ai", "note": fast.get("note", "极速修改"), "scene": self.store.get_scene(fig_id)})
+            self.hub.broadcast("ai_done", {"ok": bool(fast.get("ok")), "cancelled": False, "runId": run_id, "figId": fig_id, "modelLabel": "本地极速引擎", "durationSec": dur, "reply": str(fast.get("reply") or "已完成。"), "exitCode": 0})
+            return {"ok": True, "started": True, "instant": True, "runId": run_id, "figId": fig_id, "modelLabel": "本地极速引擎"}
+
         if not self.agy_bin:
             return {"ok": False, "code": "ERR_AI_UNAVAILABLE", "error": "Local agy CLI not found."}
         if ref_image_path:
@@ -212,38 +215,23 @@ class AppRuntime:
             self.ai_cancelled = False
             if reset_session:
                 self.agy_cfg.clear_session(self.store.project_dir, fig_id)
+                self.agy_pool.cancel(fig_id)
 
-        ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref)
+        warm_worker, used_model, used_effort, is_followup = self.agy_pool.acquire(self.store.project_dir, fig_id, model_override=model, effort_override=effort)
+        ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref, is_followup=(is_followup and not eff_ref))
         run_id = self.jobs.start(fig_id, instruction, eff_ref)
-        cmd, used_model, used_effort = self.agy_cfg.build_command(ctx["prompt"], APP_DIR, self.store.project_dir, fig_id, model_override=model, effort_override=effort)
-        cmd.extend(["--print-timeout", "1500s"])
+        model_lbl = format_model_label(self.agy_cfg, used_model, used_effort)
 
         def worker() -> None:
             t0 = time.monotonic()
-            model_lbl = format_model_label(self.agy_cfg, used_model, used_effort)
+            cur_cid = self.agy_cfg.get_session(self.store.project_dir, fig_id)
+            stream_buf: List[str] = []
             try:
-                cur_cid = self.agy_cfg.get_session(self.store.project_dir, fig_id)
-                self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "modelLabel": model_lbl, "stage": f"已连接 {model_lbl}，正在分析画布..."})
-                p_kw: Dict[str, Any] = {"cwd": str(self.store.project_dir), "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "encoding": "utf-8", "errors": "replace"}
-                if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
-                    p_kw["creationflags"] = subprocess.CREATE_NO_WINDOW
-                proc = subprocess.Popen(cmd, **p_kw)
-                with self.ai_lock:
-                    self._ai_procs[fig_id] = proc
-                stream_parts: List[str] = []
-                final_reply = ""
-                assert proc.stdout is not None
-                for raw_line in proc.stdout:
-                    line = raw_line.strip()
-                    if not line:
-                        continue
-                    try:
-                        evt = json.loads(line)
-                    except json.JSONDecodeError:
-                        stream_parts.append(line + "\n")
-                        continue
-                    cid, stage, delta, resp = parse_agy_stream_event(evt)
-                    append_ai_trace(self.store.project_dir, run_id, evt)
+                stage0 = f"已就绪 {model_lbl}，正在响应..." if (warm_worker and warm_worker.ready) else f"正在唤醒 {model_lbl}..."
+                self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "modelLabel": model_lbl, "stage": stage0})
+
+                def on_evt(cid: str, stage: str, delta: str, resp: str) -> None:
+                    nonlocal cur_cid
                     cid_changed = bool(cid and cid != cur_cid)
                     if cid:
                         cur_cid = cid
@@ -253,20 +241,22 @@ class AppRuntime:
                             self.jobs.update_stage(run_id, stage)
                         self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "modelLabel": model_lbl, "stage": stage or f"已连接 {model_lbl}..."})
                     if delta:
-                        stream_parts.append(delta)
-                        self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "delta": delta, "fullText": "".join(stream_parts)[-1500:], "modelLabel": model_lbl})
-                    if resp:
-                        final_reply = resp
+                        stream_buf.append(delta)
+                        self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "delta": delta, "fullText": "".join(stream_buf)[-1500:], "modelLabel": model_lbl})
+                    elif resp:
                         self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "delta": "", "fullText": resp[-1500:], "modelLabel": model_lbl})
-                err_out = proc.stderr.read().strip() if proc.stderr else ""
-                rc = proc.wait()
+
+                ok_t, reply_t, final_cid, rc = warm_worker.run_turn(ctx["prompt"], self.store.project_dir, run_id, on_evt) if warm_worker else (False, "AI 后台不可用", cur_cid, -1)
+                if final_cid:
+                    cur_cid = final_cid
+                    self.agy_cfg.set_session(self.store.project_dir, fig_id, final_cid)
                 dur = round(time.monotonic() - t0, 1)
                 was_cancelled = self.ai_cancelled
-                reply = "已按你的要求停止本次 AI 修改。" if was_cancelled else (final_reply or "".join(stream_parts).strip() or (err_out if rc != 0 else "已完成画布修改。"))
-                self.jobs.finish(run_id, ok=(rc == 0 and not was_cancelled), cancelled=was_cancelled, reply=reply[:2400], exit_code=rc)
-                self.hub.broadcast("ai_done", {"ok": rc == 0 and not was_cancelled, "cancelled": was_cancelled, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "model": used_model, "modelLabel": model_lbl, "effort": used_effort, "durationSec": dur, "reply": reply[:2000], "exitCode": rc})
+                reply = "已按你的要求停止本次 AI 修改。" if was_cancelled else (reply_t or ("已完成画布修改。" if ok_t else "本次未收到回复，请重试。"))
+                self.jobs.finish(run_id, ok=(ok_t and not was_cancelled), cancelled=was_cancelled, reply=reply[:2400], exit_code=rc)
+                self.hub.broadcast("ai_done", {"ok": ok_t and not was_cancelled, "cancelled": was_cancelled, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "model": used_model, "modelLabel": model_lbl, "effort": used_effort, "durationSec": dur, "reply": reply[:2000], "exitCode": rc})
             except OSError as exc:
-                LOGGER.error("AI worker subprocess error: %s", exc)
+                LOGGER.error("AI worker error: %s", exc)
                 self.jobs.finish(run_id, ok=False, cancelled=False, reply=str(exc), exit_code=-1)
                 self.hub.broadcast("ai_done", {"ok": False, "cancelled": False, "runId": run_id, "modelLabel": model_lbl, "code": "ERR_AI_UNAVAILABLE", "reply": str(exc), "exitCode": -1})
             finally:
@@ -278,7 +268,7 @@ class AppRuntime:
                 self.hub.broadcast("ai_status", {"running": self.ai_running, "runId": run_id, "figId": fig_id, "stage": ""})
 
         threading.Thread(target=worker, daemon=True).start()
-        return {"ok": True, "started": True, "runId": run_id, "figId": fig_id, "modelLabel": format_model_label(self.agy_cfg, used_model, used_effort), "promptVersion": ctx.get("promptVersion", "")}
+        return {"ok": True, "started": True, "runId": run_id, "figId": fig_id, "modelLabel": model_lbl, "promptVersion": ctx.get("promptVersion", "")}
 
 
 def make_handler(rt: AppRuntime):
@@ -468,6 +458,8 @@ def make_handler(rt: AppRuntime):
                 return self._send_json(rt.store.extract_edit_trace(fid))
             if path == "/api/ai/config":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
+                if (qs.get("warmup") or [""])[0] == "1":
+                    rt.agy_pool.warmup(rt.store.project_dir, fid)
                 return self._send_json(rt.agy_cfg.snapshot(rt.store.project_dir, fid, force_refresh=(qs.get("refresh") or [""])[0] == "1"))
             if path == "/api/ai/status":
                 rid = (qs.get("runId") or [""])[0]
@@ -555,7 +547,11 @@ def make_handler(rt: AppRuntime):
                 return self._send_json(res, st_code)
 
             if path == "/api/ai/config":
-                st_cfg, res_cfg = rt.agy_cfg.apply_post(rt.store.project_dir, rt.active_fig_id, body); return self._send_json(res_cfg, st_cfg)
+                st_cfg, res_cfg = rt.agy_cfg.apply_post(rt.store.project_dir, rt.active_fig_id, body)
+                fid_cfg = str(body.get("figId") or rt.active_fig_id)
+                if st_cfg == 200 and any(k in body for k in ("model", "effort", "resetSessionFigId")) and rt.agy_pool.has_warm(fid_cfg):
+                    rt.agy_pool.warmup(rt.store.project_dir, fid_cfg)
+                return self._send_json(res_cfg, st_cfg)
             if path == "/api/ai/mcp-register":
                 st_m, res_m = rt.agy_cfg.register_mcp(APP_DIR); return self._send_json(res_m, st_m)
 
@@ -565,7 +561,7 @@ def make_handler(rt: AppRuntime):
                 if not inst:
                     return self._send_json({"ok": False, "code": "ERR_EMPTY_INSTRUCTION", "error": "Empty AI instruction."}, 400)
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
-                return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False)), model=str(body.get("model") or ""), effort=str(body.get("effort") or "")))
+                return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False)), model=str(body.get("model") or ""), effort=str(body.get("effort") or ""), client_bboxes=body.get("clientBboxes"), client_overlaps=body.get("clientOverlaps")))
 
             if path == "/api/ai/cancel":
                 return self._send_json(rt.cancel_in_app_ai())
@@ -719,6 +715,7 @@ def make_handler(rt: AppRuntime):
 
             if path == "/api/shutdown":
                 rt.cancel_in_app_ai()
+                rt.agy_pool.shutdown_all()
                 rt.lan_bridge.disable()
                 self._send_json({"ok": True, "shuttingDown": True})
                 if rt.httpd is not None:
@@ -831,6 +828,7 @@ def main() -> int:
         LOGGER.info("Shutting down on keyboard interrupt.")
     finally:
         rt.cancel_in_app_ai()
+        rt.agy_pool.shutdown_all()
         rt.lan_bridge.disable()
         httpd.server_close()
     return 0

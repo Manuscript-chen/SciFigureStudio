@@ -177,7 +177,8 @@ def exec_extra_op(
             "z_offset": "zOffset", "white_halo": "whiteHalo", "box_fill": "boxFill",
             "box_stroke": "boxStroke", "border_width": "borderWidth", "border_dash": "borderDash",
             "line_height": "lineHeight", "waypoints": "waypoints", "corner_radius": "cornerRadius",
-            "curve_offset": "curveOffset", "mid_ratio": "midRatio",
+            "curve_offset": "curveOffset", "curve_arch": "curveArch", "ctrl_x": "ctrlX", "ctrl_y": "ctrlY",
+            "smooth": "smooth", "mid_ratio": "midRatio",
             "start_marker": "startMarker", "end_marker": "endMarker", "scale": "scale",
             "svg_markup": "svgMarkup", "raw_viewbox": "rawViewBox", "card_border": "cardBorder",
             "style": "connStyle", "conn_style": "connStyle", "shape": "shapeType",
@@ -376,6 +377,86 @@ def exec_extra_op(
             "groundedShadow": bool(op.get("shadow", False)),
             "zOffset": int(op.get("z_offset", 15)), "locked": False,
         }
+        sc.setdefault("addedItems", []).append(item)
+        return {"ok": True, "id": nid}
+
+    if act == "add_connector":
+        def _port_pt(b: Dict[str, float], port: str, pad: float = 2.5) -> Tuple[float, float]:
+            cx, cy = b["x"] + b["w"] / 2.0, b["y"] + b["h"] / 2.0
+            p = port.strip().lower()
+            if p == "top":
+                return cx, b["y"] - pad
+            if p == "bottom":
+                return cx, b["y"] + b["h"] + pad
+            if p == "left":
+                return b["x"] - pad, cy
+            if p == "right":
+                return b["x"] + b["w"] + pad, cy
+            if p == "top_left":
+                return b["x"], b["y"]
+            if p == "top_right":
+                return b["x"] + b["w"], b["y"]
+            if p == "bottom_left":
+                return b["x"], b["y"] + b["h"]
+            if p == "bottom_right":
+                return b["x"] + b["w"], b["y"] + b["h"]
+            return cx, cy
+
+        nid = f"add_conn_{uuid.uuid4().hex[:7]}"
+        x1, y1 = float(op.get("x1", 120)), float(op.get("y1", 120))
+        x2, y2 = float(op.get("x2", 260)), float(op.get("y2", 180))
+        b1 = store._get_bbox(sc, op["from_id"]) if op.get("from_id") else None
+        b2 = store._get_bbox(sc, op["to_id"]) if op.get("to_id") else None
+        fp = str(op.get("from_port") or "").strip()
+        tp = str(op.get("to_port") or "").strip()
+        if b1 and b2:
+            c1x, c1y = b1["x"] + b1["w"] / 2.0, b1["y"] + b1["h"] / 2.0
+            c2x, c2y = b2["x"] + b2["w"] / 2.0, b2["y"] + b2["h"] / 2.0
+            dx, dy = c2x - c1x, c2y - c1y
+            if fp:
+                x1, y1 = _port_pt(b1, fp)
+            elif abs(dx) >= abs(dy):
+                x1, y1 = (b1["x"] + b1["w"] + 2.0) if dx >= 0 else (b1["x"] - 2.0), c1y
+            else:
+                x1, y1 = c1x, (b1["y"] + b1["h"] + 2.0) if dy >= 0 else (b1["y"] - 2.0)
+            if tp:
+                x2, y2 = _port_pt(b2, tp)
+            elif abs(dx) >= abs(dy):
+                x2, y2 = (b2["x"] - 2.0) if dx >= 0 else (b2["x"] + b2["w"] + 2.0), c2y
+            else:
+                x2, y2 = c2x, (b2["y"] - 2.0) if dy >= 0 else (b2["y"] + b2["h"] + 2.0)
+        elif b1 and fp:
+            x1, y1 = _port_pt(b1, fp)
+        elif b2 and tp:
+            x2, y2 = _port_pt(b2, tp)
+        conn_style = str(op.get("style", "elbow"))
+        wps = op.get("waypoints")
+        if isinstance(wps, list) and len(wps) >= 2:
+            x1, y1 = float(wps[0][0]), float(wps[0][1])
+            x2, y2 = float(wps[-1][0]), float(wps[-1][1])
+        item = {
+            "id": nid, "isAdded": True, "addType": "connector", "kind": "connector",
+            "connStyle": conn_style,
+            "label": str(op.get("label") or f"连线·{conn_style}"),
+            "x": round(x1, 1), "y": round(y1, 1), "x2": round(x2, 1), "y2": round(y2, 1),
+            "midRatio": float(op.get("mid_ratio", 0.5)),
+            "curveOffset": float(op.get("curve_offset", 32)),
+            "curveArch": str(op.get("curve_arch") or ""),
+            "smooth": bool(op.get("smooth", conn_style == "spline")),
+            "colorHex": str(op.get("color", "#2563eb")),
+            "strokeWidth": float(op.get("width", 2.0)),
+            "strokeDash": str(op.get("dash", "none")),
+            "startMarker": str(op.get("start_marker", "none")),
+            "endMarker": str(op.get("end_marker", "arrow")),
+            "zOffset": int(op.get("z_offset", 18)),
+            "locked": False,
+        }
+        if op.get("ctrl_x") is not None and op.get("ctrl_y") is not None:
+            item["ctrlX"] = round(float(op["ctrl_x"]), 1)
+            item["ctrlY"] = round(float(op["ctrl_y"]), 1)
+        if isinstance(wps, list) and len(wps) >= 2:
+            item["waypoints"] = [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in wps]
+            item["cornerRadius"] = float(op.get("corner_radius", 6))
         sc.setdefault("addedItems", []).append(item)
         return {"ok": True, "id": nid}
 

@@ -364,7 +364,7 @@ export function renderAtmosphericShape(svgRoot, item) {
       const rg = document.createElementNS(ns, "radialGradient");
       rg.setAttribute("id", `${uid}_gd`);
       rg.setAttribute("cx", "50%"); rg.setAttribute("cy", "50%"); rg.setAttribute("r", "54%");
-      rg.innerHTML = `<stop offset="0%" stop-color="${fCol}" stop-opacity="${Math.min(0.42, op + 0.08)}"/><stop offset="72%" stop-color="${fCol}" stop-opacity="${Math.max(0.08, op * 0.55)}"/><stop offset="100%" stop-color="${fCol}" stop-opacity="0.02"/>`;
+      rg.innerHTML = `<stop offset="0%" stop-color="${fCol}" stop-opacity="${Math.min(0.48, op + 0.10)}"/><stop offset="68%" stop-color="${fCol}" stop-opacity="${Math.max(0.20, op * 0.82)}"/><stop offset="100%" stop-color="${fCol}" stop-opacity="${Math.max(0.14, op * 0.56)}"/>`;
       defs.appendChild(rg);
     }
     const cx = x + w / 2, cy = y + h / 2;
@@ -377,7 +377,7 @@ export function renderAtmosphericShape(svgRoot, item) {
       const lg = document.createElementNS(ns, "linearGradient");
       lg.setAttribute("id", `${uid}_fs`);
       lg.setAttribute("x1", "50%"); lg.setAttribute("y1", "0%"); lg.setAttribute("x2", "50%"); lg.setAttribute("y2", "100%");
-      lg.innerHTML = `<stop offset="0%" stop-color="${fCol}" stop-opacity="0.03"/><stop offset="68%" stop-color="${fCol}" stop-opacity="${Math.min(0.45, op + 0.08)}"/><stop offset="100%" stop-color="${fCol}" stop-opacity="${Math.min(0.6, op + 0.18)}"/>`;
+      lg.innerHTML = `<stop offset="0%" stop-color="${fCol}" stop-opacity="${Math.max(0.15, op * 0.50)}"/><stop offset="65%" stop-color="${fCol}" stop-opacity="${Math.min(0.48, op + 0.10)}"/><stop offset="100%" stop-color="${fCol}" stop-opacity="${Math.min(0.64, op + 0.22)}"/>`;
       defs.appendChild(lg);
     }
     const dx = Math.min(34, w * 0.11);

@@ -11,7 +11,7 @@ import pathlib
 import sys
 from typing import Any, Dict, List
 
-PROMPT_VERSION = "v2.2"
+PROMPT_VERSION = "v2.3"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -19,8 +19,8 @@ _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部
 2. 基础形状与区域框：`{"op":"add_shape","shape":"roundrect|rect|dashed_frame|pill|circle|ellipse|diamond|hexagon|cylinder|parallelogram|slab25d|gossamer_diamond|fade_slab_25d|airspace_strata|brace_left|brace_right|header_card|chevron|...","x":...,"y":...,"w":...,"h":...,"fill":"#hex","fill_opacity":0.9,"fill_mode":"solid|gradient|none","fill_hex2":"#hex","grad_angle":90,"stroke":"#hex","stroke_mode":"solid|none","stroke_width":1.4,"dash":"none|6,4","rx":6,"z_offset":0}`
 3. 文本与标题：`{"op":"add_text","text":"单行或多行\\n文本","x":...,"y":...,"w":...,"h":...,"font_family":"Times New Roman|Arial|Georgia|Cooper Black|Arial Black|Impact|Segoe UI|Noto Sans SC|STSong|STZhongsong|Microsoft YaHei","font_size":13,"bold":false,"font_weight":700,"italic":false,"align":"middle|start|end","color":"#1e293b","white_halo":false,"box_fill":"","box_stroke":"","border_width":1.0,"border_dash":"none","rx":4,"rotate":0,"line_height":1.28,"z_offset":30}`
 4. 原生矢量公式：`{"op":"add_formula","latex":"y = \\\\beta_0 + \\\\beta_1 x + \\\\varepsilon","x":...,"y":...,"color":"#111827","font_size":14,"white_bg":false,"z_offset":32}`
-5. 连线与多拐点箭头：`{"op":"add_connector","x1":...,"y1":...,"x2":...,"y2":...,"style":"straight|elbow|curved|curved_block|block_arrow|solid_block_arrow|double_chevron","waypoints":[[x0,y0],[x1,y1],...],"corner_radius":6,"curve_offset":28,"color":"#334155","width":1.3,"dash":"none|5,3","start_marker":"none|arrow|dot|open_arrow|stealth|diamond|tbar","end_marker":"arrow|stealth|open_arrow|dot|none","z_offset":18}`
-   - 细学术连线用 `width: 1.0~1.4`（箭尖自动按线宽比例缩小更精致）；宽带弧形箭用 `style:"curved_block"` 配 `width: 6~10`；实心粗过渡箭用 `style:"solid_block_arrow"`。
+5. 连线与平滑曲线/精准端口衔接：`{"op":"add_connector","x1":...,"y1":...,"x2":...,"y2":...,"from_id":"<可选源节点ID>","from_port":"top|bottom|left|right|top_left|top_right|bottom_left|bottom_right","to_id":"<可选目标ID>","to_port":"top|bottom|left|right|...","style":"straight|elbow|curved|spline|curved_block|block_arrow|solid_block_arrow|double_chevron","waypoints":[[x0,y0],[x1,y1],...],"smooth":false,"corner_radius":6,"curve_offset":36,"curve_arch":"up|down|left|right","ctrl_x":null,"ctrl_y":null,"color":"#334155","width":1.3,"dash":"none|5,3","start_marker":"none|arrow|dot|open_arrow|stealth|diamond|tbar","end_marker":"arrow|stealth|open_arrow|dot|none","z_offset":18}`
+   - **弧线曲率与衔接规范**：画对称放射/拱形弧线时**务必传 `style:"curved"` + `curve_arch:"up"|"down"`**（或 `ctrl_x/ctrl_y` 精确指定贝塞尔控制点）防止左右对称弧线反向弯曲；画多段有机平滑曲线/S型轨迹请用 **`style:"spline"` + 3~6 个 `waypoints`**（引擎自动渲染平滑 Catmull-Rom 三次贝塞尔曲线，绝不产生生硬折角）；优先用 `from_id`/`to_id` + `from_port`/`to_port`（或紧贴目标边界 2~3px 坐标）确保每条连线精准衔接，严禁线端悬空或错位穿字；细学术连线用 `width: 1.0~1.4`，宽带弧形箭用 `style:"curved_block"`，实心粗过渡箭用 `style:"solid_block_arrow"`。
 6. 可编程声明式科研数据图（可双击编辑参数与 CSV）：`{"op":"add_chart","chart_type":"...","x":...,"y":...,"w":...,"h":...,"title":"...","xlabel":"...","ylabel":"...","palette":"npg|ieee|science|viridis|okabe_ito|...","custom_colors":["#hex1","#hex2"],"csv_data":"col1,col2\\n...","borderless":false,"card_border":false,"transparent":false,"font_family":"Times New Roman|Arial|Noto Sans SC","font_size":10,"style_spec":{...},"z_offset":12}`
    - 内置专业图表类型含：`bar3d`（三维分组柱图）、`area3d_stacked`（三维挤出堆叠面积）、`surface3d_custom`（三维连续曲面+色条+视角 `elev`/`azim`+`invertX`/`invertY`+`cmap:"parula"` 复原 MATLAB 经典蓝绿黄渐变+CSV网格或高斯/波浪基函数）、`contour_annotated`（二维等值线/填色等高线+`cmap:"parula"`+`highlightLevels`/`highlightColor`/`highlightWidth` 红色关键分界等值线+`clabelLevels`/`clabelFontSize` 防重叠标注+支持 `filled:false, levels:65, lineWidth:0.45, lineAlpha:0.7` 超密精细测线/等值线+色条+叠加折线/标记/框）、`scatter_field_2d`（高密彩色二维点阵场+`cmap:"parula"`+色条+CSV点或同心环/网格/簇点阵+圆/线叠加）、`dual_axis_line`（双 Y 轴多系列折线/阶梯图）、`line_gradient`（线性梯度填充折线+数值标签）、`bar_split`（阈值虚线分隔排名柱状图）、`area_layered`（前后叠层面积对比+标注箭头）、`grid_map`（空间/矩阵热力图+支持 `basemapBlend:"multiply"` 保留路网纹理同时维持深饱和冷暖色不发白+`cellNumbers` 密集矩阵配 `cellFontSize:2.8~3.2, cellAlpha:0.48` 柔和不杂碎+支持 `NaN` 留白与 `colorbar`+线路折线）、`field_panel`（地形/标量场 `dem` 支持 2D `csvData` 或 `features` 参数、`streamlines` 流线场、`wind_field` 风场、`wave_field` 波浪场+岸线+研究区框）、`step_timeseries`（高密脉冲/阶梯时序曲线）、`multi_series_custom`（通用组合线/散点/柱/阴影/参考线/标注），以及 `scatter|bar_err|line_band|box_jitter|violin|heatmap|radar|roc|hist_kde|waveform|pie|hbar|area|bubble|waterfall|funnel|sankey_flow|chord_ring` 等 130+ 种纯离线矢量图。
    - **MATLAB/数模色阶提示**：凡原图为典型 MATLAB 风格“深蓝→青绿→明黄”三维曲面、等高线或点阵场，色阶务必选 `cmap: "parula"`（正序高值亮黄低值深蓝；若原图高值深蓝低值亮黄则用 `"parula_r"`），切勿混用偏紫发暗的 `viridis`！
@@ -34,6 +34,55 @@ _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部
 10. 局部微调：`update_item`（按 `id` 更新任意属性）、`move`、`resize`、`edit_text`、`restyle`、`align_distribute`、`z_order`、`delete`、`clear_added`。"""
 
 
+_COMPACT_OPS_GUIDE = (
+    "【快捷画布原语】add_shape / add_text / add_formula / add_connector / add_chart / add_specimen / add_raw_svg / "
+    "update_item / move / resize / edit_text / restyle / align_distribute / z_order / delete / set_canvas。"
+)
+
+
+def _build_compact_canvas_snapshot(fig_meta: Dict[str, Any], sc: Dict[str, Any], selected_ids: List[str]) -> str:
+    """Build a compact inline canvas summary (<1.1KB) so AI skips slow inspect roundtrips on routine edits."""
+    vw = int(fig_meta.get("width") or 900)
+    vh = int(fig_meta.get("height") or 540)
+    sel_set = set(selected_ids or [])
+    rows: List[str] = []
+    sel_rows: List[str] = []
+    for blk in (fig_meta.get("blocks") or []):
+        bid = str(blk.get("id") or "")
+        bc = (sc.get("blocks") or {}).get(bid) or {}
+        if bc.get("hidden"):
+            continue
+        txt = str(bc.get("textEdit") if bc.get("textEdit") is not None else (blk.get("origText") or blk.get("label") or ""))[:22]
+        line = f"{bid}|orig:{blk.get('kind','')}|{'L' if bc.get('locked') else ''}|{txt}"
+        if bid in sel_set:
+            sel_rows.append(line)
+        elif len(rows) < 24:
+            rows.append(line)
+    for it in (sc.get("addedItems") or []):
+        if it.get("hidden"):
+            continue
+        iid = str(it.get("id") or "")
+        x, y = int(it.get("x") or 0), int(it.get("y") or 0)
+        w, h = int(it.get("w") or it.get("width") or 0), int(it.get("h") or it.get("height") or 0)
+        txt = str(it.get("text") or it.get("innerText") or it.get("label") or "")[:22]
+        col = str(it.get("fillHex") or it.get("colorHex") or "")
+        line = f"{iid}|{it.get('addType','')}:{it.get('shapeType') or it.get('kind','')}|{x},{y},{w}x{h}|{col}|{txt}"
+        if iid in sel_set:
+            sel_rows.append(line)
+        elif len(rows) < 32:
+            rows.append(line)
+    regs = [f"{r.get('id')}:{r.get('rect')}" for r in (sc.get("aiRegions") or [])[:4]]
+    total = len(fig_meta.get("blocks") or []) + len(sc.get("addedItems") or [])
+    parts = [f"画布 {vw}x{vh}（共 {total} 项）"]
+    if sel_rows:
+        parts.append("选中详情:\n" + "\n".join(sel_rows[:10]))
+    if regs:
+        parts.append("圈选区域: " + "; ".join(regs))
+    if rows:
+        parts.append("画布元素摘要(id|类型|位置|色|文本):\n" + "\n".join(rows[:26]))
+    return "\n".join(parts)
+
+
 def build_canvas_ai_prompt(
     fig_meta: Dict[str, Any],
     sc: Dict[str, Any],
@@ -43,6 +92,7 @@ def build_canvas_ai_prompt(
     tools_py: pathlib.Path,
     memories: Dict[str, Any],
     ref_image_path: str = "",
+    is_followup: bool = False,
 ) -> Dict[str, Any]:
     """Build transparent, versioned generic system prompt for in-app SciFigureStudio AI."""
     fig_id = fig_meta.get("id", "fig_1")
@@ -83,7 +133,7 @@ def build_canvas_ai_prompt(
             f"步骤 3（软件内实景渲染与并排视觉自查——强制执行）：执行渲染与并排对比命令：\n"
             f"  \"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n"
             "  立刻用读图工具打开返回的 `comparePath`（左：目标参考图，右：SciFigureStudio 实渲图），以**出版级审稿人零容忍眼光**逐块做像素级目视比对（**严禁把 2D 脚本指标 `overlaps=0 / oob=0` 当作达标证明！**）：\n"
-            "  检查清单：① 构图与各区宽高比例、留白均衡是否 1:1 对齐；② **3D 图表（`bar3d`/`area3d_stacked`/`surface3d_custom`）的前后排深度遮挡关系、柱宽间距、视角 `elev/azim`、立体纵深与坐标轴标签贴合度（轴标题绝不与刻度数字碰撞）**；③ 地理热力/物理场图底图是否干净无地名文字杂讯（城市网格优先 `street_nolabels`）、海洋流线/风场/波浪是否被陆地岸线干净裁切不跨陆地乱画；④ 配色色相、明度与色阶是否精准；⑤ 字体家族、字重、字号落差、加粗/斜体与换行是否精准；⑥ 所有箭头粗细、对齐、弧度、虚实与文字零压线；⑦ 图表内部数据标签、图例、刻度朝向与微图标细节是否齐全锐利。\n"
+            "  检查清单：① 构图与各区宽高比例、留白均衡是否 1:1 对齐；② **3D 图表（`bar3d`/`area3d_stacked`/`surface3d_custom`）的前后排深度遮挡关系、柱宽间距、视角 `elev/azim`、立体纵深与坐标轴标签贴合度（轴标题绝不与刻度数字碰撞）**；③ 地理热力/物理场图底图是否干净无地名文字杂讯（城市网格优先 `street_nolabels`）、海洋流线/风场/波浪是否被陆地岸线干净裁切不跨陆地乱画；④ **配色与渐变完整性（杜绝因单端透明度过低导致菱形层板/平台边缘发白空洞的“渐变空白区”）**；⑤ 字体家族、字重、字号落差、加粗/斜体与换行是否精准；⑥ **连线曲率与端点衔接精准度（原图拱形大弧线必须保持真实曲率与拱向、绝不画直或反弯，每条连线起止端必须精准贴合源/目标图标或卡片边界、绝不悬空错位或穿越文字）**；⑦ **子图与图标逐项清点（逐区核对每个设备/徽章/嵌入微图的数量、语义与细节完整度，绝不允许缺漏空缺或用空框敷衍）**。\n"
             "步骤 4（高效迭代精修与收敛预算）：\n"
             "  - 把步骤 3 发现的全部偏差整理成**一次性批量 ops** 提交修正（必须把 `render` 返回的 `overlapCount`、`textLineHitCount`、`textBorderHitCount`、`oobCount`、`stickFigureCount`、`placeholderDotCount` **全部清零**；密集连线网上的标签可加 `white_halo:true` 或微调拐点避让标签，绝不允许留着压线/压框收尾！），随后执行第 2 次 `render --compare` 并目视确认全部 6 项指标清零且视觉高度还原；\n"
             "  - **严格时间与检索预算（严禁超时空画布）**：外部素材/底图检索最多执行 **2~3 条命令**（多枚图标用 `--query \"a|b|c|d\" --kind icon --max-results 1` 一次并行拿齐；地理底图直接选定 1 种合适 `style` 拉取，勿反复试多种样式；**严禁对下载的 `.svg` 图标逐一 `read_file` 或写 Python 像素采样脚本拖延时间**，Iconify `.svg` 直接传给 `add_raw_svg(svg_file=...)` 即可），务必在启动后 **2.5 分钟内完成首次完整 `apply --ops-file`**，把剩余时间留给 `render --compare` 与高保真视觉精修；全流程控制在 **2 轮视觉自查精修以内**（最多调用 3 次 `render`），一旦达到高保真且零重叠零越界立刻停止微调、用 3~5 句简洁中文汇报完成情况与可编辑层数。\n\n"
@@ -97,18 +147,29 @@ def build_canvas_ai_prompt(
             f"用户要求：{instruction or '请1:1高保真复现参考图，保持所有元素可拆改编辑。'}"
             f"{mem_block}"
         )
-    else:
+    elif is_followup:
+        snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids)
         prompt = (
-            f"你是 SciFigureStudio（内置提示词版本 {PROMPT_VERSION}）出版级科研配图美编，通过实时画布工具与用户共绘，严禁改写原始 SVG 源码或改动 locked=true 对象。\n"
-            "【出版级通用美学原则】\n"
-            "1. 构图克制清晰：按科研图件体裁选择最恰当的表达（国自然/顶刊架构重实物标本与轻薄透视层、无框深炭墨标注与底层外绕走廊连线；数模与数据图重严谨坐标轴、清晰图例、低饱和学术色盘与精准统计表达），避免商业 PPT 廉价特效与彩虹杂色；\n"
-            "2. 零穿框、零压字、零截断：连线优先走外侧留白走廊 `waypoints` 或底层线网，跨线文字配纯白防压底晕；\n"
-            "3. 严禁调用扩散生图伪造实景照片或贴假亚克力摆件。\n\n"
-            "【标准执行流程】\n"
-            f"1. 若用户仅提问或咨询建议，可直接简洁中文回答；若需要修改当前画布，先运行 inspect 读取精确坐标、锁定状态与碰撞诊断：\n   \"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
-            f"2. 调用 apply 批量执行画布修改（复杂操作可写入临时 JSON 用 `--ops-file`）：\n   \"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops '[...]'\n"
-            f"3. 改完运行 render 渲染实景图并目视确认零重叠零压线，最后用 2~3 句简洁中文汇报改动：\n   \"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id}\n\n"
-            f"{_CANVAS_OPS_CHEATSHEET}\n\n"
+            f"【当前最新画布快照（fig={fig_id}）】\n{snap}\n\n"
+            f"选中范围：{sel_note}\n"
+            f"用户新要求：{instruction}\n\n"
+            "【极速响应要求】纯咨询/提问请直接用简洁中文回答（不调用任何命令）；"
+            f"常规局部修改请直接根据上方 ID 调 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"...\" --ops '[...]'` 完成（跳过 inspect 与 render），再用 1~2 句中文回复；"
+            "仅整图大重构时才调用 inspect 或 render。"
+        )
+    else:
+        snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids)
+        prompt = (
+            f"你是 SciFigureStudio（v{PROMPT_VERSION}）科研配图助手，通过实时画布工具与用户协同编辑（不改 locked=true 对象）。\n"
+            "【极速执行策略】\n"
+            "1. 纯问答/排版建议：直接简洁中文回复，不要调用任何命令行工具；\n"
+            "2. 常规局部修改（改字/换色/调位置大小/增删少量元素/连线）：直接利用下方内联快照中的精确 ID 与坐标，执行 1 次 `apply` 即可完成（**无需先 inspect，也无需 render**），改完用 1~2 句中文汇报；\n"
+            "3. 整图大幅重构/复杂多面板搭建：必要时才调用 `inspect` 读取完整细节，并在最后 `render` 自查。\n\n"
+            f"【命令】\n  apply: \"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短摘要\" --ops '[...]'\n"
+            f"  inspect(按需): \"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
+            f"  render(仅大改): \"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id}\n"
+            f"{_COMPACT_OPS_GUIDE}\n\n"
+            f"【当前画布快照】\n{snap}\n\n"
             f"选中范围：{sel_note}\n"
             f"用户要求：{instruction or '（尚未填写具体修改内容）'}"
             f"{mem_block}"

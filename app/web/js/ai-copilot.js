@@ -90,6 +90,7 @@ export function toggleAiDrawer(force) {
     renderAiChatFeed();
     renderAiDrawerMeta();
     document.getElementById("aiPromptInput")?.focus();
+    if (APP.figId) apiGet(`/api/ai/config?fig=${encodeURIComponent(APP.figId)}&warmup=1`).catch((err) => { void err; });
   }
   requestAnimationFrame(() => _onFitViewport());
 }
@@ -356,6 +357,8 @@ export async function runInAppAi() {
     refImagePath: APP.aiRefImagePath || "",
     model: APP.aiConfig?.model || "",
     effort: APP.aiConfig?.effort || "",
+    clientBboxes: APP.bboxMap,
+    clientOverlaps: APP.overlapPairs,
   });
   if (!r.ok) {
     _streamState = null;
@@ -363,7 +366,7 @@ export async function runInAppAi() {
     const msg = humanError(r, "启动 AI 助手失败");
     appendChatMsg("ai", msg, { title: "未启动", isErr: true });
     showToast(msg);
-  } else if (_streamState) {
+  } else if (_streamState && !r.instant) {
     _streamState.runId = r.runId || "";
     if (r.modelLabel) _streamState.modelLabel = r.modelLabel;
     renderAiChatFeed();
