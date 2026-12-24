@@ -11,7 +11,7 @@ import pathlib
 import sys
 from typing import Any, Dict, List
 
-PROMPT_VERSION = "v2.3"
+PROMPT_VERSION = "v2.4"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -24,7 +24,8 @@ _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部
 6. 可编程声明式科研数据图（可双击编辑参数与 CSV）：`{"op":"add_chart","chart_type":"...","x":...,"y":...,"w":...,"h":...,"title":"...","xlabel":"...","ylabel":"...","palette":"npg|ieee|science|viridis|okabe_ito|...","custom_colors":["#hex1","#hex2"],"csv_data":"col1,col2\\n...","borderless":false,"card_border":false,"transparent":false,"font_family":"Times New Roman|Arial|Noto Sans SC","font_size":10,"style_spec":{...},"z_offset":12}`
    - 内置专业图表类型含：`bar3d`（三维分组柱图）、`area3d_stacked`（三维挤出堆叠面积）、`surface3d_custom`（三维连续曲面+色条+视角 `elev`/`azim`+`invertX`/`invertY`+`cmap:"parula"` 复原 MATLAB 经典蓝绿黄渐变+CSV网格或高斯/波浪基函数）、`contour_annotated`（二维等值线/填色等高线+`cmap:"parula"`+`highlightLevels`/`highlightColor`/`highlightWidth` 红色关键分界等值线+`clabelLevels`/`clabelFontSize` 防重叠标注+支持 `filled:false, levels:65, lineWidth:0.45, lineAlpha:0.7` 超密精细测线/等值线+色条+叠加折线/标记/框）、`scatter_field_2d`（高密彩色二维点阵场+`cmap:"parula"`+色条+CSV点或同心环/网格/簇点阵+圆/线叠加）、`dual_axis_line`（双 Y 轴多系列折线/阶梯图）、`line_gradient`（线性梯度填充折线+数值标签）、`bar_split`（阈值虚线分隔排名柱状图）、`area_layered`（前后叠层面积对比+标注箭头）、`grid_map`（空间/矩阵热力图+支持 `basemapBlend:"multiply"` 保留路网纹理同时维持深饱和冷暖色不发白+`cellNumbers` 密集矩阵配 `cellFontSize:2.8~3.2, cellAlpha:0.48` 柔和不杂碎+支持 `NaN` 留白与 `colorbar`+线路折线）、`field_panel`（地形/标量场 `dem` 支持 2D `csvData` 或 `features` 参数、`streamlines` 流线场、`wind_field` 风场、`wave_field` 波浪场+岸线+研究区框）、`step_timeseries`（高密脉冲/阶梯时序曲线）、`multi_series_custom`（通用组合线/散点/柱/阴影/参考线/标注），以及 `scatter|bar_err|line_band|box_jitter|violin|heatmap|radar|roc|hist_kde|waveform|pie|hbar|area|bubble|waterfall|funnel|sankey_flow|chord_ring` 等 130+ 种纯离线矢量图。
    - **MATLAB/数模色阶提示**：凡原图为典型 MATLAB 风格“深蓝→青绿→明黄”三维曲面、等高线或点阵场，色阶务必选 `cmap: "parula"`（正序高值亮黄低值深蓝；若原图高值深蓝低值亮黄则用 `"parula_r"`），切勿混用偏紫发暗的 `viridis`！
-7. 内置矢量标本与图标（410+ 项本地离线库，优先直用免联网）：`{"op":"add_specimen","query":"英文或中文关键词或ID（覆盖149+专业实物/气候生态/低空微电网/端边云适老终端/顶刊沙漏与队列徽标+40 Bioicons+211 Lucide+16 CC0实拍）","x":...,"y":...,"w":...,"h":...,"color":"","z_offset":20}`
+7. 内置矢量标本与图标（200+ 高精离线科研标本 + 40 Bioicons + 211 Lucide + 16 CC0实拍，优先直用免联网）：
+   - 先可调用 `studio_tools.py list-specimens --query "<关键词>"` 浏览精准 ID，再用 `{"op":"add_specimen","query":"精准ID或中英文关键词","x":...,"y":...,"w":...,"h":...,"color":"","z_offset":25}` 一键置入（禁止自己手绘粗糙火柴人或简笔几何敷衍专业设备/拓扑/算法图标！）。
 8. 软件内置公开素材/开源图标/真实地理底图检索（必须通过 `studio_tools.py search` 获取，下载后自带许可与缓存路径）：
    - 开源矢量图标（支持竖线 `|` 一次并行批量搜多个！）与开放实景/插画/SVG检索：`python "<tools_py>" --server <url> search --mode asset --kind icon|photo|svg --query "q1|q2|q3" --max-results 1`（实时检索 Iconify 20万+ 开源精细矢量图标、Openverse CC/PD 高清实景插画与 Wikimedia Commons 地图 SVG；多枚图标务必用 `|` 合并成**1 条批量命令** 2 秒拉齐！）
    - 真实地理底图瓦片获取（全免 Key）：`python "<tools_py>" --server <url> search --mode map_tile --bbox lon0,lat0,lon1,lat1 --style street_nolabels|light_gray|dark_gray|ocean_bathymetry|satellite|street_gray|osm`（**城市路网热力图优先用 `street_nolabels`**——纯白清晰路网零地名文字噪点；海洋地形用 `ocean_bathymetry`，洋流/风场/波浪底图用 `dark_gray` 引擎自动抠出干净陆地与海岸线；直接传入 `grid_map`/`field_panel` 的 `style_spec.basemapPath`！）
@@ -130,13 +131,15 @@ def build_canvas_ai_prompt(
             "  - 对定量数据图/统计图/三维图/场图/热力地图：优先使用软件内置 `add_chart` 的可编程声明式参数精确还原坐标轴、刻度、颜色、图例与数据趋势，切忌用几个粗糙矩形敷衍代替数据图。\n"
             "  - 对嵌入框架内部的紧凑微图（`w < 240` 或 `h < 120`）：务必传 `card_border:false`；若为纯缩略热图/3D微图/散点微图（`< 140px`），**必须传 `borderless:true` 且 `style_spec.colorbar:false`**，引擎将彻底隐藏 3D/2D 坐标刻度与图例并严格视口裁切，杜绝刻度数字或图例溢界污染邻近文字！\n"
             "  - 对流程框架/架构图/卡片/概念图/手绘决策树：逐一还原每一个节点文字、子图微件、连接方向、特殊图形与排版对齐，确保文字绝不截断、绝不重叠、绝不压线；**长图例与长标签 `add_text` 必须留足 +25% 宽度余量且右缘缩进在图表边框内侧 >=10px（绝不跨框截字），纵排图例每行 `h` 必须小于行距至少 3px 以防相邻行盒重叠**。\n"
-            f"步骤 3（软件内实景渲染与并排视觉自查——强制执行）：执行渲染与并排对比命令：\n"
+            f"步骤 3（软件内实景渲染 + 显微镜叠图残差诊断——强制执行）：执行渲染与并排对比命令：\n"
             f"  \"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n"
-            "  立刻用读图工具打开返回的 `comparePath`（左：目标参考图，右：SciFigureStudio 实渲图），以**出版级审稿人零容忍眼光**逐块做像素级目视比对（**严禁把 2D 脚本指标 `overlaps=0 / oob=0` 当作达标证明！**）：\n"
-            "  检查清单：① 构图与各区宽高比例、留白均衡是否 1:1 对齐；② **3D 图表（`bar3d`/`area3d_stacked`/`surface3d_custom`）的前后排深度遮挡关系、柱宽间距、视角 `elev/azim`、立体纵深与坐标轴标签贴合度（轴标题绝不与刻度数字碰撞）**；③ 地理热力/物理场图底图是否干净无地名文字杂讯（城市网格优先 `street_nolabels`）、海洋流线/风场/波浪是否被陆地岸线干净裁切不跨陆地乱画；④ **配色与渐变完整性（杜绝因单端透明度过低导致菱形层板/平台边缘发白空洞的“渐变空白区”）**；⑤ 字体家族、字重、字号落差、加粗/斜体与换行是否精准；⑥ **连线曲率与端点衔接精准度（原图拱形大弧线必须保持真实曲率与拱向、绝不画直或反弯，每条连线起止端必须精准贴合源/目标图标或卡片边界、绝不悬空错位或穿越文字）**；⑦ **子图与图标逐项清点（逐区核对每个设备/徽章/嵌入微图的数量、语义与细节完整度，绝不允许缺漏空缺或用空框敷衍）**。\n"
-            "步骤 4（高效迭代精修与收敛预算）：\n"
-            "  - 把步骤 3 发现的全部偏差整理成**一次性批量 ops** 提交修正（必须把 `render` 返回的 `overlapCount`、`textLineHitCount`、`textBorderHitCount`、`oobCount`、`stickFigureCount`、`placeholderDotCount` **全部清零**；密集连线网上的标签可加 `white_halo:true` 或微调拐点避让标签，绝不允许留着压线/压框收尾！），随后执行第 2 次 `render --compare` 并目视确认全部 6 项指标清零且视觉高度还原；\n"
-            "  - **严格时间与检索预算（严禁超时空画布）**：外部素材/底图检索最多执行 **2~3 条命令**（多枚图标用 `--query \"a|b|c|d\" --kind icon --max-results 1` 一次并行拿齐；地理底图直接选定 1 种合适 `style` 拉取，勿反复试多种样式；**严禁对下载的 `.svg` 图标逐一 `read_file` 或写 Python 像素采样脚本拖延时间**，Iconify `.svg` 直接传给 `add_raw_svg(svg_file=...)` 即可），务必在启动后 **2.5 分钟内完成首次完整 `apply --ops-file`**，把剩余时间留给 `render --compare` 与高保真视觉精修；全流程控制在 **2 轮视觉自查精修以内**（最多调用 3 次 `render`），一旦达到高保真且零重叠零越界立刻停止微调、用 3~5 句简洁中文汇报完成情况与可编辑层数。\n\n"
+            "  该命令会自动返回 `comparePath`（并排图）、**`diffPath`（50/50 叠图 + 残差热图）**、`mae`、`grayCorr` 以及 **`topHotspots`（Top-5 高偏差画布坐标 `[x,y,w,h]`）**。请先用读图工具查看 `comparePath` 与 `diffPath`；对任何高残差区、密集连线弧度区、小字区或淡色渐变边界，调用内置 3× 显微镜切片命令：\n"
+            f"  \"{py_exe}\" \"{tools_py}\" --server {server_url} zoom --fig {fig_id} --compare \"{ref_image_path}\" --region x,y,w,h [--stretch-bg]\n"
+            "  （`--stretch-bg` 可一键显影淡粉/淡灰/淡米渐变边界防渐变空白洞），凑近以**出版级审稿人零容忍眼光**逐块核验（**严禁把 2D 脚本指标 `overlaps=0 / oob=0` 当作达标证明！**）：\n"
+            "  检查清单：① 构图与各区宽高比例、留白均衡是否 1:1 对齐；② **3D 图表（`bar3d`/`area3d_stacked`/`surface3d_custom`）的前后排深度遮挡关系、柱宽间距、视角 `elev/azim`、立体纵深与坐标轴标签贴合度**；③ 地理热力/物理场图底图是否干净无地名杂讯、流线/风场/波浪是否被海岸线干净裁切；④ **配色与渐变完整性（杜绝边缘发白空洞，中文基金图正文字体优先真矢量 `STSong`/`STZhongsong` 配暖炭墨 `#3E3E3E`，侧边连线竖标注意核查是否为 `-90°` 旋转）**；⑤ 字体家族、字重、字号落差、加粗/斜体与换行是否精准；⑥ **连线曲率与端点衔接精准度（原图拱形大弧线必须用 `curve_arch`/`ctrl_x,ctrl_y`/`spline` 保持真实曲率与拱向，底层连线网垫在实体零件之下藏端衔接，绝不悬空错位或穿越文字）**；⑦ **子图与图标逐项清点（优先调用 `list-specimens` + `add_specimen` 置入高精内置科研标本，绝不允许缺漏空缺或简笔敷衍）**。\n"
+            "步骤 4（显微镜热点迭代精修与收敛）：\n"
+            "  - 根据 `diffPath` 与 `zoom` 3× 显微镜发现的 Top 残差热点逐区一次性批量提交修正（必须把 `render` 返回的 `overlapCount`、`textLineHitCount`、`textBorderHitCount`、`oobCount`、`stickFigureCount`、`placeholderDotCount` **全部清零**，同时把 `diffPath` 叠图重影与高红斑明显收敛），随后再次 `render --compare` 复验；\n"
+            "  - **高效节奏与资产原则**：外部素材/底图检索用 `|` 合并批量拉取；高精离线标本优先用 `list-specimens` + `add_specimen`（0 秒直插）；全流程一般经 **2~4 轮显微镜热点精修**，一旦 6 项指标全 0 且叠图/目视均高度还原即立刻收尾，用 3~5 句简洁中文汇报完成情况、MAE/Corr 与可编辑层数。\n\n"
             f"{_CANVAS_OPS_CHEATSHEET}\n\n"
             "命令示例：\n"
             f"  \"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"

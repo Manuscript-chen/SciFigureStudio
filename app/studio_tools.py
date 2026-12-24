@@ -166,8 +166,46 @@ def main() -> int:
     p_st.add_argument("--builtin", action="store_true", help="Also write verified benchmark template into repo app/web/assets/templates_benchmark.json")
     p_st.add_argument("--allow-draft", action="store_true", help="Allow saving with status=pending_review even if geometric audit has non-zero hits")
 
+    p_zm = sub.add_parser("zoom", help="Microscope 3x crop strip (Target | Live | 50/50 Overlay) or near-white contrast stretch")
+    p_zm.add_argument("--fig", default="")
+    p_zm.add_argument("--compare", required=True, help="Reference image path")
+    p_zm.add_argument("--region", default="", help="Canvas region x,y,w,h (empty = full image)")
+    p_zm.add_argument("--zoom", type=float, default=3.0, help="Zoom factor (default 3.0)")
+    p_zm.add_argument("--stretch-bg", action="store_true", help="Stretch near-white 210..255 to 0..255 to reveal subtle gradients")
+    p_zm.add_argument("--out", default="", help="Output PNG path")
+
+    p_ls = sub.add_parser("list-specimens", help="Browse built-in local specimen library by category or keyword")
+    p_ls.add_argument("--query", default="")
+    p_ls.add_argument("--cat", default="")
+    p_ls.add_argument("--limit", type=int, default=250)
+
+    p_as = sub.add_parser("assist", help="Ask SciFigureStudio built-in AI assistant to polish selected elements or a region")
+    p_as.add_argument("--fig", default="")
+    p_as.add_argument("--instruction", required=True)
+    p_as.add_argument("--ids", default="", help="Comma-separated selected element IDs")
+    p_as.add_argument("--ref", default="", help="Optional reference image path")
+    p_as.add_argument("--effort", default="medium")
+    p_as.add_argument("--reset-session", action="store_true")
+
     args = ap.parse_args()
     srv = args.server.rstrip("/")
+
+    if args.cmd == "list-specimens":
+        sp_path = pathlib.Path(__file__).resolve().parent / "web" / "assets" / "specimens_pro.json"
+        specs = json.loads(sp_path.read_text(encoding="utf-8")) if sp_path.exists() else []
+        q_toks = [t for t in args.query.lower().split() if t]
+        cat_f = args.cat.strip().lower()
+        hits = []
+        for s in specs:
+            c = str(s.get("c") or s.get("cat") or "").lower()
+            if cat_f and c != cat_f:
+                continue
+            hay = f"{s.get('id','')} {s.get('n', s.get('name',''))} {s.get('k', s.get('tags',''))} {c}".lower()
+            if q_toks and not all(t in hay for t in q_toks):
+                continue
+            hits.append({"id": s.get("id"), "cat": c, "name": s.get("n") or s.get("name"), "vb": s.get("vb") or s.get("viewBox")})
+        print(json.dumps({"ok": True, "total": len(specs), "matched": len(hits), "items": hits[:args.limit]}, ensure_ascii=False, indent=1))
+        return 0
 
     if args.cmd == "search":
         payload_s: Dict[str, Any] = {
@@ -197,6 +235,80 @@ def main() -> int:
         }, timeout=90)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
+
+    if args.cmd == "zoom":
+        from PIL import Image, ImageDraw
+        import numpy as np
+        ren = _http_json(f"{srv}/api/render", {"figId": fig_id, "scale": 2.0}, timeout=90)
+        if not ren.get("ok"):
+            print(json.dumps(ren, ensure_ascii=False, indent=2))
+            return 1
+        vw, vh = int(ren.get("width") or 900), int(ren.get("height") or 540)
+        ref_im = Image.open(args.compare).convert("RGB").resize((vw, vh), Image.Resampling.LANCZOS)
+        live_im = Image.open(ren["pngPath"]).convert("RGB").resize((vw, vh), Image.Resampling.LANCZOS)
+        if args.region:
+            rx, ry, rw, rh = [int(round(float(v))) for v in args.region.split(",")[:4]]
+            rx, ry = max(0, min(vw - 8, rx)), max(0, min(vh - 8, ry))
+            rw, rh = max(8, min(vw - rx, rw)), max(8, min(vh - ry, rh))
+        else:
+            rx, ry, rw, rh = 0, 0, vw, vh
+        rc, lc = ref_im.crop((rx, ry, rx + rw, ry + rh)), live_im.crop((rx, ry, rx + rw, ry + rh))
+        ra, la = np.asarray(rc, dtype=np.float32), np.asarray(lc, dtype=np.float32)
+        loc_mae = float(np.abs(ra - la).mean())
+        ga, gb = ra.mean(axis=2).ravel(), la.mean(axis=2).ravel()
+        loc_corr = float(np.corrcoef(ga, gb)[0, 1]) if (float(ga.std()) > 1e-4 and float(gb.std()) > 1e-4) else 0.0
+        if args.stretch_bg:
+            def _stretch(im: Image.Image) -> Image.Image:
+                arr = np.asarray(im, dtype=np.float32)
+                st = np.clip((arr - 210.0) * (255.0 / 45.0), 0.0, 255.0).astype(np.uint8)
+                return Image.fromarray(st, mode="RGB")
+            rc, lc = _stretch(rc), _stretch(lc)
+        zf = max(1.0, min(5.0, float(args.zoom or 3.0)))
+        zw, zh = max(60, int(round(rw * zf))), max(60, int(round(rh * zf)))
+        rc_z = rc.resize((zw, zh), Image.Resampling.LANCZOS)
+        lc_z = lc.resize((zw, zh), Image.Resampling.LANCZOS)
+        ov_z = Image.blend(rc_z, lc_z, 0.5)
+        gap, pad, hdr = 14, 12, 28
+        strip = Image.new("RGB", (pad * 2 + zw * 3 + gap * 2, pad * 2 + hdr + zh), (244, 246, 249))
+        dr = ImageDraw.Draw(strip)
+        tag = "STRETCH 210-255" if args.stretch_bg else f"{zf:.1f}x"
+        for i, (lbl, im_p) in enumerate([(f"TARGET ({rx},{ry},{rw}x{rh}) {tag}", rc_z), ("SCIFIGURESTUDIO LIVE", lc_z), (f"50/50 OVERLAY (MAE={loc_mae:.1f} Corr={loc_corr:.3f})", ov_z)]):
+            ox = pad + i * (zw + gap)
+            dr.text((ox + 2, pad + 5), lbl, fill=(30, 41, 59))
+            strip.paste(im_p, (ox, pad + hdr))
+            # Subtle 20px canvas coordinate ticks along top & left
+            for tx in range(0, rw, 20):
+                px = ox + int(round(tx * zf))
+                dr.line([(px, pad + hdr), (px, pad + hdr + 5)], fill=(148, 163, 184), width=1)
+            for ty in range(0, rh, 20):
+                py = pad + hdr + int(round(ty * zf))
+                dr.line([(ox, py), (ox + 5, py)], fill=(148, 163, 184), width=1)
+        out_p = pathlib.Path(args.out) if args.out else pathlib.Path(ren["pngPath"]).with_name(f"{fig_id}_zoom_{rx}_{ry}_{rw}x{rh}{'_st' if args.stretch_bg else ''}.png")
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        strip.save(out_p, format="PNG")
+        print(json.dumps({"ok": True, "zoomPath": str(out_p), "region": [rx, ry, rw, rh], "zoom": zf, "stretchBg": bool(args.stretch_bg), "localMae": round(loc_mae, 2), "localCorr": round(loc_corr, 4)}, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "assist":
+        import time as _t
+        sel = [x.strip() for x in args.ids.split(",") if x.strip()]
+        run = _http_json(f"{srv}/api/ai/run", {
+            "figId": fig_id, "instruction": args.instruction, "selectedIds": sel,
+            "refImagePath": args.ref, "resetSession": args.reset_session, "effort": args.effort,
+        }, timeout=30)
+        if not run.get("ok"):
+            print(json.dumps(run, ensure_ascii=False, indent=2))
+            return 1
+        rid = run["runId"]
+        t0 = _t.monotonic()
+        while _t.monotonic() - t0 < 600:
+            _t.sleep(3)
+            st = _http_json(f"{srv}/api/ai/status?runId={rid}", timeout=30)
+            if not st.get("running"):
+                print(json.dumps(st, ensure_ascii=False, indent=2))
+                return 0 if st.get("ok") else 1
+        print(json.dumps({"ok": False, "error": "assist timeout", "runId": rid}, ensure_ascii=False))
+        return 1
 
     if args.cmd == "save-template":
         gate_ren: Dict[str, Any] = {}
@@ -304,7 +416,7 @@ def main() -> int:
     if args.cmd == "apply":
         note = args.note
         if args.ops_file:
-            ops = json.loads(pathlib.Path(args.ops_file).read_text(encoding="utf-8"))
+            ops = json.loads(pathlib.Path(args.ops_file).read_text(encoding="utf-8-sig"))
         elif args.ops:
             try:
                 ops = json.loads(args.ops)

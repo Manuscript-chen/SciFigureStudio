@@ -317,6 +317,13 @@ def _search_commons_assets(
             q_cache_file.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
         except OSError as exc:
             LOGGER.debug("Commons query cache write skipped: %s", exc)
+    elif not out and len(query.split()) >= 3:
+        # Automatic 2-word core fallback when 3+ word Wikimedia Commons queries return 0 hits
+        words = [w for w in query.split() if len(w) >= 3]
+        if len(words) >= 2:
+            shorter = " ".join(words[-2:])
+            if shorter.lower() != query.lower():
+                return _search_commons_assets(cache_dir, shorter, kind=kind, max_results=max_results, download=download)
     return out
 
 

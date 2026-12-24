@@ -192,7 +192,7 @@ def exec_extra_op(
                     ok_s, clean_s = _sanitize_raw_svg(str(val))
                     if not ok_s:
                         return {"ok": False, "code": "ERR_INVALID_OP", "error": clean_s}
-                    val = clean_s
+                    val = clean_s.replace("__P__", f"rv_{uuid.uuid4().hex[:6]}_")
                 it[dst] = val
                 updated.append(dst)
         return {"ok": True, "id": tid, "updated": updated}
@@ -250,29 +250,32 @@ def exec_extra_op(
             tokens = [t for t in re.split(r"[\s,/_-]+", query) if t]
             best_score, best_item = 0, None
             for s in specs:
-                hay = f"{s.get('id','')} {s.get('name','')} {s.get('tags','')} {s.get('cat','')}".lower()
+                hay = f"{s.get('id','')} {s.get('name', s.get('n',''))} {s.get('tags', s.get('k',''))} {s.get('cat', s.get('c',''))}".lower()
                 sc_val = sum(2 if t in hay else 0 for t in tokens)
                 if sc_val > best_score:
                     best_score, best_item = sc_val, s
             hit = best_item
         if hit is not None:
             uid_pref = f"sp_{uuid.uuid4().hex[:6]}_"
-            raw_svg = str(hit.get("svg") or "").replace("__P__", uid_pref)
-            vb_m = re.search(r'viewBox="([^"]+)"', raw_svg)
-            vb = vb_m.group(1) if vb_m else str(hit.get("viewBox") or "0 0 100 100")
-            _, inner = _sanitize_raw_svg(raw_svg)
-            nid = f"add_spec_{uuid.uuid4().hex[:7]}"
-            item = {
-                "id": nid, "isAdded": True, "addType": "raw_svg", "kind": "module",
-                "label": str(op.get("label") or hit.get("name") or "科研标本")[:28],
-                "x": x, "y": y, "origX": x, "origY": y, "w": w, "h": h,
-                "rawViewBox": vb, "svgMarkup": inner, "scale": 1.0,
-                "zOffset": int(op.get("z_offset", 20)), "locked": False,
-            }
-            if op.get("color"):
-                item["colorHex"] = str(op["color"])
-            sc.setdefault("addedItems", []).append(item)
-            return {"ok": True, "id": nid, "specimenId": hit.get("id"), "name": hit.get("name")}
+            raw_svg = str(hit.get("svg") or hit.get("b") or "").replace("__P__", uid_pref)
+            vb_explicit = str(hit.get("vb") or hit.get("viewBox") or "").strip()
+            vb_m = None if vb_explicit else re.search(r'<svg[^>]*\bviewBox="([^"]+)"', raw_svg, flags=re.I)
+            vb = vb_explicit or (vb_m.group(1) if vb_m else "0 0 100 100")
+            ok_sp, inner = _sanitize_raw_svg(raw_svg)
+            if ok_sp and inner:
+                nid = f"add_spec_{uuid.uuid4().hex[:7]}"
+                sp_name = str(hit.get("name") or hit.get("n") or "科研标本")
+                item = {
+                    "id": nid, "isAdded": True, "addType": "raw_svg", "kind": "module",
+                    "label": str(op.get("label") or sp_name)[:28],
+                    "x": x, "y": y, "origX": x, "origY": y, "w": w, "h": h,
+                    "rawViewBox": vb, "svgMarkup": inner, "scale": 1.0,
+                    "zOffset": int(op.get("z_offset", 20)), "locked": False,
+                }
+                if op.get("color"):
+                    item["colorHex"] = str(op["color"])
+                sc.setdefault("addedItems", []).append(item)
+                return {"ok": True, "id": nid, "specimenId": hit.get("id"), "name": sp_name}
         # Check Bioicons (40 multi-color scientific vectors)
         tokens = [t for t in re.split(r"[\s,/_-]+", query) if t]
         bio_hit = next((b for b in _load_bioicons() if str(b.get("id", "")).lower() == query), None)

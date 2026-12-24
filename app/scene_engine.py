@@ -286,7 +286,7 @@ class SceneStore:
         issues: List[Dict[str, Any]] = []
         for i in range(len(text_boxes)):
             id1, t1, b1 = text_boxes[i]
-            if re.search(r"[\u4e00-\u9fff]{2,}\s+[\u4e00-\u9fff]{2,}", t1) and len(t1) >= 8:
+            if re.search(r"[\u4e00-\u9fff]{2,}[ \t]+[\u4e00-\u9fff]{2,}", t1) and len(t1) >= 8:
                 issues.append({"code": "SPACE_PUNCT_ZH", "id": id1, "text": t1, "hint": "Use Chinese '、' or '，' instead of spaces."})
             if b1["x"] < 2 or b1["y"] < 2 or b1["x"] + b1["w"] > vw - 2 or b1["y"] + b1["h"] > vh - 2:
                 issues.append({"code": "OUT_OF_BOUNDS", "id": id1, "text": t1, "bbox": b1})
@@ -585,6 +585,8 @@ class SceneStore:
                     y1 = max(b["y"] + b["h"] for b in bbs) + pad
                     x, y, w, h = x0, y0, x1 - x0, y1 - y0
             shape_type = str(op.get("shape", "roundrect"))
+            raw_ga = op.get("grad_angle", 90)
+            grad_angle: Any = "radial" if str(raw_ga).strip().lower() == "radial" else float(raw_ga)
             item = {
                 "id": nid, "isAdded": True, "addType": "shape",
                 "kind": "plate" if shape_type in ("rect", "roundrect", "dashed_frame", "corners", "slab25d", "gossamer_diamond", "fade_slab_25d") else "module",
@@ -595,7 +597,7 @@ class SceneStore:
                 "fillMode": str(op.get("fill_mode", "solid")),
                 "fillHex": str(op.get("fill", "#2563eb")),
                 "fillHex2": str(op.get("fill_hex2", "")),
-                "gradAngle": float(op.get("grad_angle", 90)),
+                "gradAngle": grad_angle,
                 "fillOpacity": float(op.get("fill_opacity", 0.12)),
                 "gradient": bool(op.get("gradient", False)),
                 "strokeMode": str(op.get("stroke_mode", "solid")),

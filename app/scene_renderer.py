@@ -68,6 +68,71 @@ def _make_side_by_side(ref_path: pathlib.Path, rendered_bytes: bytes, out_path: 
         return False
 
 
+def _make_diff_diagnostics(
+    ref_path: pathlib.Path,
+    rendered_bytes: bytes,
+    out_path: pathlib.Path,
+    canvas_w: int,
+    canvas_h: int,
+) -> Dict[str, Any]:
+    """Build 50/50 overlay + residual heatmap PNG and return (mae, grayCorr, topHotspots) in canvas coords."""
+    try:
+        import numpy as np
+        ref_im = Image.open(ref_path).convert("RGB").resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
+        ren_im = Image.open(io.BytesIO(rendered_bytes)).convert("RGB").resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
+        a = np.asarray(ref_im, dtype=np.float32)
+        b = np.asarray(ren_im, dtype=np.float32)
+        diff = np.abs(a - b).mean(axis=2)
+        mae = float(diff.mean())
+        ga = a.mean(axis=2).ravel()
+        gb = b.mean(axis=2).ravel()
+        sa, sb = float(ga.std()), float(gb.std())
+        corr = float(np.corrcoef(ga, gb)[0, 1]) if (sa > 1e-4 and sb > 1e-4) else 0.0
+
+        # 50/50 transparent blend (left) + colorized residual map (right)
+        overlay = Image.blend(ref_im, ren_im, 0.5)
+        norm = np.clip(diff / 75.0, 0.0, 1.0)
+        heat_rgb = np.zeros((canvas_h, canvas_w, 3), dtype=np.uint8)
+        heat_rgb[..., 0] = np.clip(255.0 * np.minimum(1.0, norm * 2.0), 0, 255).astype(np.uint8)
+        heat_rgb[..., 1] = np.clip(255.0 * (1.0 - np.abs(norm - 0.35) * 1.8), 0, 255).astype(np.uint8)
+        heat_rgb[..., 2] = np.clip(255.0 * np.maximum(0.0, 1.0 - norm * 2.2), 0, 255).astype(np.uint8)
+        heat_im = Image.fromarray(heat_rgb, mode="RGB")
+
+        # Grid hotspot scan (8x6 cells) to locate Top-5 mismatch boxes in exact canvas coordinates
+        gx, gy = 8, 6
+        cw, ch = max(1, canvas_w // gx), max(1, canvas_h // gy)
+        cells = []
+        for iy in range(gy):
+            for ix in range(gx):
+                x0, y0 = ix * cw, iy * ch
+                x1 = canvas_w if ix == gx - 1 else (ix + 1) * cw
+                y1 = canvas_h if iy == gy - 1 else (iy + 1) * ch
+                cmae = float(diff[y0:y1, x0:x1].mean())
+                cells.append({"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0, "mae": round(cmae, 1)})
+        cells.sort(key=lambda c: c["mae"], reverse=True)
+        hotspots = cells[:5]
+
+        # Draw crisp numbered boxes on heatmap for Top-5 hotspots
+        draw_h = ImageDraw.Draw(heat_im)
+        for idx, hs in enumerate(hotspots, 1):
+            draw_h.rectangle([hs["x"], hs["y"], hs["x"] + hs["w"] - 1, hs["y"] + hs["h"] - 1], outline=(255, 255, 255), width=2)
+            draw_h.text((hs["x"] + 4, hs["y"] + 3), f"#{idx}:{hs['mae']}", fill=(255, 255, 255))
+
+        gap, pad, hdr = 18, 14, 34
+        panel = Image.new("RGB", (pad * 2 + canvas_w * 2 + gap, pad * 2 + hdr + canvas_h), (244, 246, 249))
+        pd = ImageDraw.Draw(panel)
+        pd.text((pad + 4, pad + 6), f"50/50 OVERLAY (MAE={mae:.1f}, Corr={corr:.3f})", fill=(30, 41, 59))
+        pd.text((pad + canvas_w + gap + 4, pad + 6), "RESIDUAL HEATMAP (Top-5 Hotspots)", fill=(153, 27, 27))
+        panel.paste(overlay, (pad, pad + hdr))
+        panel.paste(heat_im, (pad + canvas_w + gap, pad + hdr))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        panel.save(out_path, format="PNG")
+        return {"diffPath": str(out_path), "mae": round(mae, 2), "grayCorr": round(corr, 4), "topHotspots": hotspots}
+    except Exception as exc:  # noqa: BLE001 - optional visual diagnostic
+        LOGGER.warning("Diff diagnostic build skipped: %s", exc)
+        return {}
+
+
 def render_live_figure(
     server_url: str,
     store: Any,
@@ -133,10 +198,11 @@ def render_live_figure(
                                 const texts = [];
                                 for (const g of textEls) {
                                     const bid = g.getAttribute("data-bid") || "";
-                                    const hasBg = Boolean(g.querySelector("rect:not([data-hit-pad='1'])") || g.querySelector("text[data-halo='true']"));
+                                    const hasBg = Boolean(g.querySelector("rect:not([data-hit-pad='1'])") || g.querySelector("text[data-halo='true']") || g.querySelector("text[paint-order='stroke']"));
                                     const tNode = g.querySelector("text") || g;
                                     try {
-                                        const b = tNode.getBBox();
+                                        const hasRot = (tNode.getAttribute("transform") || g.getAttribute("transform") || "").includes("rotate");
+                                        const b = hasRot ? g.getBBox() : tNode.getBBox();
                                         if (b && b.width > 2 && b.height > 2) texts.push({ bid, hasBg, b, txt: (tNode.textContent || "").trim().slice(0, 20) });
                                     } catch (e) {}
                                 }
@@ -272,10 +338,13 @@ def render_live_figure(
                 oob_count += 1
 
         cmp_path_str = ""
+        diff_diag: Dict[str, Any] = {}
         if compare_ref and compare_ref.exists():
             cmp_target = compare_out or (preview_dir / f"{safe}_compare.png")
             if _make_side_by_side(compare_ref, png_bytes, cmp_target):
                 cmp_path_str = str(cmp_target)
+            diff_target = cmp_target.with_name(cmp_target.stem.replace("_compare", "") + "_diff.png")
+            diff_diag = _make_diff_diagnostics(compare_ref, png_bytes, diff_target, vw, vh)
 
         return {
             "ok": True,
@@ -285,6 +354,7 @@ def render_live_figure(
             "pngPath": str(png_path),
             "svgPath": str(svg_path),
             "comparePath": cmp_path_str,
+            **diff_diag,
             "elementCount": len(bbox_map),
             "overlapCount": len(overlaps),
             "overlaps": overlaps[:12],

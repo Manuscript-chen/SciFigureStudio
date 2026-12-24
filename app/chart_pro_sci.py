@@ -208,8 +208,9 @@ def draw_surface3d_custom(
     if opts.get("borderless"):
         ax.set_axis_off()
         ax.view_init(elev=float(spec.get("elev", 28)), azim=float(spec.get("azim", -52)))
-        if isinstance(spec.get("boxAspect"), list) and len(spec["boxAspect"]) == 3:
-            ax.set_box_aspect([float(v) for v in spec["boxAspect"]])
+        ba = [float(v) for v in spec["boxAspect"]] if (isinstance(spec.get("boxAspect"), list) and len(spec["boxAspect"]) == 3) else None
+        ax.set_box_aspect(ba, zoom=float(spec.get("zoom", 1.28)))
+        ax.set_position([0.0, 0.0, 1.0, 1.0])
         return
     if opts.get("xlabel"):
         ax.set_xlabel(opts["xlabel"], fontsize=fs - 0.3, labelpad=float(spec.get("xlabelPad", 6)), **kw_f)
@@ -349,6 +350,11 @@ def draw_contour_annotated(
         cb.ax.tick_params(labelsize=max(6.5, fs - 1.2))
         if spec.get("colorbarLabel"):
             cb.set_label(str(spec["colorbarLabel"]), fontsize=fs - 0.4)
+    if opts.get("borderless"):
+        ax.set_axis_off()
+        ax.margins(0.0)
+        ax.set_position([0.0, 0.0, 1.0, 1.0])
+        return
     apply_axes_fn(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": False, "showGrid": bool(spec.get("showGrid", False))}, opts)
 
 
