@@ -649,51 +649,24 @@ namespace SciFigureStudioShell
             float boxSz = 76f;
             var iconRect = new RectangleF(cx - boxSz / 2f, cy - boxSz / 2f - 24f, boxSz, boxSz);
 
-            // Vector SciFigureStudio squircle mark
-            using (var path = RoundedRect(iconRect, 18f))
-            using (var bg = new LinearGradientBrush(iconRect, Color.FromArgb(19, 24, 34), Color.FromArgb(21, 41, 47), 45f))
-            using (var rim = new Pen(Color.FromArgb(51, 65, 85), 1.5f))
+            // Canonical #1E2630 squircle + white isometric wireframe cube mark
+            using (var path = RoundedRect(iconRect, 19f))
+            using (var bg = new SolidBrush(Color.FromArgb(30, 38, 48)))
             {
                 g.FillPath(bg, path);
-                g.DrawPath(rim, path);
             }
-            float ix = iconRect.X;
-            float iy = iconRect.Y;
-            float sc = boxSz / 512f;
-            using (var p1 = RoundedRect(new RectangleF(ix + 94 * sc, iy + 102 * sc, 212 * sc, 146 * sc), 26 * sc))
-            using (var b1 = new SolidBrush(Color.FromArgb(46, 203, 213, 225)))
-            using (var pen1 = new Pen(Color.FromArgb(140, 203, 213, 225), 1.2f))
+            float icx = iconRect.X + boxSz / 2f;
+            float icy = iconRect.Y + boxSz / 2f;
+            float u = boxSz * 0.0258f;
+            Func<float, float, PointF> pt = (x, y) => new PointF(icx + (x - 12f) * u, icy + (y - 12f) * u);
+            using (var pen = new Pen(Color.White, Math.Max(2.2f, 2.1f * u)))
             {
-                g.FillPath(b1, p1);
-                g.DrawPath(pen1, p1);
-            }
-            using (var p2 = RoundedRect(new RectangleF(ix + 176 * sc, iy + 244 * sc, 242 * sc, 166 * sc), 28 * sc))
-            using (var b2 = new SolidBrush(Color.FromArgb(248, 250, 252)))
-            {
-                g.FillPath(b2, p2);
-            }
-            using (var bBar1 = new SolidBrush(Color.FromArgb(148, 163, 184)))
-            using (var bBar2 = new SolidBrush(Color.FromArgb(15, 118, 110)))
-            using (var bBar3 = new SolidBrush(Color.FromArgb(24, 28, 36)))
-            using (var bBar4 = new SolidBrush(Color.FromArgb(20, 184, 166)))
-            {
-                g.FillRectangle(bBar1, ix + 212 * sc, iy + 332 * sc, 30 * sc, 46 * sc);
-                g.FillRectangle(bBar2, ix + 260 * sc, iy + 304 * sc, 30 * sc, 74 * sc);
-                g.FillRectangle(bBar3, ix + 308 * sc, iy + 278 * sc, 30 * sc, 100 * sc);
-                g.FillRectangle(bBar4, ix + 356 * sc, iy + 314 * sc, 30 * sc, 64 * sc);
-            }
-            using (var spline = new Pen(Color.White, 3.0f))
-            {
-                spline.StartCap = LineCap.Round;
-                spline.EndCap = LineCap.Round;
-                g.DrawBezier(spline, ix + 162 * sc, iy + 214 * sc, ix + 248 * sc, iy + 164 * sc, ix + 256 * sc, iy + 266 * sc, ix + 366 * sc, iy + 208 * sc);
-            }
-            using (var nodeFill = new SolidBrush(Color.FromArgb(15, 118, 110)))
-            using (var nodeRim = new Pen(Color.White, 1.6f))
-            {
-                var nr = new RectangleF(ix + 138 * sc, iy + 190 * sc, 48 * sc, 48 * sc);
-                g.FillEllipse(nodeFill, nr);
-                g.DrawEllipse(nodeRim, nr);
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                g.DrawPolygon(pen, new PointF[] { pt(12, 3), pt(21, 8.5f), pt(21, 15.5f), pt(12, 21), pt(3, 15.5f), pt(3, 8.5f) });
+                g.DrawLine(pen, pt(12, 21), pt(12, 12));
+                g.DrawLines(pen, new PointF[] { pt(21, 8.5f), pt(12, 12), pt(3, 8.5f) });
             }
 
             using (var titleFont = new Font("Microsoft YaHei UI", 14.5f, FontStyle.Bold))

@@ -687,62 +687,25 @@ namespace SciFigureStudioInstaller
             float pad = Math.Max(1.5f, Width * 0.04f);
             float sz = Math.Min(Width, Height) - pad * 2f;
             var rect = new RectangleF((Width - sz) / 2f, (Height - sz) / 2f, sz, sz);
-            using (var path = StudioGfx.RoundedRect(rect, sz * 0.24f))
-            using (var bg = new LinearGradientBrush(rect, Color.FromArgb(19, 24, 34), Color.FromArgb(21, 41, 47), 45f))
-            using (var border = new Pen(Color.FromArgb(51, 65, 85), Math.Max(1.1f, sz * 0.025f)))
+            using (var path = StudioGfx.RoundedRect(rect, sz * 0.245f))
+            using (var bg = new SolidBrush(Color.FromArgb(30, 38, 48)))
             {
                 g.FillPath(bg, path);
-                g.DrawPath(border, path);
             }
 
-            float ix = rect.X, iy = rect.Y, sc = sz / 512f;
-            using (var p1 = StudioGfx.RoundedRect(new RectangleF(ix + 94 * sc, iy + 102 * sc, 212 * sc, 146 * sc), 26 * sc))
-            using (var b1 = new SolidBrush(Color.FromArgb(46, 203, 213, 225)))
-            using (var pen1 = new Pen(Color.FromArgb(145, 203, 213, 225), Math.Max(1f, 6 * sc)))
+            // Canonical white wireframe isometric cube from app/web/index.html
+            float cx = rect.X + sz / 2f;
+            float cy = rect.Y + sz / 2f;
+            float u = sz * 0.0258f;
+            Func<float, float, PointF> pt = (x, y) => new PointF(cx + (x - 12f) * u, cy + (y - 12f) * u);
+            using (var pen = new Pen(Color.White, Math.Max(1.8f, 2.1f * u)))
             {
-                g.FillPath(b1, p1);
-                g.DrawPath(pen1, p1);
-            }
-            using (var p2 = StudioGfx.RoundedRect(new RectangleF(ix + 176 * sc, iy + 244 * sc, 242 * sc, 166 * sc), 28 * sc))
-            using (var b2 = new SolidBrush(Color.FromArgb(248, 250, 252)))
-            {
-                g.FillPath(b2, p2);
-            }
-            using (var b1 = new SolidBrush(Color.FromArgb(148, 163, 184)))
-            using (var b2 = new SolidBrush(Color.FromArgb(15, 118, 110)))
-            using (var b3 = new SolidBrush(Color.FromArgb(24, 28, 36)))
-            using (var b4 = new SolidBrush(Color.FromArgb(20, 184, 166)))
-            {
-                g.FillRectangle(b1, ix + 212 * sc, iy + 332 * sc, 30 * sc, 46 * sc);
-                g.FillRectangle(b2, ix + 260 * sc, iy + 304 * sc, 30 * sc, 74 * sc);
-                g.FillRectangle(b3, ix + 308 * sc, iy + 278 * sc, 30 * sc, 100 * sc);
-                g.FillRectangle(b4, ix + 356 * sc, iy + 314 * sc, 30 * sc, 64 * sc);
-            }
-            using (var spline = new Pen(Color.White, Math.Max(1.8f, 20 * sc)))
-            {
-                spline.StartCap = LineCap.Round;
-                spline.EndCap = LineCap.Round;
-                g.DrawBezier(spline, ix + 162 * sc, iy + 214 * sc, ix + 248 * sc, iy + 164 * sc, ix + 256 * sc, iy + 266 * sc, ix + 366 * sc, iy + 208 * sc);
-            }
-            using (var nf = new SolidBrush(Color.FromArgb(15, 118, 110)))
-            using (var nr = new Pen(Color.White, Math.Max(1.2f, 9 * sc)))
-            {
-                var r = new RectangleF(ix + 134 * sc, iy + 186 * sc, 56 * sc, 56 * sc);
-                g.FillEllipse(nf, r);
-                g.DrawEllipse(nr, r);
-            }
-            using (var df = new SolidBrush(Color.FromArgb(20, 184, 166)))
-            using (var dr = new Pen(Color.White, Math.Max(1.2f, 8 * sc)))
-            {
-                var pts = new PointF[]
-                {
-                    new PointF(ix + 376 * sc, iy + 174 * sc),
-                    new PointF(ix + 410 * sc, iy + 208 * sc),
-                    new PointF(ix + 376 * sc, iy + 242 * sc),
-                    new PointF(ix + 342 * sc, iy + 208 * sc),
-                };
-                g.FillPolygon(df, pts);
-                g.DrawPolygon(dr, pts);
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                g.DrawPolygon(pen, new PointF[] { pt(12, 3), pt(21, 8.5f), pt(21, 15.5f), pt(12, 21), pt(3, 15.5f), pt(3, 8.5f) });
+                g.DrawLine(pen, pt(12, 21), pt(12, 12));
+                g.DrawLines(pen, new PointF[] { pt(21, 8.5f), pt(12, 12), pt(3, 8.5f) });
             }
         }
     }
