@@ -258,6 +258,8 @@ def handle_search_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str,
         max_results=max(1, min(12, int(body.get("maxResults") or 6))),
         download=bool(body.get("download", True)),
         use_ai_expand=bool(body.get("useAiExpand", True)),
+        use_web_fallback=bool(body.get("useWebFallback", True)),
+        channel=str(body.get("channel") or "auto").strip().lower(),
         agy_bin=rt.agy_bin,
     )
     return (200 if res.get("ok") else 500), res

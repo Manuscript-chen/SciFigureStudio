@@ -10,7 +10,7 @@ from __future__ import annotations
 import pathlib
 from typing import Any, Dict, List
 
-PROMPT_VERSION = "v1.9"
+PROMPT_VERSION = "v2.0"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -21,7 +21,8 @@ _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部
 5. 连线与多拐点箭头：`{"op":"add_connector","x1":...,"y1":...,"x2":...,"y2":...,"style":"straight|elbow|curved|curved_block|block_arrow|solid_block_arrow|double_chevron","waypoints":[[x0,y0],[x1,y1],...],"corner_radius":6,"curve_offset":28,"color":"#334155","width":1.3,"dash":"none|5,3","start_marker":"none|arrow|dot|open_arrow|stealth|diamond|tbar","end_marker":"arrow|stealth|open_arrow|dot|none","z_offset":18}`
    - 细学术连线用 `width: 1.0~1.4`（箭尖自动按线宽比例缩小更精致）；宽带弧形箭用 `style:"curved_block"` 配 `width: 6~10`；实心粗过渡箭用 `style:"solid_block_arrow"`。
 6. 可编程声明式科研数据图（可双击编辑参数与 CSV）：`{"op":"add_chart","chart_type":"...","x":...,"y":...,"w":...,"h":...,"title":"...","xlabel":"...","ylabel":"...","palette":"npg|ieee|science|viridis|okabe_ito|...","custom_colors":["#hex1","#hex2"],"csv_data":"col1,col2\\n...","borderless":false,"card_border":false,"transparent":false,"font_family":"Times New Roman|Arial|Noto Sans SC","font_size":10,"style_spec":{...},"z_offset":12}`
-   - 内置专业图表类型含：`bar3d`（三维分组柱图）、`area3d_stacked`（三维挤出堆叠面积）、`surface3d_custom`（三维连续曲面+色条+视角 `elev`/`azim`+CSV网格或高斯/波浪基函数）、`contour_annotated`（二维等值线/填色等高线+在线 `clabel`+色条+叠加折线/标记/框）、`scatter_field_2d`（高密彩色二维点阵场+色条+CSV点或同心环/网格/簇点阵+圆/线叠加）、`dual_axis_line`（双 Y 轴多系列折线/阶梯图）、`line_gradient`（线性梯度填充折线+数值标签）、`bar_split`（阈值虚线分隔排名柱状图）、`area_layered`（前后叠层面积对比+标注箭头）、`grid_map`（空间/矩阵热力图+支持 `NaN` 留白与 `colorbar`+路网底图+线路折线+单元格数值）、`field_panel`（地形/标量场 `dem` 支持 2D `csvData` 或 `features` 参数、`streamlines` 流线场、`wind_field` 风场、`wave_field` 波浪场+岸线+研究区框）、`step_timeseries`（高密脉冲/阶梯时序曲线）、`multi_series_custom`（通用组合线/散点/柱/阴影/参考线/标注），以及 `scatter|bar_err|line_band|box_jitter|violin|heatmap|radar|roc|hist_kde|waveform|pie|hbar|area|bubble|waterfall|funnel|sankey_flow|chord_ring` 等 130+ 种纯离线矢量图。
+   - 内置专业图表类型含：`bar3d`（三维分组柱图）、`area3d_stacked`（三维挤出堆叠面积）、`surface3d_custom`（三维连续曲面+色条+视角 `elev`/`azim`+`invertX`/`invertY`+`cmap:"parula"` 复原 MATLAB 经典蓝绿黄渐变+CSV网格或高斯/波浪基函数）、`contour_annotated`（二维等值线/填色等高线+`cmap:"parula"`+`highlightLevels`/`highlightColor`/`highlightWidth` 红色关键分界等值线+`clabelLevels`/`clabelFontSize` 防重叠标注+支持 `filled:false, levels:65, lineWidth:0.45, lineAlpha:0.7` 超密精细测线/等值线+色条+叠加折线/标记/框）、`scatter_field_2d`（高密彩色二维点阵场+`cmap:"parula"`+色条+CSV点或同心环/网格/簇点阵+圆/线叠加）、`dual_axis_line`（双 Y 轴多系列折线/阶梯图）、`line_gradient`（线性梯度填充折线+数值标签）、`bar_split`（阈值虚线分隔排名柱状图）、`area_layered`（前后叠层面积对比+标注箭头）、`grid_map`（空间/矩阵热力图+支持 `basemapBlend:"multiply"` 保留路网纹理同时维持深饱和冷暖色不发白+`cellNumbers` 密集矩阵配 `cellFontSize:2.8~3.2, cellAlpha:0.48` 柔和不杂碎+支持 `NaN` 留白与 `colorbar`+线路折线）、`field_panel`（地形/标量场 `dem` 支持 2D `csvData` 或 `features` 参数、`streamlines` 流线场、`wind_field` 风场、`wave_field` 波浪场+岸线+研究区框）、`step_timeseries`（高密脉冲/阶梯时序曲线）、`multi_series_custom`（通用组合线/散点/柱/阴影/参考线/标注），以及 `scatter|bar_err|line_band|box_jitter|violin|heatmap|radar|roc|hist_kde|waveform|pie|hbar|area|bubble|waterfall|funnel|sankey_flow|chord_ring` 等 130+ 种纯离线矢量图。
+   - **MATLAB/数模色阶提示**：凡原图为典型 MATLAB 风格“深蓝→青绿→明黄”三维曲面、等高线或点阵场，色阶务必选 `cmap: "parula"`（正序高值亮黄低值深蓝；若原图高值深蓝低值亮黄则用 `"parula_r"`），切勿混用偏紫发暗的 `viridis`！
 7. 内置矢量标本与图标（390+ 项本地离线库，优先直用免联网）：`{"op":"add_specimen","query":"英文或中文关键词或ID（覆盖130+专业实物/气候生态/行业徽标+40 Bioicons+211 Lucide+16 CC0实拍）","x":...,"y":...,"w":...,"h":...,"color":"","z_offset":20}`
 8. 软件内置公开素材/开源图标/真实地理底图检索（必须通过 `studio_tools.py search` 获取，下载后自带许可与缓存路径）：
    - 开源矢量图标（支持竖线 `|` 一次并行批量搜多个！）与开放实景/插画/SVG检索：`python "<tools_py>" --server <url> search --mode asset --kind icon|photo|svg --query "q1|q2|q3" --max-results 1`（实时检索 Iconify 20万+ 开源精细矢量图标、Openverse CC/PD 高清实景插画与 Wikimedia Commons 地图 SVG；多枚图标务必用 `|` 合并成**1 条批量命令** 2 秒拉齐！）
@@ -75,7 +76,7 @@ def build_canvas_ai_prompt(
             "  - **材质与精细度铁律（拒绝低幼简笔画）**：严格对齐原图的媒介质感——① 若原图包含真实照片、卫星/显微实拍、写实生态球/场景插画或复杂纹理底图，**绝不用几个纯色渐变圆或几何椭圆敷衍**，应先调用 `search --mode asset --kind photo` 搜索对应开放许可高清素材并用 `add_image`（配 `clip_shape:\"circle|roundrect\"`、`soft_edge`、`opacity`）与上层矢量元素精细叠合；② 若原图包含真实城市路网或真实海岸线/海底地形经纬图，应先调用 `search --mode map_tile --bbox ...` 拉取真实开放地理底图并传给 `grid_map`/`field_panel` 的 `style_spec.basemapPath`，绝不用零散随机直线或粗多边形糊弄；③ 若原图含大量专业图标、世界地图轮廓或复杂剪影，优先用 `add_specimen` 或 `search --mode asset --kind icon|svg` 获取精细开源矢量并用 `add_raw_svg(svg_file=...)` 精准配色置入；④ 字体必须严格还原字重与气质（重磅展示体用 `font_weight: 800~900` + 对应粗展示字体，严禁全部降级为细无衬线体）。\n"
             "  - 对定量数据图/统计图/三维图/场图/热力地图：优先使用软件内置 `add_chart` 的可编程声明式参数精确还原坐标轴、刻度、颜色、图例与数据趋势，切忌用几个粗糙矩形敷衍代替数据图。\n"
             "  - 对嵌入框架内部的紧凑微图（`w < 240` 或 `h < 120`）：务必传 `card_border:false`，视原图情况传 `borderless:true`（纯缩略热图/柱图）或 `font_size:6.0~7.2` + 稀疏 `xticks`（最多 4~5 个），并严格保证 `y + h` 留足内边距绝不冲出父框。\n"
-            "  - 对流程框架/架构图/卡片/概念图/手绘决策树：逐一还原每一个节点文字、子图微件、连接方向、特殊图形与排版对齐，确保文字绝不截断、绝不重叠、绝不压线。\n"
+            "  - 对流程框架/架构图/卡片/概念图/手绘决策树：逐一还原每一个节点文字、子图微件、连接方向、特殊图形与排版对齐，确保文字绝不截断、绝不重叠、绝不压线；**长图例与长标签 `add_text` 必须留足 +25% 宽度余量且右缘缩进在图表边框内侧 >=10px（绝不跨框截字），纵排图例每行 `h` 必须小于行距至少 3px 以防相邻行盒重叠**。\n"
             f"步骤 3（软件内实景渲染与并排视觉自查——强制执行）：执行渲染与并排对比命令：\n"
             f"  python \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n"
             "  立刻用读图工具打开返回的 `comparePath`（左：目标参考图，右：SciFigureStudio 实渲图），以**出版级审稿人零容忍眼光**逐块做像素级目视比对（**严禁把 2D 脚本指标 `overlaps=0 / oob=0` 当作达标证明！**）：\n"
@@ -140,6 +141,23 @@ def build_search_expansion_prompt(topic: str, journal_hint: str = "", fig_type_h
         "- `journal_filters`：1~3 个标准英文期刊全称或缩写（若用户提到 Nature/Science/Cell 子刊，优先包含对应开放获取高频姊妹刊如 Nature Communications, Science Advances, Cell Reports, npj 等以保证能拿到公开 OA 原图）；\n"
         "- `figure_keywords`：4~8 个用于匹配论文 `<fig>` 图题与正文的视觉结构英文关键词；\n"
         "- `commons_queries`：1~2 条适合 Wikimedia Commons 检索开放矢量/科研示意图的英文词。\n\n"
+        f"目标主题：{topic}\n"
+        f"期刊提示：{journal_hint or '自动推断'}\n"
+        f"图示类型提示：{fig_type_hint or '自动推断'}"
+    )
+
+
+def build_web_search_fallback_prompt(topic: str, journal_hint: str = "", fig_type_hint: str = "") -> str:
+    """Built-in Channel-2 fallback prompt invoking Antigravity web search for non-OA / elusive figures."""
+    return (
+        f"你是 SciFigureStudio（内置双通道搜索提示词 {PROMPT_VERSION}）科研原图联网检索助手。\n"
+        "主通道 Open Access 接口命中不足，请使用你的联网搜索能力，为下列科研配图主题寻找 2~4 篇真实公开发表的对应顶刊/基金/学术参考论文及其可公开访问的配图来源。\n"
+        "严格仅输出一个 JSON 对象，不要包含 Markdown 代码块或多余文字：\n"
+        '{"candidates":[{"title":"论文标题","journal":"期刊或来源名","year":"年份","doi":"10.xxxx/...","pmcid":"PMCxxxxxxx或空","pageUrl":"论文或图件页面URL","imageUrl":"直接图片URL(若有，否则留空)","license":"CC-BY/OA/Reference","figureLabel":"Fig. 1","caption":"图注摘要"}]}\n'
+        "要求：\n"
+        "1. 优先返回带 `pmcid`（如 PMC10499318）或 Wikimedia Commons / Nature Communications / Science Advances / npj / Cell Reports / PLOS / eLife 等可直链拉取高分辨率原图的真实公开论文；\n"
+        "2. 严禁编造 DOI、PMCID 或 URL，所有字段必须来自真实检索结果；\n"
+        "3. 优先匹配目标视觉结构（如 Sankey flow、3D stacked chip、mirrored comparison、decision tree、four-quadrant matrix、optical cross-section、circular chord、cell cross-section、metro roadmap）。\n\n"
         f"目标主题：{topic}\n"
         f"期刊提示：{journal_hint or '自动推断'}\n"
         f"图示类型提示：{fig_type_hint or '自动推断'}"

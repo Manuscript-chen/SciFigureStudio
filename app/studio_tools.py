@@ -145,6 +145,8 @@ def main() -> int:
     p_sr.add_argument("--max-results", type=int, default=6)
     p_sr.add_argument("--no-download", action="store_true")
     p_sr.add_argument("--no-ai-expand", action="store_true")
+    p_sr.add_argument("--no-web-fallback", action="store_true")
+    p_sr.add_argument("--channel", default="auto", choices=["auto", "oa", "web"])
 
     p_nf = sub.add_parser("new-figure", help="Create a new blank canvas figure inside SciFigureStudio")
     p_nf.add_argument("--name", default="新建科研画布")
@@ -172,6 +174,7 @@ def main() -> int:
             "bbox": args.bbox, "style": args.style,
             "journal": args.journal, "figType": args.fig_type,
             "maxResults": args.max_results, "download": not args.no_download, "useAiExpand": not args.no_ai_expand,
+            "useWebFallback": not args.no_web_fallback, "channel": args.channel,
         }
         if args.zoom is not None:
             payload_s["zoom"] = args.zoom

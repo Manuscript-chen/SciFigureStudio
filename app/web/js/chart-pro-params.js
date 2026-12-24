@@ -2,7 +2,7 @@
 
 import { escAttr } from "/js/state.js";
 
-const CMAP_OPTS = ["viridis", "coolwarm", "Blues_r", "plasma", "RdBu_r", "terrain"];
+const CMAP_OPTS = ["parula", "parula_r", "viridis", "coolwarm", "Blues_r", "plasma", "RdBu_r", "terrain"];
 const FIELD_MODES = [
   { v: "dem", n: "地形DEM" },
   { v: "streamlines", n: "洋流流线" },
@@ -29,10 +29,10 @@ const SCHEMA = {
     { k: "depthY", lbl: "纵深", type: "num", def: 48, min: 5, max: 260, step: 5 },
   ],
   contour_annotated: [
-    { k: "levels", lbl: "层数", type: "num", def: 12, min: 4, max: 28, step: 1 },
+    { k: "levels", lbl: "层数", type: "num", def: 12, min: 4, max: 90, step: 2 },
     { k: "filled", lbl: "填色", type: "chk", def: true },
     { k: "colorbar", lbl: "色条", type: "chk", def: true },
-    { k: "cmap", lbl: "色阶", type: "pills", def: "viridis", opts: CMAP_OPTS },
+    { k: "cmap", lbl: "色阶", type: "pills", def: "parula", opts: CMAP_OPTS },
   ],
   scatter_field_2d: [
     { k: "markerSize", lbl: "点径", type: "num", def: 18, min: 4, max: 60, step: 2 },
@@ -53,6 +53,7 @@ const SCHEMA = {
   grid_map: [
     { k: "colorbar", lbl: "色条", type: "chk", def: true },
     { k: "cellNumbers", lbl: "格内数", type: "chk", def: true },
+    { k: "basemapBlend", lbl: "底图融合", type: "pills", def: "multiply", opts: ["multiply", "alpha"] },
     { k: "cmap", lbl: "色阶", type: "pills", def: "coolwarm", opts: CMAP_OPTS },
   ],
   field_panel: [

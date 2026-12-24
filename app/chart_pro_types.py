@@ -18,6 +18,7 @@ from chart_pro_sci import (
     draw_contour_annotated,
     draw_scatter_field_2d,
     draw_surface3d_custom,
+    ensure_sci_colormaps,
 )
 
 LOGGER = logging.getLogger("scifigure.chart_pro")
@@ -421,15 +422,41 @@ def _draw_grid_map(fig: Any, headers: List[str], rows: List[List[str]], colors: 
     ylim = spec.get("ylim") or [0.0, float(nr)]
     ext = [float(xlim[0]), float(xlim[1]), float(ylim[0]), float(ylim[1])]
     bm_arr = _load_verified_basemap(spec.get("basemapPath"))
-    if bm_arr is not None:
-        ax.imshow(bm_arr, origin="upper", aspect="auto", extent=ext, alpha=float(spec.get("basemapAlpha", 1.0)), zorder=0.5)
     cmap_obj = cm.get_cmap(str(spec.get("cmap") or cmap_name or "coolwarm")).copy()
     cmap_obj.set_bad(color=str(spec.get("badColor", "#ffffff")), alpha=float(spec.get("badAlpha", 1.0)))
-    im = ax.imshow(
-        np.ma.masked_invalid(mat), cmap=cmap_obj, origin="upper", aspect="auto",
-        extent=ext,
-        vmin=spec.get("vmin"), vmax=spec.get("vmax"), alpha=float(spec.get("alpha", 0.58 if bm_arr is not None else 0.88)), zorder=1,
-    )
+    blend_mode = str(spec.get("basemapBlend", "multiply" if bm_arr is not None else "alpha")).lower()
+    if bm_arr is not None and blend_mode == "multiply":
+        from matplotlib.colors import Normalize
+        bh, bw = bm_arr.shape[:2]
+        vmin_v = float(spec["vmin"]) if spec.get("vmin") is not None else float(np.nanmin(mat))
+        vmax_v = float(spec["vmax"]) if spec.get("vmax") is not None else float(np.nanmax(mat))
+        norm = Normalize(vmin=vmin_v, vmax=max(vmax_v, vmin_v + 1e-6))
+        rgba_grid = cmap_obj(norm(np.ma.masked_invalid(mat)))
+        # Upsample cell colors cleanly via nearest-neighbor to basemap pixel grid and multiply by contrasty street luminance
+        iy = np.clip((np.arange(bh) * nr) // max(bh, 1), 0, nr - 1)
+        ix = np.clip((np.arange(bw) * nc) // max(bw, 1), 0, nc - 1)
+        heat_rgb = rgba_grid[iy[:, None], ix[None, :], :3]
+        bm_rgb = bm_arr[:, :, :3].astype(float) / 255.0
+        bm_lum = 0.299 * bm_rgb[:, :, 0] + 0.587 * bm_rgb[:, :, 1] + 0.114 * bm_rgb[:, :, 2]
+        bm_str = float(spec.get("basemapContrast", 1.45))
+        # Preserve crisp white streets (near 1.0) while deepening map blocks into saturated slate tones
+        shade = np.clip(0.84 + (bm_lum - 0.86) * bm_str, 0.42, 1.12)
+        blended = np.clip(heat_rgb * shade[:, :, None], 0.0, 1.0)
+        road_hi = np.clip((bm_lum - 0.945) / 0.055, 0.0, 1.0) * float(spec.get("roadHighlight", 0.34))
+        blended = np.clip(blended * (1.0 - road_hi[:, :, None]) + road_hi[:, :, None], 0.0, 1.0)
+        # Keep NaN cells displaying the clean basemap/badColor
+        valid_mask = ~np.isnan(mat[iy[:, None], ix[None, :]])
+        out_rgb = np.where(valid_mask[:, :, None], blended, bm_rgb)
+        ax.imshow(out_rgb, origin="upper", aspect="auto", extent=ext, zorder=1)
+        im = cm.ScalarMappable(norm=norm, cmap=cmap_obj)
+    else:
+        if bm_arr is not None:
+            ax.imshow(bm_arr, origin="upper", aspect="auto", extent=ext, alpha=float(spec.get("basemapAlpha", 1.0)), zorder=0.5)
+        im = ax.imshow(
+            np.ma.masked_invalid(mat), cmap=cmap_obj, origin="upper", aspect="auto",
+            extent=ext,
+            vmin=spec.get("vmin"), vmax=spec.get("vmax"), alpha=float(spec.get("alpha", 0.68 if bm_arr is not None else 0.88)), zorder=1,
+        )
     # Optional fine synthetic urban street network backdrop (only if no real basemap provided)
     if spec.get("streetGrid", False) and bm_arr is None:
         rng = np.random.default_rng(int(spec.get("seed", 42)))
@@ -451,14 +478,16 @@ def _draw_grid_map(fig: Any, headers: List[str], rows: List[List[str]], colors: 
     if spec.get("cellNumbers", False):
         xs_c = np.linspace(float(xlim[0]), float(xlim[1]), nc, endpoint=False) + (float(xlim[1]) - float(xlim[0])) / (2 * nc)
         ys_c = np.linspace(float(ylim[1]), float(ylim[0]), nr, endpoint=False) - (float(ylim[1]) - float(ylim[0])) / (2 * nr)
-        nfs = float(spec.get("cellFontSize", 4.3))
+        nfs = float(spec.get("cellFontSize", 3.1))
         cell_fmt = str(spec.get("cellFmt", "{:.0f}"))
+        cell_col = str(spec.get("cellTextColor") or spec.get("cellColor") or "#1e293b")
+        cell_alpha = float(spec.get("cellAlpha", 0.56))
         for r_i in range(nr):
             for c_i in range(nc):
                 val = mat[r_i, c_i]
                 if math.isnan(val):
                     continue
-                ax.text(xs_c[c_i], ys_c[r_i], cell_fmt.format(val), ha="center", va="center", fontsize=nfs, color=spec.get("cellTextColor", "#334155"), alpha=0.84, zorder=3)
+                ax.text(xs_c[c_i], ys_c[r_i], cell_fmt.format(val), ha="center", va="center", fontsize=nfs, color=cell_col, alpha=cell_alpha, zorder=3)
     # Optional route polylines
     for rt in spec.get("routes") or []:
         pts = rt.get("points") or []
@@ -727,6 +756,7 @@ def render_pro_chart_into_figure(
     opts: Dict[str, Any],
 ) -> None:
     """Dispatch declarative pro publication chart types onto matplotlib Figure."""
+    ensure_sci_colormaps()
     spec = opts.get("styleSpec") if isinstance(opts.get("styleSpec"), dict) else {}
     if chart_type == "bar3d":
         _draw_bar3d(fig, headers, rows, colors, cmap_name, spec, opts)
