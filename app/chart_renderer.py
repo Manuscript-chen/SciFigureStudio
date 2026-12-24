@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 
 from chart_advanced import ADVANCED_CHART_TYPES, apply_advanced_layout, render_advanced_into_figure
+from chart_pro_types import PRO_CHART_TYPES, render_pro_chart_into_figure
 
 LOGGER = logging.getLogger("scifigure.chart")
 _CHART_LOCK = threading.Lock()
@@ -42,7 +43,7 @@ CMAPS: Dict[str, str] = {
 VALID_CHART_TYPES = {
     "scatter", "bar_err", "line_band", "box_jitter", "violin", "heatmap", "radar",
     "roc", "hist_kde", "waveform", "pie", "hbar", "area", "bubble", "waterfall", "funnel",
-} | ADVANCED_CHART_TYPES
+} | ADVANCED_CHART_TYPES | PRO_CHART_TYPES
 
 _ERR_KEYS = ("sd", "err", "std", "ci", "sem", "误差", "标准差", "置信", "波动")
 _THR_KEYS = ("thr", "threshold", "limit", "门限", "阈值")
@@ -713,31 +714,29 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": False, "code": "ERR_CHART_DATA", "error": f"Unsupported chart type: {chart_type}"}
 
     palette_id = str(spec.get("palette") or "npg").strip().lower()
-    colors = PALETTES.get(palette_id, PALETTES["npg"])
+    custom_cols = [str(c) for c in (spec.get("customColors") or []) if isinstance(c, str) and c.startswith("#")]
+    colors = custom_cols if custom_cols else PALETTES.get(palette_id, PALETTES["npg"])
     cmap_name = CMAPS.get(palette_id, "viridis")
-    title = str(spec.get("title") or "").strip()[:80]
-    xlabel = str(spec.get("xlabel") or "").strip()[:48]
-    ylabel = str(spec.get("ylabel") or "").strip()[:48]
-    width_px = max(180.0, min(640.0, float(spec.get("width") or 300.0)))
-    height_px = max(130.0, min(480.0, float(spec.get("height") or 210.0)))
-    font_size = max(7.5, min(14.0, float(spec.get("fontSize") or 9.5)))
-    clean_spines = bool(spec.get("cleanSpines", True))
-    show_grid = bool(spec.get("showGrid", True))
-    show_legend = bool(spec.get("showLegend", True))
-    show_sig = bool(spec.get("showSig", True))
-    transparent = bool(spec.get("transparent", False))
-
+    title = str(spec.get("title") or "").strip()[:120]
+    xlabel = str(spec.get("xlabel") or "").strip()[:64]
+    ylabel = str(spec.get("ylabel") or "").strip()[:64]
+    width_px = max(140.0, min(1200.0, float(spec.get("width") or 300.0)))
+    height_px = max(110.0, min(900.0, float(spec.get("height") or 210.0)))
+    font_size = max(6.5, min(16.0, float(spec.get("fontSize") or 9.5)))
+    clean_spines, show_grid = bool(spec.get("cleanSpines", True)), bool(spec.get("showGrid", True))
+    show_legend, show_sig, transparent = bool(spec.get("showLegend", True)), bool(spec.get("showSig", True)), bool(spec.get("transparent", False))
     try:
-        headers, rows = _parse_rows(str(spec.get("csvData") or ""))
+        headers, rows = _parse_rows(str(spec.get("csvData") or "")) if str(spec.get("csvData") or "").strip() else (["x", "y"], [["0", "0"], ["1", "1"]])
     except (ValueError, csv.Error) as exc:
         return {"ok": False, "code": "ERR_CHART_DATA", "error": str(exc)}
-
     opts = {
-        "fontSize": font_size,
-        "showLegend": show_legend,
-        "showSig": show_sig,
+        "fontSize": font_size, "fontFamily": str(spec.get("fontFamily") or "").strip(),
+        "showLegend": show_legend, "showSig": show_sig,
         "variant": str(spec.get("variant") or "classic").strip().lower(),
         "borderless": bool(spec.get("borderless", False)),
+        "styleSpec": spec.get("styleSpec") if isinstance(spec.get("styleSpec"), dict) else {},
+        "title": title, "xlabel": xlabel, "ylabel": ylabel,
+        "cleanSpines": clean_spines, "showGrid": show_grid, "transparent": transparent,
     }
 
     try:
@@ -762,7 +761,9 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
             plot_warnings: List[str] = []
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                if chart_type in ADVANCED_CHART_TYPES:
+                if chart_type in PRO_CHART_TYPES:
+                    render_pro_chart_into_figure(fig, chart_type, headers, rows, colors, cmap_name, opts)
+                elif chart_type in ADVANCED_CHART_TYPES:
                     adv_opts = {
                         **opts, "title": title, "xlabel": xlabel, "ylabel": ylabel,
                         "cleanSpines": clean_spines, "showGrid": show_grid, "transparent": transparent,

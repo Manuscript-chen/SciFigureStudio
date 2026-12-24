@@ -1,0 +1,177 @@
+"""In-app AI reference attachment, per-figure job state tracking, and search/render orchestration."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import logging
+import pathlib
+import re
+import shutil
+import threading
+import time
+import uuid
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from ai_search import run_builtin_ai_search
+from scene_renderer import render_live_figure
+from storage_guard import validate_safe_path
+
+LOGGER = logging.getLogger("scifigure.ai_runtime")
+ALLOWED_REF_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+
+
+class ReferenceRegistry:
+    """Tracks attached reference images per figure and records their SHA-256 hashes for anti-cheat."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._by_fig: Dict[str, str] = {}
+        self._blocked_hashes: Set[str] = set()
+
+    def attach_from_path(self, project_dir: pathlib.Path, fig_id: str, raw_path: str) -> Dict[str, Any]:
+        ok_p, code_p, resolved = validate_safe_path(
+            raw_path, must_exist=True, expect_dir=False, allow_extensions=ALLOWED_REF_EXTS
+        )
+        if not ok_p or resolved is None:
+            return {"ok": False, "code": code_p, "error": f"Invalid or blocked reference image: {raw_path}"}
+        data = resolved.read_bytes()
+        return self._save_attached(project_dir, fig_id, resolved.name, data)
+
+    def attach_from_base64(self, project_dir: pathlib.Path, fig_id: str, file_name: str, b64_data: str) -> Dict[str, Any]:
+        try:
+            raw = base64.b64decode(b64_data.split(",", 1)[-1]) if b64_data else b""
+        except (ValueError, TypeError):
+            return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Reference image base64 decode failed."}
+        if not raw or len(raw) > 20 * 1024 * 1024:
+            return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Reference image empty or exceeds 20MB."}
+        safe_name = pathlib.Path(file_name or "reference.png").name
+        if pathlib.Path(safe_name).suffix.lower() not in ALLOWED_REF_EXTS:
+            safe_name = f"{pathlib.Path(safe_name).stem}.png"
+        return self._save_attached(project_dir, fig_id, safe_name, raw)
+
+    def _save_attached(self, project_dir: pathlib.Path, fig_id: str, orig_name: str, data: bytes) -> Dict[str, Any]:
+        digest = hashlib.sha256(data).hexdigest()
+        ref_dir = project_dir / "drafts" / "ref_attachments"
+        ref_dir.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^a-zA-Z0-9_\-.]", "_", orig_name)[:64] or "ref.png"
+        dest = ref_dir / f"{fig_id}_{digest[:8]}_{safe}"
+        if not dest.exists():
+            dest.write_bytes(data)
+        with self._lock:
+            self._by_fig[fig_id] = str(dest)
+            self._blocked_hashes.add(digest)
+        return {"ok": True, "figId": fig_id, "refImagePath": str(dest), "sha256": digest, "name": orig_name}
+
+    def get_ref(self, fig_id: str) -> str:
+        with self._lock:
+            return self._by_fig.get(fig_id, "")
+
+    def clear_ref(self, fig_id: str) -> None:
+        with self._lock:
+            self._by_fig.pop(fig_id, None)
+
+    def blocked_hashes(self) -> Set[str]:
+        with self._lock:
+            return set(self._blocked_hashes)
+
+
+class AIJobTracker:
+    """Tracks active/completed in-app AI runs so both SSE UI and callers can inspect exact status."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._jobs: Dict[str, Dict[str, Any]] = {}
+
+    def start(self, fig_id: str, instruction: str, ref_path: str) -> str:
+        run_id = f"run_{uuid.uuid4().hex[:8]}"
+        with self._lock:
+            self._jobs[run_id] = {
+                "runId": run_id, "figId": fig_id, "running": True, "ok": None,
+                "cancelled": False, "startedAt": time.time(), "endedAt": None,
+                "stage": "启动内置 AI 共绘...", "reply": "", "exitCode": None,
+                "refImagePath": ref_path, "instruction": instruction[:160],
+            }
+            if len(self._jobs) > 80:
+                oldest = sorted(self._jobs.values(), key=lambda j: j["startedAt"])[:20]
+                for item in oldest:
+                    self._jobs.pop(item["runId"], None)
+        return run_id
+
+    def update_stage(self, run_id: str, stage: str) -> None:
+        with self._lock:
+            if run_id in self._jobs:
+                self._jobs[run_id]["stage"] = stage
+
+    def finish(self, run_id: str, *, ok: bool, cancelled: bool, reply: str, exit_code: int) -> None:
+        with self._lock:
+            if run_id in self._jobs:
+                j = self._jobs[run_id]
+                j["running"] = False
+                j["ok"] = ok
+                j["cancelled"] = cancelled
+                j["reply"] = reply
+                j["exitCode"] = exit_code
+                j["endedAt"] = time.time()
+
+    def get(self, run_id: str = "") -> Dict[str, Any]:
+        with self._lock:
+            if run_id and run_id in self._jobs:
+                return dict(self._jobs[run_id])
+            active = [j for j in self._jobs.values() if j["running"]]
+            latest = max(self._jobs.values(), key=lambda j: j["startedAt"]) if self._jobs else None
+            return {
+                "ok": True,
+                "activeCount": len(active),
+                "active": active,
+                "latest": dict(latest) if latest else None,
+            }
+
+
+def handle_render_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    fid = str(body.get("figId") or rt.active_fig_id)
+    out_raw = str(body.get("outPath") or "").strip()
+    cmp_raw = str(body.get("compareRef") or "").strip() or rt.refs.get_ref(fid)
+    cmp_out_raw = str(body.get("compareOut") or "").strip()
+    scale = float(body.get("scale", 2.0) or 2.0)
+
+    out_p = None
+    if out_raw:
+        ok_o, code_o, rp = validate_safe_path(out_raw, must_exist=False)
+        if not ok_o or rp is None:
+            return 400, {"ok": False, "code": code_o, "error": f"Blocked outPath: {out_raw}"}
+        out_p = rp
+
+    cmp_p = None
+    if cmp_raw:
+        ok_c, code_c, rp = validate_safe_path(cmp_raw, must_exist=True, expect_dir=False)
+        if ok_c and rp is not None:
+            cmp_p = rp
+
+    cmp_out_p = None
+    if cmp_out_raw:
+        ok_co, code_co, rp = validate_safe_path(cmp_out_raw, must_exist=False)
+        if ok_co and rp is not None:
+            cmp_out_p = rp
+
+    res = render_live_figure(
+        f"http://127.0.0.1:{rt.port}", rt.store, fid,
+        out_png=out_p, compare_ref=cmp_p, compare_out=cmp_out_p, scale=scale,
+    )
+    return (200 if res.get("ok") else 500), res
+
+
+def handle_search_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    query = str(body.get("query") or "").strip()
+    if not query:
+        return 400, {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Missing search query."}
+    res = run_builtin_ai_search(
+        rt.store.project_dir,
+        query,
+        journal_hint=str(body.get("journal") or ""),
+        fig_type_hint=str(body.get("figType") or ""),
+        max_results=max(1, min(12, int(body.get("maxResults") or 6))),
+        download=bool(body.get("download", True)),
+        use_ai_expand=bool(body.get("useAiExpand", True)),
+        agy_bin=rt.agy_bin,
+    )
+    return (200 if res.get("ok") else 500), res

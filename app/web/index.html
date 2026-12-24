@@ -264,13 +264,22 @@
       </div>
     </div>
 
-    <!-- Instant 0.1s Local Quick Fixes -->
+    <!-- Instant 0.1s Local Quick Fixes + Built-in Academic Reference Search -->
     <div class="ai-quick-strip">
       <button type="button" class="btn-sm btn-xs" data-qaction="fix_overlap">散开重叠</button>
       <button type="button" class="btn-sm btn-xs" data-qaction="fix_align">对齐选中</button>
       <button type="button" class="btn-sm btn-xs" data-qaction="fix_halo">挡线白底</button>
       <button type="button" class="btn-sm btn-xs" data-qaction="fix_punct">修标点</button>
-      <button type="button" class="btn-sm btn-xs ai" id="btnChatPickRegion">圈选画布区域</button>
+      <button type="button" class="btn-sm btn-xs ai" id="btnChatPickRegion">圈选区域</button>
+      <button type="button" class="btn-sm btn-xs ai" id="btnToggleAiSearch">AI 搜原图</button>
+    </div>
+
+    <div class="ai-search-panel is-hidden" id="aiSearchPanel">
+      <div class="row" style="gap:6px;">
+        <input type="search" class="in-text" id="aiSearchQueryInp" placeholder="输入主题/期刊（如 Nature Energy 桑基）..." style="flex:1;" />
+        <button type="button" class="btn-sm btn-xs ai" id="btnRunAiSearch">搜原图</button>
+      </div>
+      <div class="ai-search-results" id="aiSearchResults"></div>
     </div>
 
     <div class="ai-chat-feed" id="aiChatFeed"></div>
@@ -278,7 +287,11 @@
     <div class="ai-composer">
       <div class="ai-target-row">
         <span class="ai-target-pill" id="aiTargetHint">当前作用范围：整图</span>
-        <button type="button" class="btn-sm btn-xs" id="btnCopyExtAi">复制 MCP 指令</button>
+        <span class="ai-target-pill is-hidden" id="aiRefPill"></span>
+        <button type="button" class="btn-sm btn-xs is-hidden" id="btnClearAiRef">移除参考图</button>
+        <input type="file" id="aiRefFileInp" accept=".png,.jpg,.jpeg,.webp" class="is-hidden" />
+        <button type="button" class="btn-sm btn-xs" id="btnAttachAiRef">参考图</button>
+        <button type="button" class="btn-sm btn-xs" id="btnCopyExtAi">复制 MCP</button>
       </div>
       <div class="ai-prog-pill is-hidden" id="aiProgressPill">正在分析画布...</div>
       <textarea class="in-area ai-textarea" id="aiPromptInput" placeholder="直接描述想修改的排版、配色或元素替换..."></textarea>

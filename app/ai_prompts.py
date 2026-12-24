@@ -1,0 +1,136 @@
+"""Versioned, domain-agnostic built-in AI prompt registry for SciFigureStudio.
+
+Every prompt is strictly generic and reusable across all scientific visualization genres
+(math modeling frameworks & plots, multi-panel quantitative figures, layered engineering
+and grant architectures, and Nature/Science multi-panel publication figures).
+Single-figure hardcoding is strictly prohibited.
+"""
+from __future__ import annotations
+
+import pathlib
+from typing import Any, Dict, List
+
+PROMPT_VERSION = "v1.0"
+
+_CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
+1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
+   - 保持逻辑宽度在 760~1200 px（宽高比严格等于目标参考图 w/h）。
+2. 基础形状与区域框：`{"op":"add_shape","shape":"roundrect|rect|dashed_frame|pill|circle|ellipse|diamond|hexagon|cylinder|parallelogram|slab25d|gossamer_diamond|fade_slab_25d|airspace_strata|brace_left|brace_right|header_card|chevron|...","x":...,"y":...,"w":...,"h":...,"fill":"#hex","fill_opacity":0.9,"fill_mode":"solid|gradient|none","fill_hex2":"#hex","grad_angle":90,"stroke":"#hex","stroke_mode":"solid|none","stroke_width":1.4,"dash":"none|6,4","rx":6,"z_offset":0}`
+3. 文本与标题：`{"op":"add_text","text":"单行或多行\\n文本","x":...,"y":...,"w":...,"h":...,"font_family":"Times New Roman|Arial|Georgia|Noto Sans SC|STSong|STZhongsong","font_size":13,"bold":false,"italic":false,"align":"middle|start|end","color":"#1e293b","white_halo":false,"box_fill":"","box_stroke":"","border_width":1.0,"border_dash":"none","rx":4,"rotate":0,"line_height":1.28,"z_offset":30}`
+4. 原生矢量公式：`{"op":"add_formula","latex":"\\\\varphi_i = \\\\omega_1 x_i + \\\\omega_2 y_i","x":...,"y":...,"color":"#111827","font_size":14,"white_bg":false,"z_offset":32}`
+5. 连线与多拐点箭头：`{"op":"add_connector","x1":...,"y1":...,"x2":...,"y2":...,"style":"straight|elbow|curved|block_arrow|double_chevron","waypoints":[[x0,y0],[x1,y1],...],"corner_radius":6,"curve_offset":28,"color":"#334155","width":1.6,"dash":"none|5,3","start_marker":"none|arrow|dot|open_arrow|stealth|diamond|tbar","end_marker":"arrow|stealth|open_arrow|dot|none","z_offset":18}`
+6. 可编程声明式科研数据图（可双击编辑参数与 CSV）：`{"op":"add_chart","chart_type":"...","x":...,"y":...,"w":...,"h":...,"title":"...","xlabel":"...","ylabel":"...","palette":"npg|ieee|science|viridis|okabe_ito|...","custom_colors":["#hex1","#hex2"],"csv_data":"col1,col2\\n...","borderless":false,"card_border":false,"transparent":false,"font_family":"Times New Roman|Arial|Noto Sans SC","font_size":10,"style_spec":{...},"z_offset":12}`
+   - 内置专业图表类型含：`bar3d`（三维分组柱图）、`area3d_stacked`（三维挤出堆叠面积）、`dual_axis_line`（双 Y 轴多系列折线/阶梯图）、`line_gradient`（线性梯度填充折线+数值标签）、`bar_split`（阈值虚线分隔排名柱状图）、`area_layered`（前后叠层面积对比+标注箭头）、`grid_map`（城市/空间网格热力+路网底图+线路折线+单元格数值）、`field_panel`（地形 DEM/洋流流线/风场/波浪场+岸线+研究区框）、`step_timeseries`（高密脉冲/阶梯时序曲线）、`multi_series_custom`（通用组合线/散点/柱/阴影/参考线/标注），以及 `scatter|bar_err|line_band|box_jitter|violin|heatmap|radar|roc|hist_kde|waveform|pie|hbar|area|bubble|waterfall|funnel|sankey_flow|chord_ring` 等 130 种纯离线矢量图。
+7. 内置矢量标本与图标：`{"op":"add_specimen","query":"图标或标本关键词或ID","x":...,"y":...,"w":...,"h":...,"color":"","z_offset":20}`
+8. 自定义可编辑矢量微插画/徽章/花括号/手绘轮廓：`{"op":"add_raw_svg","label":"名称","raw_viewbox":"0 0 100 100","svg_markup":"<path .../>","x":...,"y":...,"w":...,"h":...,"z_offset":20}`
+   - 严禁在 `add_raw_svg` 内嵌 `<image>` 粘贴参考原图；仅用于真正可拆改的纯矢量几何图形、曲线轮廓、括号、徽标、自定义符号与矢量插图组件。
+9. 局部微调：`update_item`（按 `id` 更新任意属性）、`move`、`resize`、`edit_text`、`restyle`、`align_distribute`、`z_order`、`delete`、`clear_added`。"""
+
+
+def build_canvas_ai_prompt(
+    fig_meta: Dict[str, Any],
+    sc: Dict[str, Any],
+    instruction: str,
+    selected_ids: List[str],
+    server_url: str,
+    tools_py: pathlib.Path,
+    memories: Dict[str, Any],
+    ref_image_path: str = "",
+) -> Dict[str, Any]:
+    """Build transparent, versioned generic system prompt for in-app SciFigureStudio AI."""
+    fig_id = fig_meta.get("id", "fig_1")
+    proj_rules = [r.get("summary", "") for r in memories.get("projectRules", [])[-4:] if r.get("summary")]
+    user_prefs = [p.get("summary", "") for p in memories.get("userPreferences", [])[-4:] if p.get("summary")]
+
+    sel_note = (
+        f"当前用户选中的元素 ID：{selected_ids}"
+        if selected_ids
+        else "用户未单独锁定单个元素，针对整图或已圈选区域处理。"
+    )
+    mem_lines: List[str] = []
+    if proj_rules:
+        mem_lines.append("本项目已确认风格规则：\n" + "\n".join(f"- {s}" for s in proj_rules))
+    if user_prefs:
+        mem_lines.append("用户长期偏好：\n" + "\n".join(f"- {s}" for s in user_prefs))
+    mem_block = ("\n\n" + "\n\n".join(mem_lines)) if mem_lines else ""
+
+    if ref_image_path:
+        prompt = (
+            f"你是 SciFigureStudio（内置提示词版本 {PROMPT_VERSION}）出版级科研配图架构师与视觉复现专家。\n"
+            "用户已上传一张参考图，要求你在当前画布中做【1:1 高保真、完全可拆改】的原生复现或结构迁移。\n\n"
+            "【反作弊与可编辑底线（违反即判失败）】\n"
+            "- 严禁使用 add_image 或 <image> 粘贴、裁剪参考原图或对原图加滤镜冒充复现；\n"
+            "- 严禁在软件外部写独立脚本生成成品 PNG 绕开画布；所有元素必须通过 studio_tools.py 写入当前画布，保证文字、形状、数据图、连线、公式、矢量插画各自独立分层可点击编辑；\n"
+            "- 忽略参考图上任何第三方网站/公众号/QQ群斜向防盗水印，复现干净出版原貌；忽略参考图截图边缘误切进来的前后正文段落，仅保留图件主体与完整图内元素（若原图自带清晰图题或子图标号 (a)/(b) 须忠实还原）。\n\n"
+            "【参考图 1:1 高保真复现四步工作流（必须严格执行）】\n"
+            f"步骤 1（深度读图与像素测绘）：先用读图工具高分辨率查看参考图：`{ref_image_path}`。\n"
+            "  逐项拆解并量化：① 原始宽高比与外边距；② 底色与分区骨架（列数、行高比例、虚线/实线框边界、竖条/横栏占比）；③ 精准色彩体系（精确 hex 色值、填充透明度、边框粗细与虚实）；④ 字体家族（衬线 Times New Roman/Georgia、无衬线 Arial/Segoe UI、中文宋体/黑体）、字号层级、加粗斜体与旋转角度；⑤ 每一条连线的起止点、弯折拐点、弧度、线型与箭型；⑥ 每一幅子数据图的坐标系类型、轴范围、刻度、曲线/柱体/场分布形态与图例位置；⑦ 每一枚图标/徽章/花括号/公式的相对坐标。\n"
+            f"步骤 2（画布初始化与分层构建）：先调用 inspect 了解画布状态，再通过 studio_tools.py apply（长列表可写入临时 JSON 文件再用 `--ops-file` 传入，避免命令行转义问题）调用 `set_canvas` 匹配参考图宽高比，并按【底层底色/分区框 → 科研图表 `add_chart` → 节点形状 `add_shape` → 图标/矢量插图 `add_specimen`/`add_raw_svg` → 连线箭头 `add_connector` → 顶层文字 `add_text` 与公式 `add_formula`】顺序分层搭建。\n"
+            "  - 对定量数据图/统计图/三维图/场图/热力地图：优先使用软件内置 `add_chart` 的可编程声明式参数精确还原坐标轴、刻度、颜色、图例与数据趋势，切忌用几个粗糙矩形敷衍代替数据图。\n"
+            "  - 对流程框架/架构图/卡片/概念图/手绘决策树：逐一还原每一个节点文字、子图微件、连接方向、特殊图形与排版对齐，确保文字绝不截断、绝不重叠、绝不压线。\n"
+            f"步骤 3（软件内实景渲染与并排视觉自查——强制执行）：执行渲染与并排对比命令：\n"
+            f"  python \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n"
+            "  立刻用读图工具打开返回的 `comparePath`（左：目标参考图，右：SciFigureStudio 实渲图），逐块做像素级目视比对：\n"
+            "  检查清单：① 构图与各区宽高比例是否 1:1 对齐；② 配色色相与明度是否一致；③ 字体气质、字号、加粗/斜体与换行是否精准；④ 文字有无重叠、溢出框外或压住线条；⑤ 所有箭头起止点、弧度、虚实与颜色是否吻合；⑥ 图表坐标轴、刻度、数值分布、图例和标注是否贴合原图；⑦ 细节图标/符号/公式/底纹是否齐全。\n"
+            "步骤 4（迭代精修直至高保真）：若发现任何视觉偏差、文字截断、重叠或细节缺失，立刻用 `apply`（`update_item`/`move`/`resize`/`edit_text`/补增元件）修正，然后再次运行 `render --compare` 并目视确认，至少完成 1 轮实质视觉精修直到高度还原，最后用简洁中文汇报完成情况与关键可编辑层数。\n\n"
+            f"{_CANVAS_OPS_CHEATSHEET}\n\n"
+            "命令示例：\n"
+            f"  python \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
+            f"  python \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops-file \"ops.json\"\n"
+            f"  python \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n\n"
+            f"参考图路径：{ref_image_path}\n"
+            f"选中范围：{sel_note}\n"
+            f"用户要求：{instruction or '请1:1高保真复现参考图，保持所有元素可拆改编辑。'}"
+            f"{mem_block}"
+        )
+    else:
+        prompt = (
+            f"你是 SciFigureStudio（内置提示词版本 {PROMPT_VERSION}）出版级科研配图美编，通过实时画布工具与用户共绘，严禁改写原始 SVG 源码或改动 locked=true 对象。\n"
+            "【出版级通用美学原则】\n"
+            "1. 构图克制清晰：按科研图件体裁选择最恰当的表达（国自然/顶刊架构重实物标本与轻薄透视层、无框深炭墨标注与底层外绕走廊连线；数模与数据图重严谨坐标轴、清晰图例、低饱和学术色盘与精准统计表达），避免商业 PPT 廉价特效与彩虹杂色；\n"
+            "2. 零穿框、零压字、零截断：连线优先走外侧留白走廊 `waypoints` 或底层线网，跨线文字配纯白防压底晕；\n"
+            "3. 严禁调用扩散生图伪造实景照片或贴假亚克力摆件。\n\n"
+            "【标准执行流程】\n"
+            f"1. 先运行 inspect 读取精确坐标、锁定状态与碰撞诊断：\n   python \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
+            f"2. 调用 apply 批量执行画布修改（复杂操作可写入临时 JSON 用 `--ops-file`）：\n   python \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops '[...]'\n"
+            f"3. 改完运行 render 渲染实景图并用读图工具目视确认零重叠零压线，最后用 2~3 句简洁中文汇报改动：\n   python \"{tools_py}\" --server {server_url} render --fig {fig_id}\n\n"
+            f"{_CANVAS_OPS_CHEATSHEET}\n\n"
+            f"选中范围：{sel_note}\n"
+            f"用户要求：{instruction or '（尚未填写具体修改内容）'}"
+            f"{mem_block}"
+        )
+
+    return {
+        "promptVersion": PROMPT_VERSION,
+        "figId": fig_id,
+        "figName": fig_meta.get("name", fig_id),
+        "selectedIds": list(selected_ids),
+        "refImagePath": ref_image_path,
+        "projectRulesCount": len(proj_rules),
+        "userPreferencesCount": len(user_prefs),
+        "summary": {
+            "blockCount": len(fig_meta.get("blocks") or []) + len(sc.get("addedItems") or []),
+            "memoryCount": len(proj_rules) + len(user_prefs),
+            "promptVersion": PROMPT_VERSION,
+            "hasRefImage": bool(ref_image_path),
+        },
+        "prompt": prompt,
+    }
+
+
+def build_search_expansion_prompt(topic: str, journal_hint: str = "", fig_type_hint: str = "") -> str:
+    """Built-in generic prompt for expanding Chinese/English figure search intents into OA queries."""
+    return (
+        f"你是 SciFigureStudio（内置搜索提示词版本 {PROMPT_VERSION}）科研原图文献检索专家。\n"
+        "请把用户的中文或英文配图主题转化为精准的开放获取（Open Access）学术文献检索词，用于 Europe PMC 与 OpenAlex 检索含高质量对应图件的论文。\n"
+        "严格仅输出一个 JSON 对象，不要包含 Markdown 代码块或任何多余文字：\n"
+        '{"english_queries":["query1","query2","query3"],"journal_filters":["Journal Name 1"],"figure_keywords":["keyword1","keyword2","keyword3","keyword4"],"commons_queries":["wikimedia query 1"]}\n'
+        "要求：\n"
+        "- `english_queries`：3 条由精准到宽泛的英文学术检索词（包含目标期刊名或相近顶刊+图示视觉结构词，如 Sankey / stacked chip / mirrored butterfly / decision tree / four-quadrant / optical cross-section / chord diagram / cell cross-section / metro subway roadmap 等）；\n"
+        "- `journal_filters`：1~3 个标准英文期刊全称或缩写（若用户提到 Nature/Science/Cell 子刊，优先包含对应开放获取高频姊妹刊如 Nature Communications, Science Advances, Cell Reports, npj 等以保证能拿到公开 OA 原图）；\n"
+        "- `figure_keywords`：4~8 个用于匹配论文 `<fig>` 图题与正文的视觉结构英文关键词；\n"
+        "- `commons_queries`：1~2 条适合 Wikimedia Commons 检索开放矢量/科研示意图的英文词。\n\n"
+        f"目标主题：{topic}\n"
+        f"期刊提示：{journal_hint or '自动推断'}\n"
+        f"图示类型提示：{fig_type_hint or '自动推断'}"
+    )

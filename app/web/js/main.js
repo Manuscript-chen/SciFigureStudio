@@ -6,6 +6,7 @@ import {
   openLearningReviewModal, refreshAiContextPreview, registerCopilotCallbacks,
   renderAiDrawerMeta, runInAppAi, runQuickLocalFix, setAiBusyUi, toggleAiChatWide, toggleAiDrawer,
 } from "/js/ai-copilot.js";
+import { initAiRefSearch } from "/js/ai-ref-search.js";
 import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { closeChartModal, initChartModal, insertAutoSubfigBadge, isChartModalOpen, openChartModal } from "/js/chart-modal.js";
 import { closeQuickDropdown, initQuickDropdowns, isQuickDropOpen } from "/js/color-dropdown.js";
@@ -284,12 +285,17 @@ async function bootApp() {
   updateMobilePairBanner();
 
   const figs = APP.payload.figures || [];
-  APP.figId = data.activeFigId || (figs[0]?.id || "");
+  const urlFig = new URLSearchParams(window.location.search).get("fig");
+  APP.figId = (urlFig && figs.some((f) => f.id === urlFig)) ? urlFig : (data.activeFigId || (figs[0]?.id || ""));
   APP.selectedIds = [];
   renderCanvas();
   renderSidebarAll();
   renderAiDrawerMeta();
   updateHistoryButtons();
+  window.__sfsRenderApi = {
+    ready: true, figId: APP.figId, serializeCleanSvg,
+    getGeometry: () => ({ bboxMap: APP.bboxMap, overlapPairs: APP.overlapPairs, width: getCurFig()?.width, height: getCurFig()?.height }),
+  };
   requestAnimationFrame(fitViewport);
 }
 
@@ -310,6 +316,7 @@ function initUI() {
   initMathModal();
   initChartModal();
   initColorStudio();
+  initAiRefSearch();
 
   const shapeSearch = document.getElementById("shapeSearchInp");
   if (shapeSearch) {

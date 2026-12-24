@@ -269,7 +269,7 @@ export async function refreshAiContextPreview() {
   const fig = getCurFig();
   if (!fig) return;
   const inst = (document.getElementById("aiPromptInput")?.value || "").trim();
-  const r = await apiPost("/api/ai/preview", { figId: fig.id, instruction: inst, selectedIds: APP.selectedIds });
+  const r = await apiPost("/api/ai/preview", { figId: fig.id, instruction: inst, selectedIds: APP.selectedIds, refImagePath: APP.aiRefImagePath || "" });
   const pre = document.getElementById("aiContextPreview");
   const meta = document.getElementById("aiTechMeta");
   if (!r.ok) {
@@ -312,7 +312,7 @@ export async function runInAppAi() {
   appendChatMsg("user", req, { target: tgt });
   if (inp) inp.value = "";
   setAiBusyUi(true, "正在读取画布并执行修改...");
-  const r = await apiPost("/api/ai/run", { figId: APP.figId, instruction: req, selectedIds: APP.selectedIds });
+  const r = await apiPost("/api/ai/run", { figId: APP.figId, instruction: req, selectedIds: APP.selectedIds, refImagePath: APP.aiRefImagePath || "" });
   if (!r.ok) {
     setAiBusyUi(false);
     const msg = humanError(r, "启动 AI 助手失败");

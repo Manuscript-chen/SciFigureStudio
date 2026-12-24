@@ -117,8 +117,8 @@ function renderTemplateStudio() {
       <div class="tpl-card">
         <button type="button" class="tpl-card-main" data-apply-utpl="${escAttr(t.id)}">
           <div class="tpl-thumb">${t.thumbSvg || `<svg viewBox="0 0 180 110"><rect x="16" y="16" width="148" height="78" rx="6" fill="#f8fafc" stroke="#cbd5e1"/><text x="90" y="60" text-anchor="middle" font-size="11" fill="#475569">自定义模板</text></svg>`}</div>
-          <div class="tpl-card-head"><strong>${escAttr(t.name)}</strong><span class="tpl-venue-tag">自定义</span></div>
-          <span class="tpl-desc">${(t.items || []).length} 个可拆改矢量组件</span>
+          <div class="tpl-card-head"><strong>${escAttr(t.name)}</strong><span class="tpl-venue-tag">${escAttr(t.venue || "自定义")}</span></div>
+          <span class="tpl-desc">${escAttr(t.desc || `${(t.items || []).length} 个可拆改矢量组件`)}</span>
         </button>
         <button type="button" class="tpl-del-btn" data-del-utpl="${escAttr(t.id)}" aria-label="删除模板">删除</button>
       </div>`),
@@ -143,7 +143,7 @@ function renderTemplateStudio() {
   gridHost.querySelectorAll("[data-apply-utpl]").forEach((b) => {
     b.onclick = () => {
       const tpl = _customTemplates.find((x) => x.id === b.dataset.applyUtpl);
-      if (tpl) applyTemplateItems(JSON.parse(JSON.stringify(tpl.items || [])), tpl.name);
+      if (tpl) applyTemplateItems(JSON.parse(JSON.stringify(tpl.items || [])), tpl.name, tpl.width, tpl.height);
     };
   });
   gridHost.querySelectorAll("[data-del-utpl]").forEach((b) => {
@@ -155,12 +155,12 @@ function renderTemplateStudio() {
   });
 }
 
-async function applyTemplateItems(rawItems, title) {
+async function applyTemplateItems(rawItems, title, tplW = 900, tplH = 540) {
   if (!rawItems.length) return;
   let fig = getCurFig();
   const hasExisting = Boolean(fig && ((fig.blocks || []).length > 0 || (getScene(fig.id).addedItems || []).length > 0));
   if (_applyMode === "new_canvas" && hasExisting) {
-    const created = await _onCreateBlankFig(title, 900, 540);
+    const created = await _onCreateBlankFig(title, Math.round(tplW || 900), Math.round(tplH || 540));
     if (created) fig = created;
   }
   if (!fig) return;

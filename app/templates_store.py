@@ -16,7 +16,7 @@ from storage_guard import atomic_write_text
 
 LOGGER = logging.getLogger("scifigure.templates")
 
-MAX_TEMPLATES = 60
+MAX_TEMPLATES = 300
 MAX_FAVORITES = 200
 
 
@@ -70,26 +70,37 @@ class TemplatesStore:
         items = payload.get("items")
         if not isinstance(items, list) or not items:
             return {"ok": False, "code": "ERR_INVALID_TEMPLATE", "error": "当前画布没有可保存的可编辑元素"}
-        if len(items) > 120:
-            items = items[:120]
+        if len(items) > 500:
+            items = items[:500]
 
         thumb_svg = str(payload.get("thumbSvg") or "")
-        if len(thumb_svg) > 80_000:
+        if len(thumb_svg) > 120_000:
             thumb_svg = ""
 
         tpls = _load_json(self._tpl_path, [])
         if not isinstance(tpls, list):
             tpls = []
+        tags = payload.get("tags")
+        if isinstance(tags, str):
+            tags = [t.strip() for t in tags.split(",") if t.strip()]
+        elif not isinstance(tags, list):
+            tags = []
         entry = {
-            "id": f"utpl_{uuid.uuid4().hex[:8]}",
+            "id": str(payload.get("id") or f"utpl_{uuid.uuid4().hex[:8]}"),
             "name": name,
             "category": category,
+            "venue": str(payload.get("venue") or "自定义").strip()[:28],
+            "desc": str(payload.get("desc") or "").strip()[:160],
+            "sourceRef": str(payload.get("sourceRef") or "").strip()[:120],
+            "reusableSlots": str(payload.get("reusableSlots") or "").strip()[:220],
+            "tags": [str(t)[:24] for t in tags[:8]],
             "width": float(payload.get("width") or 900),
             "height": float(payload.get("height") or 540),
             "items": items,
             "thumbSvg": thumb_svg,
             "createdAt": int(time.time()),
         }
+        tpls = [t for t in tpls if str(t.get("id")) != entry["id"]]
         tpls.insert(0, entry)
         tpls = tpls[:MAX_TEMPLATES]
         atomic_write_text(self._tpl_path, json.dumps(tpls, ensure_ascii=False, indent=2))

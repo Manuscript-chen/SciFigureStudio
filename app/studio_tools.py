@@ -124,9 +124,76 @@ def main() -> int:
     p_rb = sub.add_parser("rollback", help="Roll back the last AI edit batch")
     p_rb.add_argument("--fig", default="")
 
+    p_rn = sub.add_parser("render", help="Render live canvas via SciFigureStudio to PNG (+ optional side-by-side compare)")
+    p_rn.add_argument("--fig", default="")
+    p_rn.add_argument("--out", default="", help="Output PNG path")
+    p_rn.add_argument("--compare", default="", help="Target reference image path for side-by-side comparison PNG")
+    p_rn.add_argument("--compare-out", default="", help="Optional output path for comparison PNG")
+    p_rn.add_argument("--scale", type=float, default=2.0)
+
+    p_sr = sub.add_parser("search", help="Run SciFigureStudio built-in AI academic reference figure search")
+    p_sr.add_argument("--query", required=True)
+    p_sr.add_argument("--journal", default="")
+    p_sr.add_argument("--fig-type", default="")
+    p_sr.add_argument("--max-results", type=int, default=6)
+    p_sr.add_argument("--no-download", action="store_true")
+    p_sr.add_argument("--no-ai-expand", action="store_true")
+
+    p_nf = sub.add_parser("new-figure", help="Create a new blank canvas figure inside SciFigureStudio")
+    p_nf.add_argument("--name", default="新建科研画布")
+    p_nf.add_argument("--width", type=int, default=900)
+    p_nf.add_argument("--height", type=int, default=540)
+
+    p_st = sub.add_parser("save-template", help="Save a verified editable figure into SciFigureStudio template library")
+    p_st.add_argument("--fig", default="")
+    p_st.add_argument("--id", default="")
+    p_st.add_argument("--name", required=True)
+    p_st.add_argument("--category", default="custom")
+    p_st.add_argument("--venue", default="顶刊复现")
+    p_st.add_argument("--desc", default="")
+    p_st.add_argument("--source-ref", default="")
+    p_st.add_argument("--reusable-slots", default="")
+    p_st.add_argument("--tags", default="")
+
     args = ap.parse_args()
     srv = args.server.rstrip("/")
+
+    if args.cmd == "search":
+        res = _http_json(f"{srv}/api/ai/search", {
+            "query": args.query, "journal": args.journal, "figType": args.fig_type,
+            "maxResults": args.max_results, "download": not args.no_download, "useAiExpand": not args.no_ai_expand,
+        }, timeout=120)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "new-figure":
+        res = _http_json(f"{srv}/api/figures/new", {"name": args.name, "width": args.width, "height": args.height})
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
     fig_id = _resolve_fig(srv, args.fig)
+
+    if args.cmd == "render":
+        res = _http_json(f"{srv}/api/render", {
+            "figId": fig_id, "outPath": args.out, "compareRef": args.compare,
+            "compareOut": args.compare_out, "scale": args.scale,
+        }, timeout=90)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "save-template":
+        boot = _http_json(f"{srv}/api/bootstrap")
+        sc = (boot.get("scenes") or {}).get(fig_id) or {}
+        fig_meta = next((f for f in ((boot.get("payload") or {}).get("figures") or []) if f.get("id") == fig_id), {})
+        items = sc.get("addedItems") or []
+        res = _http_json(f"{srv}/api/templates", {
+            "id": args.id, "name": args.name, "category": args.category, "venue": args.venue,
+            "desc": args.desc, "sourceRef": args.source_ref, "reusableSlots": args.reusable_slots,
+            "tags": args.tags, "width": fig_meta.get("width", 900), "height": fig_meta.get("height", 540),
+            "items": items,
+        })
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
 
     if args.cmd == "inspect":
         res = _http_json(f"{srv}/api/inspect?fig={fig_id}")

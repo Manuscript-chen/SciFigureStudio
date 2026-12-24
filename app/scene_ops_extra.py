@@ -1,0 +1,306 @@
+"""Extended atomic canvas operations for SciFigureStudio SceneStore.
+
+Keeps app/scene_engine.py cleanly modular while empowering built-in AI & desktop UI with:
+- set_canvas (1:1 aspect ratio resize, clean reset, background tone)
+- add_raw_svg (first-class editable custom vector groups with rawViewBox auto-fit)
+- add_specimen (insert built-in 98 publication vector specimens or 16 CC0 photos)
+- add_image (with built-in SHA-256 anti-cheat guard blocking reference-image pasting)
+- update_item / clear_added / batch_delete
+- enhanced add_shape / add_text / add_connector (with waypoints) / add_chart (declarative specs)
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import logging
+import pathlib
+import re
+import sys
+import uuid
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from storage_guard import atomic_write_json, load_json_checked, validate_safe_path
+
+LOGGER = logging.getLogger("scifigure.ops_extra")
+
+APP_DIR = pathlib.Path(__file__).resolve().parent
+ASSETS_DIR = APP_DIR / "web" / "assets"
+EXPORTERS_DIR = APP_DIR / "exporters"
+ALLOWED_ASSET_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"}
+
+_SPECIMENS_CACHE: Optional[List[Dict[str, Any]]] = None
+_PHOTOS_CACHE: Optional[List[Dict[str, Any]]] = None
+
+
+def _load_specimens() -> List[Dict[str, Any]]:
+    global _SPECIMENS_CACHE
+    if _SPECIMENS_CACHE is not None:
+        return _SPECIMENS_CACHE
+    p = ASSETS_DIR / "specimens_pro.json"
+    if not p.exists():
+        _SPECIMENS_CACHE = []
+        return _SPECIMENS_CACHE
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        _SPECIMENS_CACHE = raw if isinstance(raw, list) else raw.get("items", [])
+    except (OSError, json.JSONDecodeError) as exc:
+        LOGGER.warning("Failed to load specimens_pro.json: %s", exc)
+        _SPECIMENS_CACHE = []
+    return _SPECIMENS_CACHE
+
+
+def _load_photos() -> List[Dict[str, Any]]:
+    global _PHOTOS_CACHE
+    if _PHOTOS_CACHE is not None:
+        return _PHOTOS_CACHE
+    p = ASSETS_DIR / "photos_cc0.json"
+    if not p.exists():
+        _PHOTOS_CACHE = []
+        return _PHOTOS_CACHE
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        _PHOTOS_CACHE = raw if isinstance(raw, list) else raw.get("items", [])
+    except (OSError, json.JSONDecodeError) as exc:
+        LOGGER.warning("Failed to load photos_cc0.json: %s", exc)
+        _PHOTOS_CACHE = []
+    return _PHOTOS_CACHE
+
+
+def _persist_figure_dims(store: Any, fig_id: str, w: int, h: int) -> None:
+    fig = store.get_figure_meta(fig_id)
+    if fig is not None:
+        fig["width"] = w
+        fig["height"] = h
+        fig["viewBox"] = f"0 0 {w} {h}"
+    cpath = store.scenes_dir / "custom_figures.json"
+    if cpath.exists():
+        items = load_json_checked(cpath, [], LOGGER)
+        if isinstance(items, list):
+            changed = False
+            for it in items:
+                if isinstance(it, dict) and it.get("id") == fig_id:
+                    it["width"] = w
+                    it["height"] = h
+                    it["viewBox"] = f"0 0 {w} {h}"
+                    changed = True
+            if changed:
+                atomic_write_json(cpath, items)
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sanitize_raw_svg(markup: str) -> Tuple[bool, str]:
+    """Strip unsafe tags and block <image> reference-pasting inside raw_svg."""
+    cleaned = str(markup or "").strip()
+    if not cleaned:
+        return False, "svg_markup is empty"
+    if re.search(r"<script\b", cleaned, flags=re.I):
+        return False, "script tags are forbidden in raw_svg"
+    if re.search(r"<image\b", cleaned, flags=re.I):
+        return False, "embedded <image> inside add_raw_svg is forbidden (use pure vectors)"
+    cleaned = re.sub(r"^<\?xml[^>]*\?>\s*", "", cleaned, flags=re.I)
+    if cleaned.lower().startswith("<svg"):
+        cleaned = re.sub(r"^<svg[^>]*>", "", cleaned, count=1, flags=re.I)
+        cleaned = re.sub(r"</svg>\s*$", "", cleaned, count=1, flags=re.I)
+    return True, cleaned.strip()
+
+
+def exec_extra_op(
+    store: Any,
+    fig_id: str,
+    sc: Dict[str, Any],
+    act: str,
+    op: Dict[str, Any],
+    blocked_hashes: Optional[Set[str]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Handle extended canvas ops. Returns result dict if handled, else None."""
+    if act == "set_canvas":
+        w = max(320, min(2400, int(round(float(op.get("width", 900))))))
+        h = max(240, min(2400, int(round(float(op.get("height", 540))))))
+        _persist_figure_dims(store, fig_id, w, h)
+        if op.get("clear_added"):
+            sc["addedItems"] = []
+        if op.get("hide_orig_blocks"):
+            fig = store.get_figure_meta(fig_id) or {}
+            for blk in fig.get("blocks", []):
+                store._ensure_bc(sc, blk["id"])["hidden"] = True
+        if "bg_hex" in op:
+            sc["canvasBgHex"] = str(op.get("bg_hex") or "")
+        if "bg_id" in op:
+            sc["canvasBgId"] = str(op.get("bg_id") or "pure_white")
+        if "palette_id" in op:
+            sc["paletteId"] = str(op.get("palette_id") or "original")
+        if "transparent" in op:
+            sc["canvasTransparent"] = bool(op.get("transparent"))
+        return {"ok": True, "width": w, "height": h, "viewBox": f"0 0 {w} {h}"}
+
+    if act == "clear_added":
+        keep = set(op.get("keep_ids") or [])
+        sc["addedItems"] = [x for x in sc.get("addedItems", []) if x.get("id") in keep]
+        return {"ok": True, "remaining": len(sc["addedItems"])}
+
+    if act == "batch_delete":
+        ids = set(op.get("ids") or [])
+        before = len(sc.get("addedItems", []))
+        sc["addedItems"] = [x for x in sc.get("addedItems", []) if x.get("id") not in ids]
+        for bid in ids:
+            kind, _ = store._find_item(fig_id, bid)
+            if kind == "block":
+                store._ensure_bc(sc, bid)["hidden"] = True
+        return {"ok": True, "removedAdded": before - len(sc["addedItems"])}
+
+    if act == "update_item":
+        tid = str(op.get("id") or "")
+        props = op.get("props") if isinstance(op.get("props"), dict) else op
+        kind, it = store._find_item(fig_id, tid)
+        if kind != "added" or not it:
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Added item not found: {tid}"}
+        alias_map = {
+            "x": "x", "y": "y", "w": "w", "h": "h", "x1": "x", "y1": "y", "x2": "x2", "y2": "y2",
+            "text": "text", "label": "label", "font_family": "fontFamily", "font_size": "fontSize",
+            "bold": "bold", "italic": "italic", "underline": "underline", "align": "textAlign",
+            "color": "colorHex", "fill": "fillHex", "fill_hex2": "fillHex2", "fill_mode": "fillMode",
+            "grad_angle": "gradAngle", "fill_opacity": "fillOpacity", "stroke": "strokeHex",
+            "stroke_mode": "strokeMode", "stroke_width": "strokeWidth", "width": "strokeWidth",
+            "dash": "strokeDash", "rx": "rx", "rotate": "rotate", "opacity": "opacity",
+            "z_offset": "zOffset", "white_halo": "whiteHalo", "box_fill": "boxFill",
+            "box_stroke": "boxStroke", "border_width": "borderWidth", "border_dash": "borderDash",
+            "line_height": "lineHeight", "waypoints": "waypoints", "corner_radius": "cornerRadius",
+            "curve_offset": "curveOffset", "mid_ratio": "midRatio",
+            "start_marker": "startMarker", "end_marker": "endMarker", "scale": "scale",
+            "svg_markup": "svgMarkup", "raw_viewbox": "rawViewBox", "card_border": "cardBorder",
+        }
+        updated = []
+        for k, dst in alias_map.items():
+            if k in props and k != "id" and k != "op":
+                val = props[k]
+                if k == "svg_markup":
+                    ok_s, clean_s = _sanitize_raw_svg(str(val))
+                    if not ok_s:
+                        return {"ok": False, "code": "ERR_INVALID_OP", "error": clean_s}
+                    val = clean_s
+                it[dst] = val
+                updated.append(dst)
+        return {"ok": True, "id": tid, "updated": updated}
+
+    if act == "add_raw_svg":
+        ok_s, clean_s = _sanitize_raw_svg(str(op.get("svg_markup") or op.get("svgMarkup") or ""))
+        if not ok_s:
+            return {"ok": False, "code": "ERR_INVALID_OP", "error": clean_s}
+        nid = str(op.get("id") or f"add_vec_{uuid.uuid4().hex[:7]}")
+        x, y = round(float(op.get("x", 120)), 1), round(float(op.get("y", 120)), 1)
+        w, h = round(max(8.0, float(op.get("w", 100))), 1), round(max(8.0, float(op.get("h", 80))), 1)
+        uid_pref = f"rv_{uuid.uuid4().hex[:6]}_"
+        clean_s = clean_s.replace("__P__", uid_pref)
+        item: Dict[str, Any] = {
+            "id": nid, "isAdded": True, "addType": "raw_svg", "kind": str(op.get("kind") or "module"),
+            "label": str(op.get("label") or "矢量图元")[:28],
+            "x": x, "y": y, "origX": x, "origY": y, "w": w, "h": h,
+            "rawViewBox": str(op.get("raw_viewbox") or op.get("rawViewBox") or ""),
+            "svgMarkup": clean_s,
+            "scale": float(op.get("scale", 1.0)),
+            "opacity": op.get("opacity"),
+            "zOffset": int(op.get("z_offset", 18)),
+            "locked": False,
+        }
+        if op.get("color"):
+            item["colorHex"] = str(op["color"])
+        if op.get("stroke"):
+            item["strokeHex"] = str(op["stroke"])
+        if op.get("fill_opacity") is not None:
+            item["fillOpacity"] = float(op["fill_opacity"])
+        sc.setdefault("addedItems", []).append(item)
+        return {"ok": True, "id": nid}
+
+    if act == "add_specimen":
+        query = str(op.get("query") or op.get("specimen_id") or op.get("id_query") or "").strip().lower()
+        x, y = round(float(op.get("x", 160)), 1), round(float(op.get("y", 140)), 1)
+        w, h = round(max(16.0, float(op.get("w", 72))), 1), round(max(16.0, float(op.get("h", 72))), 1)
+        specs = _load_specimens()
+        hit = next((s for s in specs if str(s.get("id", "")).lower() == query), None)
+        if hit is None and query:
+            tokens = [t for t in re.split(r"[\s,/_-]+", query) if t]
+            best_score, best_item = 0, None
+            for s in specs:
+                hay = f"{s.get('id','')} {s.get('name','')} {s.get('tags','')} {s.get('cat','')}".lower()
+                sc_val = sum(2 if t in hay else 0 for t in tokens)
+                if sc_val > best_score:
+                    best_score, best_item = sc_val, s
+            hit = best_item
+        if hit is not None:
+            uid_pref = f"sp_{uuid.uuid4().hex[:6]}_"
+            raw_svg = str(hit.get("svg") or "").replace("__P__", uid_pref)
+            vb_m = re.search(r'viewBox="([^"]+)"', raw_svg)
+            vb = vb_m.group(1) if vb_m else str(hit.get("viewBox") or "0 0 100 100")
+            _, inner = _sanitize_raw_svg(raw_svg)
+            nid = f"add_spec_{uuid.uuid4().hex[:7]}"
+            item = {
+                "id": nid, "isAdded": True, "addType": "raw_svg", "kind": "module",
+                "label": str(op.get("label") or hit.get("name") or "科研标本")[:28],
+                "x": x, "y": y, "origX": x, "origY": y, "w": w, "h": h,
+                "rawViewBox": vb, "svgMarkup": inner, "scale": 1.0,
+                "zOffset": int(op.get("z_offset", 20)), "locked": False,
+            }
+            if op.get("color"):
+                item["colorHex"] = str(op["color"])
+            sc.setdefault("addedItems", []).append(item)
+            return {"ok": True, "id": nid, "specimenId": hit.get("id"), "name": hit.get("name")}
+        # Fallback check built-in CC0 photo library
+        photos = _load_photos()
+        ph = next((p for p in photos if query and query in f"{p.get('id','')} {p.get('name','')} {p.get('tags','')}".lower()), None)
+        if ph and ph.get("dataUri"):
+            nid = f"add_img_{uuid.uuid4().hex[:7]}"
+            item = {
+                "id": nid, "isAdded": True, "addType": "image", "kind": "asset3d",
+                "label": str(op.get("label") or ph.get("name") or "CC0实拍")[:28],
+                "dataUri": ph["dataUri"], "x": x, "y": y, "w": w, "h": h,
+                "clipRx": float(op.get("clip_rx", 4)), "shadow": bool(op.get("shadow", True)),
+                "zOffset": int(op.get("z_offset", 16)), "locked": False,
+            }
+            sc.setdefault("addedItems", []).append(item)
+            return {"ok": True, "id": nid, "photoId": ph.get("id"), "name": ph.get("name")}
+        return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"No built-in specimen or photo matched: {query}"}
+
+    if act == "add_image":
+        raw_path = str(op.get("path") or op.get("asset_path") or "").strip()
+        if not raw_path:
+            return {"ok": False, "code": "ERR_INVALID_OP", "error": "add_image requires path"}
+        ok_p, code_p, ap = validate_safe_path(raw_path, must_exist=True, expect_dir=False, allow_extensions=ALLOWED_ASSET_EXTS)
+        if not ok_p or ap is None:
+            return {"ok": False, "code": code_p, "error": f"Blocked or invalid image path: {raw_path}"}
+        raw_bytes = ap.read_bytes()
+        digest = _sha256_bytes(raw_bytes)
+        if blocked_hashes and digest in blocked_hashes:
+            return {
+                "ok": False,
+                "code": "ERR_ANTI_CHEAT_REF_PASTE",
+                "error": "Blocked: cannot paste target reference image into canvas. Reproduce using editable layers.",
+            }
+        if op.get("key_white") and ap.suffix.lower() != ".svg":
+            if str(EXPORTERS_DIR) not in sys.path:
+                sys.path.insert(0, str(EXPORTERS_DIR))
+            from splice_figure_components import key_white_to_transparent
+            raw_bytes = key_white_to_transparent(ap)
+            mime = "image/png"
+        else:
+            ext = ap.suffix.lower()
+            mime = "image/svg+xml" if ext == ".svg" else ("image/jpeg" if ext in (".jpg", ".jpeg") else ("image/webp" if ext == ".webp" else "image/png"))
+        uri = f"data:{mime};base64," + base64.b64encode(raw_bytes).decode("ascii")
+        nid = f"add_img_{uuid.uuid4().hex[:7]}"
+        item = {
+            "id": nid, "isAdded": True, "addType": "image", "kind": "asset3d",
+            "label": str(op.get("label") or ap.stem)[:28],
+            "dataUri": uri,
+            "x": round(float(op.get("x", 120)), 1), "y": round(float(op.get("y", 100)), 1),
+            "w": round(max(24.0, float(op.get("w", 220))), 1), "h": round(max(24.0, float(op.get("h", 160))), 1),
+            "clipRx": float(op.get("clip_rx", 0)),
+            "shadow": bool(op.get("shadow", False)),
+            "zOffset": int(op.get("z_offset", 15)), "locked": False,
+        }
+        sc.setdefault("addedItems", []).append(item)
+        return {"ok": True, "id": nid}
+
+    return None

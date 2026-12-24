@@ -986,6 +986,34 @@
     border-color: var(--ai);
     font-weight: 600;
   }
+  .ai-search-panel {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .ai-search-results {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 190px;
+    overflow-y: auto;
+  }
+  .ai-sr-card {
+    padding: 6px 8px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--chrome);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .ai-sr-title { font-size: 11px; font-weight: 600; color: var(--ink); }
+  .ai-sr-cap { font-size: 10.5px; color: var(--ink-2); line-height: 1.35; }
+  .ai-sr-meta { display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: var(--ink-3); }
 
   /* Pinned Live Miniature Figure Preview Strip (Visible in Wide Focus AI Mode) */
   .ai-wide-preview {

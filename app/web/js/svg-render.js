@@ -376,16 +376,23 @@ export function renderCanvas() {
           : `<rect data-hit-pad="1" x="${(item.x - 3).toFixed(1)}" y="${(item.y - 3).toFixed(1)}" width="${(item.w + 6).toFixed(1)}" height="${(item.h + 6).toFixed(1)}" fill="transparent"/>`;
         g.innerHTML = `${bg}<g transform="translate(${item.x.toFixed(1)},${item.y.toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})">${inner}</g>`;
       } else if (item.addType === "raw_svg") {
-        g.innerHTML = item.svgMarkup || "";
+        if (item.rawViewBox) {
+          const vbp = String(item.rawViewBox).trim().split(/[\s,]+/).map(Number);
+          const vx = vbp[0] || 0, vy = vbp[1] || 0, vw0 = Math.max(vbp[2] || 100, 1), vh0 = Math.max(vbp[3] || 100, 1);
+          const sx = (item.w || vw0) / vw0, sy = (item.h || vh0) / vh0;
+          g.innerHTML = `<g transform="translate(${(item.x || 0).toFixed(1)},${(item.y || 0).toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) translate(${(-vx).toFixed(1)},${(-vy).toFixed(1)})">${item.svgMarkup || ""}</g>`;
+        } else {
+          g.innerHTML = item.svgMarkup || "";
+          const dx = (item.x || 0) - (item.origX || 0);
+          const dy = (item.y || 0) - (item.origY || 0);
+          const scVal = item.scale || 1;
+          const cx = (item.origX || 0) + (item.w || 20) / 2, cy = (item.origY || 0) + (item.h || 20) / 2;
+          const pts = [];
+          if (dx || dy) pts.push(`translate(${dx.toFixed(1)},${dy.toFixed(1)})`);
+          if (Math.abs(scVal - 1) >= 0.002) pts.push(`translate(${cx.toFixed(1)},${cy.toFixed(1)}) scale(${scVal.toFixed(4)}) translate(${(-cx).toFixed(1)},${(-cy).toFixed(1)})`);
+          if (pts.length) g.setAttribute("transform", pts.join(" "));
+        }
         if (item.colorHex || item.strokeHex) applyVecRecolor(g, item.colorHex, item.strokeHex || item.colorHex, item.kind, item.fillOpacity);
-        const dx = (item.x || 0) - (item.origX || 0);
-        const dy = (item.y || 0) - (item.origY || 0);
-        const scVal = item.scale || 1;
-        const cx = (item.origX || 0) + (item.w || 20) / 2, cy = (item.origY || 0) + (item.h || 20) / 2;
-        const pts = [];
-        if (dx || dy) pts.push(`translate(${dx.toFixed(1)},${dy.toFixed(1)})`);
-        if (Math.abs(scVal - 1) >= 0.002) pts.push(`translate(${cx.toFixed(1)},${cy.toFixed(1)}) scale(${scVal.toFixed(4)}) translate(${(-cx).toFixed(1)},${(-cy).toFixed(1)})`);
-        if (pts.length) g.setAttribute("transform", pts.join(" "));
       } else if (item.addType === "image") {
         g.innerHTML = renderImageItemMarkup(svg, item);
       } else if (item.addType === "shape") {

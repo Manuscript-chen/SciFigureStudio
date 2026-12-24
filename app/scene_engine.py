@@ -13,12 +13,14 @@ import sys
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+from ai_prompts import build_canvas_ai_prompt
 from learning_memory import (
     extract_edit_trace as _extract_edit_trace,
     get_relevant_memories as _get_relevant_memories,
     save_learning_decisions as _save_learning_decisions,
 )
 from math_renderer import render_latex_svg
+from scene_ops_extra import exec_extra_op
 from storage_guard import (
     append_custom_figure,
     atomic_write_json,
@@ -86,6 +88,7 @@ class SceneStore:
         self.scenes_dir.mkdir(parents=True, exist_ok=True)
         self.payload: Dict[str, Any] = {}
         self.scenes: Dict[str, Dict[str, Any]] = {}
+        self.blocked_ref_hashes: set[str] = set()
         self.reload_project()
 
     def reload_project(self) -> Dict[str, Any]:
@@ -223,44 +226,14 @@ class SceneStore:
         instruction: str,
         selected_ids: List[str],
         server_url: str,
+        ref_image_path: str = "",
     ) -> Dict[str, Any]:
         fig = self.get_figure_meta(fig_id) or {"id": fig_id, "name": fig_id}
         tools_py = APP_ROOT / "app" / "studio_tools.py"
-        memories = self.get_relevant_memories()
-        proj_rules = [r.get("summary", "") for r in memories.get("projectRules", [])[-4:] if r.get("summary")]
-        user_prefs = [p.get("summary", "") for p in memories.get("userPreferences", [])[-4:] if p.get("summary")]
-
-        sel_note = (
-            f"当前用户选中的元素 ID：{selected_ids}"
-            if selected_ids
-            else "用户未单独锁定单个元素，针对整图或已圈选区域处理。"
+        return build_canvas_ai_prompt(
+            fig, self.get_scene(fig_id), instruction, selected_ids, server_url, tools_py,
+            self.get_relevant_memories(), ref_image_path=ref_image_path,
         )
-        mem_lines: List[str] = []
-        if proj_rules:
-            mem_lines.append("本项目已确认风格规则：\n" + "\n".join(f"- {s}" for s in proj_rules))
-        if user_prefs:
-            mem_lines.append("用户长期偏好：\n" + "\n".join(f"- {s}" for s in user_prefs))
-        mem_block = ("\n\n" + "\n\n".join(mem_lines)) if mem_lines else ""
-
-        prompt = (
-            "你是国自然 / Nature 出版级科研图鉴美编（绝非前端 UI 或商业 PPT 模板工具），通过实时画布工具与用户共绘，严禁改写原始 SVG 源码或改动 locked=true 对象。\n"
-            "【顶刊质感五铁律】① 禁用厚重 header_card 色条、禁用 01 实心编号胶囊与满屏圆角文字框，文字默认用无框炭墨裸字（华文中宋/宋体 + Times New Roman）；② 视觉重心 >=60% 留给真实实物/等轴测器件（35-85px 精干阵列）、CC0 实景照+真像素 ROI 放大、及无白边仿真微标本；③ 空间底面用无硬边羽化透视菱形/融白薄台（opacity 0.14-0.30），普通细线置入底层线网（zOffset=-14）由实体自然压住线端；④ 跨层与回流线必须走外侧留白走廊 waypoints，零穿框零压字；⑤ 严禁调扩散生图伪造实景或凑假亚克力摆件。\n"
-            "1. 先运行 inspect 读取精确坐标、锁定状态与碰撞诊断：\n"
-            f"   python \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
-            "2. 再批量调用 apply 执行修改（支持 move/place_near/resize/edit_text/add_text/add_shape/add_connector/align_distribute/format_paint/group/z_order/swap_asset/restyle/delete/clear_ai_task）：\n"
-            f"   python \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops '[...]'\n"
-            "3. 改完复跑 inspect 确认零重叠零压线，用 2 句简洁中文汇报改动。\n\n"
-            f"选中范围：{sel_note}\n"
-            f"用户要求：{instruction or '（尚未填写具体修改内容）'}"
-            f"{mem_block}"
-        )
-        sc_cur = self.get_scene(fig_id)
-        return {
-            "figId": fig_id, "figName": fig.get("name", fig_id), "selectedIds": list(selected_ids),
-            "projectRulesCount": len(proj_rules), "userPreferencesCount": len(user_prefs),
-            "summary": {"blockCount": len(fig.get("blocks") or []) + len(sc_cur.get("addedItems") or []), "memoryCount": len(proj_rules) + len(user_prefs)},
-            "prompt": prompt,
-        }
 
     # ------------------------------------------------------------------
     # AI Perception: inspect_scene (Exact Geometry + Collision/Alignment Diagnostics)
@@ -398,6 +371,10 @@ class SceneStore:
                     "error": f"[LOCKED_BY_HUMAN] Cannot modify human-locked item(s): {locked_hits}",
                 }
 
+        extra_res = exec_extra_op(self, fig_id, sc, act, op, blocked_hashes=self.blocked_ref_hashes)
+        if extra_res is not None:
+            return extra_res
+
         if act == "move":
             tid = op["id"]
             dx, dy = float(op.get("dx", 0)), float(op.get("dy", 0))
@@ -515,11 +492,15 @@ class SceneStore:
                 "underline": bool(op.get("underline", False)),
                 "textAlign": str(op.get("align", "middle")),
                 "colorHex": str(op.get("color", "#0f172a")),
-                "whiteHalo": bool(op.get("white_halo", True)),
+                "whiteHalo": bool(op.get("white_halo", False)),
                 "boxFill": str(op.get("box_fill", "")),
                 "boxStroke": str(op.get("box_stroke", "")),
+                "borderWidth": float(op.get("border_width", 1.1)),
+                "borderDash": str(op.get("border_dash", "none")),
+                "lineHeight": float(op.get("line_height", 1.28)),
                 "rx": float(op.get("rx", 5)),
                 "rotate": float(op.get("rotate", 0)),
+                "zOffset": int(op.get("z_offset", 28)),
                 "locked": False,
             }
             sc.setdefault("addedItems", []).append(item)
@@ -563,14 +544,19 @@ class SceneStore:
                 "xlabel": str(op.get("xlabel") or ""),
                 "ylabel": str(op.get("ylabel") or ""),
                 "palette": str(op.get("palette") or "npg"),
+                "customColors": op.get("custom_colors") or op.get("customColors") or [],
                 "csvData": str(op.get("csv_data") or op.get("csvData") or ""),
                 "width": float(op.get("w") or op.get("width") or 280),
                 "height": float(op.get("h") or op.get("height") or 195),
+                "fontSize": float(op.get("font_size") or op.get("fontSize") or 9.5),
+                "fontFamily": str(op.get("font_family") or op.get("fontFamily") or ""),
                 "cleanSpines": bool(op.get("clean_spines", True)),
                 "showGrid": bool(op.get("show_grid", True)),
                 "showLegend": bool(op.get("show_legend", True)),
-                "showSig": bool(op.get("show_sig", True)),
+                "showSig": bool(op.get("show_sig", False)),
                 "transparent": bool(op.get("transparent", False)),
+                "borderless": bool(op.get("borderless", False)),
+                "styleSpec": op.get("style_spec") or op.get("styleSpec") or {},
             }
             rendered = render_chart_svg(spec)
             if not rendered.get("ok"):
@@ -583,8 +569,9 @@ class SceneStore:
                 "origW": rendered["rawW"], "origH": rendered["rawH"],
                 "x": round(float(op.get("x", 200)), 1), "y": round(float(op.get("y", 130)), 1),
                 "w": rendered["width"], "h": rendered["height"],
-                "whiteBg": not spec["transparent"], "cardBorder": True,
-                "rotate": float(op.get("rotate", 0)), "zOffset": int(op.get("z_offset", 8)), "locked": False,
+                "whiteBg": not spec["transparent"],
+                "cardBorder": bool(op.get("card_border", False)),
+                "rotate": float(op.get("rotate", 0)), "zOffset": int(op.get("z_offset", 12)), "locked": False,
             }
             sc.setdefault("addedItems", []).append(item)
             return {"ok": True, "id": nid, "w": item["w"], "h": item["h"]}
@@ -604,18 +591,23 @@ class SceneStore:
             shape_type = str(op.get("shape", "roundrect"))
             item = {
                 "id": nid, "isAdded": True, "addType": "shape",
-                "kind": "plate" if shape_type in ("rect", "roundrect", "dashed_frame", "corners", "slab25d") else "module",
+                "kind": "plate" if shape_type in ("rect", "roundrect", "dashed_frame", "corners", "slab25d", "gossamer_diamond", "fade_slab_25d") else "module",
                 "shapeType": shape_type,
                 "label": str(op.get("label") or f"形状·{shape_type}"),
-                "x": round(x, 1), "y": round(y, 1), "w": round(max(w, 16), 1), "h": round(max(h, 16), 1),
+                "x": round(x, 1), "y": round(y, 1), "w": round(max(w, 8), 1), "h": round(max(h, 8), 1),
                 "rx": float(op.get("rx", 8)), "rotate": float(op.get("rotate", 0)),
+                "fillMode": str(op.get("fill_mode", "solid")),
                 "fillHex": str(op.get("fill", "#2563eb")),
+                "fillHex2": str(op.get("fill_hex2", "")),
+                "gradAngle": float(op.get("grad_angle", 90)),
                 "fillOpacity": float(op.get("fill_opacity", 0.12)),
                 "gradient": bool(op.get("gradient", False)),
+                "strokeMode": str(op.get("stroke_mode", "solid")),
                 "strokeHex": str(op.get("stroke", "#2563eb")),
                 "strokeWidth": float(op.get("stroke_width", 1.6)),
                 "strokeDash": str(op.get("dash", "none")),
-                "zOffset": int(op.get("z_offset", -1 if op.get("wrap_ids") else 0)),
+                "opacity": op.get("opacity"),
+                "zOffset": int(op.get("z_offset", -1 if op.get("wrap_ids") else 4)),
                 "locked": False,
             }
             sc.setdefault("addedItems", []).append(item)
@@ -642,6 +634,10 @@ class SceneStore:
                         x2 = c2x
                         y2 = (b2["y"] - 2) if dy >= 0 else (b2["y"] + b2["h"] + 2)
             conn_style = str(op.get("style", "elbow"))
+            wps = op.get("waypoints")
+            if isinstance(wps, list) and len(wps) >= 2:
+                x1, y1 = float(wps[0][0]), float(wps[0][1])
+                x2, y2 = float(wps[-1][0]), float(wps[-1][1])
             item = {
                 "id": nid, "isAdded": True, "addType": "connector", "kind": "connector",
                 "connStyle": conn_style,
@@ -654,8 +650,12 @@ class SceneStore:
                 "strokeDash": str(op.get("dash", "none")),
                 "startMarker": str(op.get("start_marker", "none")),
                 "endMarker": str(op.get("end_marker", "arrow")),
+                "zOffset": int(op.get("z_offset", 18)),
                 "locked": False,
             }
+            if isinstance(wps, list) and len(wps) >= 2:
+                item["waypoints"] = [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in wps]
+                item["cornerRadius"] = float(op.get("corner_radius", 6))
             sc.setdefault("addedItems", []).append(item)
             return {"ok": True, "id": nid}
 

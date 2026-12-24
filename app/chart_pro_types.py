@@ -1,0 +1,511 @@
+"""Generic declarative publication-grade chart types for SciFigureStudio.
+
+Every chart type here is domain-agnostic, fully parameterized via editable CSV + JSON
+styleSpec, and usable from both the desktop Chart Studio and built-in AI add_chart ops.
+Zero single-figure hardcoding.
+"""
+from __future__ import annotations
+
+import logging
+import math
+from typing import Any, Dict, List, Tuple
+
+import numpy as np
+
+LOGGER = logging.getLogger("scifigure.chart_pro")
+
+PRO_CHART_TYPES = {
+    "bar3d",
+    "area3d_stacked",
+    "dual_axis_line",
+    "line_gradient",
+    "bar_split",
+    "area_layered",
+    "grid_map",
+    "field_panel",
+    "step_timeseries",
+    "multi_series_custom",
+}
+
+
+def _f(val: Any, default: float = 0.0) -> float:
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _num_col(rows: List[List[str]], idx: int) -> np.ndarray:
+    out = []
+    for r in rows:
+        if idx < len(r):
+            out.append(_f(r[idx], 0.0))
+    return np.asarray(out, dtype=float)
+
+
+def _apply_common_axes(ax: Any, title: str, xlabel: str, ylabel: str, spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    fs = float(opts.get("fontSize", 9.5))
+    ff = spec.get("fontFamily") or opts.get("fontFamily") or ""
+    kw_f = {"fontfamily": ff} if ff else {}
+    if title and not opts.get("borderless"):
+        ax.set_title(title, fontsize=fs + float(spec.get("titleDelta", 1.5)), fontweight=spec.get("titleWeight", "bold"), color=spec.get("titleColor", "#111827"), pad=float(spec.get("titlePad", 8)), **kw_f)
+    if xlabel and not opts.get("borderless"):
+        ax.set_xlabel(xlabel, fontsize=fs, color=spec.get("labelColor", "#1f2937"), labelpad=float(spec.get("xlabelPad", 4)), **kw_f)
+    if ylabel and not opts.get("borderless"):
+        ax.set_ylabel(ylabel, fontsize=fs, color=spec.get("labelColor", "#1f2937"), labelpad=float(spec.get("ylabelPad", 4)), **kw_f)
+    if spec.get("xlim") and len(spec["xlim"]) == 2:
+        ax.set_xlim(float(spec["xlim"][0]), float(spec["xlim"][1]))
+    if spec.get("ylim") and len(spec["ylim"]) == 2:
+        ax.set_ylim(float(spec["ylim"][0]), float(spec["ylim"][1]))
+    if spec.get("xticks"):
+        ax.set_xticks(spec["xticks"])
+    if spec.get("xticklabels"):
+        ax.set_xticklabels(spec["xticklabels"], rotation=float(spec.get("xtickRotation", 0)), ha=spec.get("xtickHa", "center"), fontsize=max(6.5, fs - 1.0), **kw_f)
+    if spec.get("yticks"):
+        ax.set_yticks(spec["yticks"])
+    if spec.get("yticklabels"):
+        ax.set_yticklabels(spec["yticklabels"], fontsize=max(6.5, fs - 1.0), **kw_f)
+    ax.tick_params(labelsize=max(6.5, fs - 1.0), colors=spec.get("tickColor", "#374151"), direction=spec.get("tickDir", "out"), width=0.8, length=3.0)
+    if spec.get("cleanSpines", opts.get("cleanSpines", True)):
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+    for sp in ax.spines.values():
+        sp.set_color(spec.get("spineColor", "#64748b"))
+        sp.set_linewidth(float(spec.get("spineWidth", 0.9)))
+    if spec.get("showGrid", opts.get("showGrid", True)):
+        g_axis = str(spec.get("gridAxis", "y"))
+        ax.grid(True, axis=g_axis, linestyle=spec.get("gridStyle", "--"), linewidth=0.6, alpha=float(spec.get("gridAlpha", 0.35)), color=spec.get("gridColor", "#cbd5e1"))
+        ax.set_axisbelow(True)
+    # Optional annotations, vlines, hlines
+    for vl in spec.get("vlines") or []:
+        ax.axvline(float(vl["x"]), color=vl.get("color", "#475569"), linestyle=vl.get("ls", "--"), linewidth=float(vl.get("lw", 1.3)), zorder=5)
+    for hl in spec.get("hlines") or []:
+        ax.axhline(float(hl["y"]), color=hl.get("color", "#475569"), linestyle=hl.get("ls", "--"), linewidth=float(hl.get("lw", 1.2)), zorder=5)
+    for ann in spec.get("annotations") or []:
+        txt = str(ann.get("text", ""))
+        xy = ann.get("xy") or [0, 0]
+        xytext = ann.get("xytext") or xy
+        arrow_p = dict(arrowstyle=ann.get("arrowstyle", "-|>"), color=ann.get("arrowColor", "#111827"), lw=float(ann.get("arrowLw", 1.3))) if ann.get("arrow") else None
+        ax.annotate(
+            txt, xy=(float(xy[0]), float(xy[1])), xytext=(float(xytext[0]), float(xytext[1])),
+            fontsize=float(ann.get("fontSize", fs)), fontweight=ann.get("weight", "normal"),
+            color=ann.get("color", "#111827"), ha=ann.get("ha", "center"), va=ann.get("va", "center"),
+            arrowprops=arrow_p, **kw_f,
+        )
+
+
+def _draw_bar3d(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap_name: str, spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    import matplotlib.cm as cm
+    import matplotlib.colors as mcolors
+
+    ax = fig.add_subplot(111, projection="3d")
+    x_cats = [r[0] for r in rows]
+    y_series = headers[1:]
+    nx, ny = len(x_cats), len(y_series)
+    mat = np.zeros((nx, ny), dtype=float)
+    for i, r in enumerate(rows):
+        for j in range(ny):
+            mat[i, j] = _f(r[j + 1] if j + 1 < len(r) else 0.0, 0.0)
+
+    cmap = cm.get_cmap(str(spec.get("cmap") or cmap_name or "viridis"))
+    vmax = max(float(np.max(mat)), 1e-6)
+    norm = mcolors.Normalize(vmin=float(spec.get("vmin", 0.0)), vmax=float(spec.get("vmax", vmax)))
+    dx = float(spec.get("barDx", 0.42))
+    dy = float(spec.get("barDy", 0.34))
+    bar_colors = spec.get("barColors") or []
+
+    idx_c = 0
+    for j in range(ny):
+        for i in range(nx):
+            val = mat[i, j]
+            col = bar_colors[idx_c] if idx_c < len(bar_colors) else cmap(norm(val))
+            ax.bar3d(i - dx / 2, j - dy / 2, 0.0, dx, dy, val, color=col, shade=True, edgecolor=spec.get("edgeColor", "none"), linewidth=0.25)
+            idx_c += 1
+
+    fs = float(opts.get("fontSize", 9.0))
+    ax.set_xticks(np.arange(nx))
+    ax.set_xticklabels(x_cats, rotation=float(spec.get("xtickRotation", 35)), ha="right", fontsize=max(7.0, fs - 0.8))
+    ax.set_yticks(np.arange(ny))
+    ax.set_yticklabels(y_series, fontsize=max(7.0, fs - 0.6))
+    if spec.get("zlabel") or opts.get("ylabel"):
+        ax.set_zlabel(str(spec.get("zlabel") or opts.get("ylabel")), fontsize=fs - 0.4, labelpad=6)
+    if spec.get("zlim") and len(spec["zlim"]) == 2:
+        ax.set_zlim(float(spec["zlim"][0]), float(spec["zlim"][1]))
+    ax.view_init(elev=float(spec.get("elev", 24)), azim=float(spec.get("azim", -56)))
+    ax.xaxis.pane.fill = False
+    ax.yaxis.pane.fill = False
+    ax.zaxis.pane.fill = False
+    ax.xaxis.pane.set_edgecolor("#e2e8f0")
+    ax.yaxis.pane.set_edgecolor("#e2e8f0")
+    ax.zaxis.pane.set_edgecolor("#e2e8f0")
+    if opts.get("title") and not opts.get("borderless"):
+        ax.set_title(opts["title"], fontsize=fs + 2.0, fontweight=spec.get("titleWeight", "normal"), pad=10, color="#1f2937")
+
+
+def _draw_area3d_stacked(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    from matplotlib.patches import Polygon, Rectangle
+    from matplotlib.colors import to_rgb
+
+    ax = fig.add_subplot(111)
+    xs = _num_col(rows, 0)
+    names = headers[1:]
+    ys = [_num_col(rows, j + 1) for j in range(len(names))]
+    n = len(xs)
+    cum = np.zeros((len(names) + 1, n), dtype=float)
+    for j, y in enumerate(ys):
+        cum[j + 1] = cum[j] + y
+
+    dx = float(spec.get("depthX", (float(xs[-1] - xs[0]) if n > 1 else 10.0) * 0.085))
+    dy = float(spec.get("depthY", float(np.max(cum)) * 0.14 if np.max(cum) > 0 else 40.0))
+    pal = list(spec.get("colors") or colors)
+
+    # Subtle 3D back-wall frame & horizontal gridlines
+    x0, x1 = float(xs[0]), float(xs[-1])
+    ymax = float(spec.get("ylim", [0, max(float(np.max(cum)) * 1.38, 100.0)])[1])
+    y_ticks = spec.get("yticks") or list(np.linspace(0, round(ymax / 200) * 200 if ymax >= 400 else ymax, 6))
+    for yt in y_ticks:
+        ax.plot([x0, x0 + dx, x1 + dx], [yt, yt + dy, yt + dy], color="#e5e7eb", lw=0.7, zorder=0)
+    ax.plot([x0 + dx, x0 + dx, x1 + dx, x1 + dx], [dy, ymax + dy, ymax + dy, dy], color="#d1d5db", lw=0.8, zorder=0)
+
+    def _darken(hex_c: str, factor: float) -> Tuple[float, float, float]:
+        r, g, b = to_rgb(hex_c)
+        return (r * factor, g * factor, b * factor)
+
+    # Top extruded roof of the highest ribbon
+    top_col = pal[(len(names) - 1) % len(pal)]
+    roof_pts = [(xs[i], cum[-1, i]) for i in range(n)] + [(xs[i] + dx, cum[-1, i] + dy) for i in range(n - 1, -1, -1)]
+    ax.add_patch(Polygon(roof_pts, closed=True, facecolor=_darken(top_col, 0.72), edgecolor=_darken(top_col, 0.58), lw=0.6, zorder=2))
+    # Subtle diagonal hatching ribs along extruded roof
+    for k in range(1, n, max(1, n // 14)):
+        ax.plot([xs[k], xs[k] + dx], [cum[-1, k], cum[-1, k] + dy], color=_darken(top_col, 0.64), lw=0.5, alpha=0.55, zorder=2.5)
+
+    # Stacked front faces + right extruded side walls
+    handles = []
+    for j in range(len(names)):
+        col = pal[j % len(pal)]
+        pts = [(xs[i], cum[j, i]) for i in range(n)] + [(xs[i], cum[j + 1, i]) for i in range(n - 1, -1, -1)]
+        ax.add_patch(Polygon(pts, closed=True, facecolor=col, edgecolor=_darken(col, 0.75), lw=0.65, alpha=0.92, zorder=3 + j * 0.05))
+        side_pts = [
+            (xs[-1], cum[j, -1]),
+            (xs[-1] + dx, cum[j, -1] + dy),
+            (xs[-1] + dx, cum[j + 1, -1] + dy),
+            (xs[-1], cum[j + 1, -1]),
+        ]
+        ax.add_patch(Polygon(side_pts, closed=True, facecolor=_darken(col, 0.74), edgecolor=_darken(col, 0.60), lw=0.55, zorder=3 + j * 0.05))
+        handles.append(Rectangle((0, 0), 1, 1, facecolor=col, edgecolor=_darken(col, 0.72), lw=0.6, label=names[j]))
+
+    ax.set_xlim(x0 - (x1 - x0) * 0.02, x1 + dx * 1.15)
+    ax.set_ylim(0, ymax + dy * 1.05)
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": True, "showGrid": False}, opts)
+    if opts.get("showLegend", True):
+        ax.legend(handles=handles, loc=str(spec.get("legendLoc", "upper right")), frameon=True, facecolor="#ffffff", edgecolor="#d1d5db", framealpha=0.94, fontsize=max(7.2, float(opts.get("fontSize", 9.0)) - 0.8))
+
+
+def _draw_dual_axis_line(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    ax1 = fig.add_subplot(111)
+    ax2 = ax1.twinx()
+    xs = _num_col(rows, 0)
+    series_cfg = spec.get("series") or []
+    pal = list(spec.get("colors") or colors)
+
+    left_handles, right_handles = [], []
+    for j in range(1, len(headers)):
+        name = headers[j]
+        ys = _num_col(rows, j)
+        scfg = series_cfg[j - 1] if (j - 1) < len(series_cfg) else {}
+        axis_side = str(scfg.get("axis", "right" if j > (len(headers) - 1) / 2 else "left"))
+        ls = str(scfg.get("ls", "--" if axis_side == "right" else "-"))
+        col = str(scfg.get("color") or pal[(j - 1) % len(pal)])
+        lw = float(scfg.get("lw", 1.15))
+        target_ax = ax2 if axis_side == "right" else ax1
+        if scfg.get("step"):
+            ln, = target_ax.step(xs, ys, where="post", color=col, linestyle=ls, linewidth=lw, alpha=float(scfg.get("alpha", 0.9)), label=name)
+        else:
+            ln, = target_ax.plot(xs, ys, color=col, linestyle=ls, linewidth=lw, alpha=float(scfg.get("alpha", 0.9)), label=name)
+        if axis_side == "right":
+            right_handles.append(ln)
+        else:
+            left_handles.append(ln)
+
+    fs = float(opts.get("fontSize", 9.0))
+    _apply_common_axes(ax1, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": False}, opts)
+    if spec.get("y2label"):
+        ax2.set_ylabel(str(spec["y2label"]), fontsize=fs, color=spec.get("labelColor", "#1f2937"), labelpad=5)
+    if spec.get("y2lim") and len(spec["y2lim"]) == 2:
+        ax2.set_ylim(float(spec["y2lim"][0]), float(spec["y2lim"][1]))
+    ax2.tick_params(labelsize=max(6.8, fs - 1.0), colors="#374151", width=0.8, length=3.0)
+    if opts.get("showLegend", True):
+        if left_handles:
+            ax1.legend(handles=left_handles, loc=str(spec.get("legendLeftLoc", "upper left")), frameon=True, facecolor="#ffffff", framealpha=0.88, edgecolor="#d1d5db", fontsize=max(6.8, fs - 1.4))
+        if right_handles:
+            ax2.legend(handles=right_handles, loc=str(spec.get("legendRightLoc", "upper right")), frameon=True, facecolor="#ffffff", framealpha=0.88, edgecolor="#d1d5db", fontsize=max(6.8, fs - 1.4))
+
+
+def _draw_line_gradient(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    from matplotlib.colors import LinearSegmentedColormap, to_rgb
+    from matplotlib.patches import Polygon
+
+    ax = fig.add_subplot(111)
+    xs = _num_col(rows, 0)
+    ys = _num_col(rows, 1)
+    line_col = str(spec.get("lineColor") or "#4b5563")
+    grad_col = str(spec.get("gradColor") or colors[0])
+    grad_alpha = float(spec.get("gradAlpha", 0.55))
+    y_min = float(spec.get("ylim", [min(float(np.min(ys)) * 0.85, 0.0), float(np.max(ys)) * 1.15])[0])
+    y_max = float(spec.get("ylim", [min(float(np.min(ys)) * 0.85, 0.0), float(np.max(ys)) * 1.15])[1])
+    segments = spec.get("fillSegments") or [[0, len(xs) - 1]]
+
+    r, g, b = to_rgb(grad_col)
+    cmap = LinearSegmentedColormap.from_list("vgrad", [(r, g, b, 0.03), (r, g, b, grad_alpha)])
+    grad_img = np.linspace(0, 1, 256).reshape(256, 1)
+
+    for seg in segments:
+        i0, i1 = max(0, int(seg[0])), min(len(xs) - 1, int(seg[1]))
+        if i1 <= i0:
+            continue
+        sx, sy = xs[i0:i1 + 1], ys[i0:i1 + 1]
+        poly_pts = [(sx[0], y_min)] + list(zip(sx, sy)) + [(sx[-1], y_min)]
+        clip_poly = Polygon(poly_pts, closed=True, facecolor="none", edgecolor="none")
+        ax.add_patch(clip_poly)
+        im = ax.imshow(grad_img, aspect="auto", cmap=cmap, origin="lower", extent=[float(sx[0]), float(sx[-1]), y_min, max(float(np.max(sy)), y_min + 1e-3)], zorder=1)
+        im.set_clip_path(clip_poly)
+
+    # Vertical dashed drop lines at each point
+    for x, y in zip(xs, ys):
+        ax.plot([x, x], [y_min, y], color="#e5e7eb", linestyle="--", linewidth=0.8, zorder=1.5)
+
+    ax.plot(xs, ys, color=line_col, linewidth=float(spec.get("lw", 2.4)), marker="o", markersize=float(spec.get("markerSize", 6.8)), markerfacecolor=spec.get("markerFace", "#ffffff"), markeredgecolor=line_col, markeredgewidth=1.6, zorder=4)
+
+    if spec.get("dataLabels", True):
+        fmt = str(spec.get("labelFmt", "{:.0f}" if np.all(np.abs(ys - np.round(ys)) < 1e-6) else "{:.2f}"))
+        fs = float(opts.get("fontSize", 9.5))
+        y_off = (y_max - y_min) * float(spec.get("labelOffset", 0.055))
+        for x, y in zip(xs, ys):
+            ax.text(x, y + y_off, fmt.format(y), ha="center", va="bottom", fontsize=fs, fontweight="bold", color="#374151", zorder=5)
+
+    ax.set_xlim(float(xs[0]) - 0.55, float(xs[-1]) + 0.55)
+    ax.set_ylim(y_min, y_max)
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": True, "showGrid": False}, opts)
+
+
+def _draw_bar_split(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    ax = fig.add_subplot(111)
+    labels = [r[0] for r in rows]
+    vals = _num_col(rows, 1)
+    xs = np.arange(len(labels))
+    split_idx = int(spec.get("splitIndex", max(1, len(labels) // 3)))
+    c_left = str(spec.get("leftColor") or "#b7dca2")
+    c_right = str(spec.get("rightColor") or "#c4c4c4")
+    bar_cols = [c_left if i < split_idx else c_right for i in range(len(labels))]
+    ax.bar(xs, vals, width=float(spec.get("barWidth", 0.45)), color=bar_cols, edgecolor="none", zorder=3)
+    ax.axvline(split_idx - 0.5, color=str(spec.get("splitLineColor", "#4b6b94")), linestyle="--", linewidth=1.4, zorder=4)
+    ax.set_xticks(xs)
+    ax.set_xticklabels(labels, rotation=float(spec.get("xtickRotation", 45)), ha="right", fontsize=max(6.2, float(opts.get("fontSize", 8.5)) - 1.3))
+    ax.set_xlim(-0.8, len(labels) - 0.2)
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": True, "showGrid": True, "gridAxis": "y"}, opts)
+
+
+def _draw_area_layered(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    ax = fig.add_subplot(111)
+    xs = np.arange(len(rows))
+    names = headers[1:]
+    pal = list(spec.get("colors") or ["#4472c4", "#ed7d31", "#70ad47"])
+    for j, name in enumerate(names):
+        ys = _num_col(rows, j + 1)
+        ax.fill_between(xs, 0, ys, color=pal[j % len(pal)], alpha=float(spec.get("alpha", 0.96)), zorder=2 + j)
+    ax.set_xlim(0, max(1, len(rows) - 1))
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": True, "showGrid": True, "gridAxis": "y"}, opts)
+
+
+def _draw_grid_map(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap_name: str, spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    ax = fig.add_subplot(111)
+    mat = np.array([[_f(v, 0.0) for v in r] for r in rows], dtype=float)
+    nr, nc = mat.shape
+    xlim = spec.get("xlim") or [0.0, float(nc)]
+    ylim = spec.get("ylim") or [0.0, float(nr)]
+    cmap = str(spec.get("cmap") or cmap_name or "coolwarm")
+    ax.imshow(
+        mat, cmap=cmap, origin="upper", aspect="auto",
+        extent=[float(xlim[0]), float(xlim[1]), float(ylim[0]), float(ylim[1])],
+        vmin=spec.get("vmin"), vmax=spec.get("vmax"), alpha=float(spec.get("alpha", 0.88)), zorder=1,
+    )
+    # Optional fine synthetic urban street network backdrop (seeded deterministically)
+    if spec.get("streetGrid", False):
+        rng = np.random.default_rng(int(spec.get("seed", 42)))
+        x0, x1 = float(xlim[0]), float(xlim[1])
+        y0, y1 = float(ylim[0]), float(ylim[1])
+        for _ in range(int(spec.get("streetDensity", 65))):
+            sx = rng.uniform(x0, x1)
+            sy = rng.uniform(y0, y1)
+            ang = rng.choice([0.0, 0.15, 1.57, 1.42, 0.78])
+            L = rng.uniform(0.06, 0.28) * (x1 - x0)
+            ax.plot([sx, sx + L * math.cos(ang)], [sy, sy + L * math.sin(ang) * (y1 - y0) / max(1e-6, x1 - x0)], color="#ffffff", lw=0.45, alpha=0.28, zorder=2)
+    # Grid cell lines + optional numeric cell values
+    if spec.get("showCellLines", True):
+        for cx in np.linspace(float(xlim[0]), float(xlim[1]), nc + 1):
+            ax.axvline(cx, color="#ffffff", lw=0.35, alpha=0.35, zorder=2.2)
+        for cy in np.linspace(float(ylim[0]), float(ylim[1]), nr + 1):
+            ax.axhline(cy, color="#ffffff", lw=0.35, alpha=0.35, zorder=2.2)
+    if spec.get("cellNumbers", False):
+        xs_c = np.linspace(float(xlim[0]), float(xlim[1]), nc, endpoint=False) + (float(xlim[1]) - float(xlim[0])) / (2 * nc)
+        ys_c = np.linspace(float(ylim[1]), float(ylim[0]), nr, endpoint=False) - (float(ylim[1]) - float(ylim[0])) / (2 * nr)
+        nfs = float(spec.get("cellFontSize", 4.6))
+        for r_i in range(nr):
+            for c_i in range(nc):
+                ax.text(xs_c[c_i], ys_c[r_i], f"{int(round(mat[r_i, c_i]))}", ha="center", va="center", fontsize=nfs, color=spec.get("cellTextColor", "#1f2937"), zorder=3)
+    # Optional route polylines
+    for rt in spec.get("routes") or []:
+        pts = rt.get("points") or []
+        if len(pts) >= 2:
+            ax.plot([p[0] for p in pts], [p[1] for p in pts], color=rt.get("color", "#4ade80"), lw=float(rt.get("lw", 1.8)), zorder=4)
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": False, "showGrid": False}, opts)
+
+
+def _draw_field_panel(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap_name: str, spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    from matplotlib.patches import Polygon, Rectangle
+
+    ax = fig.add_subplot(111)
+    mode = str(spec.get("mode", "dem")).lower()
+    seed = int(spec.get("seed", 17))
+    rng = np.random.default_rng(seed)
+    nx, ny = 140, 110
+    X, Y = np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny))
+
+    if mode == "dem":
+        Z = (
+            -0.55 * np.exp(-((Y - 0.80 - 0.14 * np.sin(X * 2.8)) ** 2) / 0.015)
+            - 0.45 * np.exp(-((X - 0.72) ** 2 + (Y - 0.35) ** 2) / 0.12)
+            + 0.35 * np.exp(-((X - 0.12) ** 2 + (Y - 0.42) ** 2) / 0.10)
+            + 0.12 * np.sin(X * 9.0 + Y * 4.0) * np.cos(Y * 7.0)
+            + 0.06 * np.sin(X * 22.0 - Y * 18.0)
+        )
+        ax.imshow(Z, origin="lower", extent=[0, 1, 0, 1], cmap=str(spec.get("cmap", "Blues_r")), aspect="auto", zorder=1)
+        ax.contour(X, Y, Z, levels=8, colors="#1e3a8a", linewidths=0.25, alpha=0.22, zorder=2)
+    elif mode == "streamlines":
+        ax.set_facecolor("#1e2b4d")
+        psi = (
+            0.35 * np.sin(2.8 * np.pi * X) * np.cos(2.4 * np.pi * Y)
+            + 0.25 * np.cos(4.2 * np.pi * X + 1.1) * np.sin(3.6 * np.pi * Y)
+            + 0.18 * np.sin(5.5 * np.pi * (X - Y))
+        )
+        U = -np.gradient(psi, axis=0)
+        V = np.gradient(psi, axis=1)
+        spd = np.hypot(U, V)
+        ax.imshow(spd, origin="lower", extent=[0, 1, 0, 1], cmap="turbo", alpha=0.45, aspect="auto", zorder=1)
+        ax.streamplot(np.linspace(0, 1, nx), np.linspace(0, 1, ny), U, V, color=spd, cmap="viridis", density=2.1, linewidth=0.9, arrowsize=0.55, zorder=2)
+    elif mode == "wind_field":
+        ax.set_facecolor("#33415c")
+        U = -1.0 - 0.25 * np.sin(Y * 4.5) - 0.18 * np.cos(X * 3.0)
+        V = -0.35 + 0.28 * np.cos(X * 4.0 + Y * 2.0)
+        spd = np.hypot(U, V)
+        ax.imshow(spd, origin="lower", extent=[0, 1, 0, 1], cmap="Blues_r", alpha=0.35, aspect="auto", zorder=1)
+        ax.streamplot(np.linspace(0, 1, nx), np.linspace(0, 1, ny), U, V, color="#cbd5e1", density=2.6, linewidth=0.65, arrowsize=0.45, zorder=2)
+    else:  # wave_field
+        ax.set_facecolor("#2d3c59")
+        Z = 0.5 + 0.3 * np.sin(X * 14 + Y * 9) + 0.2 * rng.normal(0, 0.35, (ny, nx))
+        ax.imshow(Z, origin="lower", extent=[0, 1, 0, 1], cmap="PuBu_r", alpha=0.55, aspect="auto", zorder=1)
+        qx = rng.uniform(0.02, 0.98, 420)
+        qy = rng.uniform(0.02, 0.98, 420)
+        ax.scatter(qx, qy, s=rng.uniform(2, 11, 420), color="#bfdbfe", alpha=0.42, linewidths=0, zorder=2)
+
+    # Optional coastline / landmass polygons
+    for poly in spec.get("landPolys") or []:
+        pts = poly.get("points") or []
+        if len(pts) >= 3:
+            ax.add_patch(Polygon(pts, closed=True, facecolor=poly.get("fill", "#374151"), edgecolor=poly.get("stroke", "#9ca3af"), lw=float(poly.get("lw", 0.8)), zorder=4))
+    # Optional Study Area / ROI box
+    roi = spec.get("roiBox")
+    if isinstance(roi, list) and len(roi) == 4:
+        ax.add_patch(Rectangle((float(roi[0]), float(roi[1])), float(roi[2]), float(roi[3]), facecolor="none", edgecolor=str(spec.get("roiColor", "#ffffff")), lw=float(spec.get("roiLw", 1.8)), zorder=5))
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    if not spec.get("showTicks", False):
+        ax.set_xticks([])
+        ax.set_yticks([])
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": False, "showGrid": False}, opts)
+
+
+def _draw_step_timeseries(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    ax = fig.add_subplot(111)
+    xs = _num_col(rows, 0)
+    pal = list(spec.get("colors") or colors)
+    for j in range(1, len(headers)):
+        ys = _num_col(rows, j)
+        col = pal[(j - 1) % len(pal)]
+        if spec.get("useStep", False):
+            ax.step(xs, ys, where="post", color=col, lw=float(spec.get("lw", 0.95)), label=headers[j])
+        else:
+            ax.plot(xs, ys, color=col, lw=float(spec.get("lw", 0.95)), label=headers[j])
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": False, "showGrid": True, "gridAxis": "both"}, opts)
+    if opts.get("showLegend", True):
+        ax.legend(loc=str(spec.get("legendLoc", "upper right")), frameon=True, facecolor="#ffffff", edgecolor="#94a3b8", framealpha=0.92, fontsize=max(6.5, float(opts.get("fontSize", 8.5)) - 1.2))
+
+
+def _draw_multi_series_custom(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    ax = fig.add_subplot(111)
+    xs = _num_col(rows, 0)
+    pal = list(spec.get("colors") or colors)
+    series_cfg = spec.get("series") or []
+    for j in range(1, len(headers)):
+        ys = _num_col(rows, j)
+        scfg = series_cfg[j - 1] if (j - 1) < len(series_cfg) else {}
+        kind = str(scfg.get("type", "line")).lower()
+        col = str(scfg.get("color") or pal[(j - 1) % len(pal)])
+        lbl = str(scfg.get("label") or headers[j])
+        if kind == "bar":
+            ax.bar(xs + float(scfg.get("offset", 0.0)), ys, width=float(scfg.get("width", 0.4)), color=col, alpha=float(scfg.get("alpha", 0.9)), label=lbl, zorder=3)
+        elif kind == "scatter":
+            ax.scatter(xs, ys, s=float(scfg.get("size", 28)), color=col, marker=str(scfg.get("marker", "o")), alpha=float(scfg.get("alpha", 0.9)), label=lbl, zorder=4)
+        elif kind == "area":
+            ax.fill_between(xs, 0, ys, color=col, alpha=float(scfg.get("alpha", 0.35)), label=lbl, zorder=2)
+            ax.plot(xs, ys, color=col, lw=float(scfg.get("lw", 1.5)), zorder=3)
+        elif kind == "step":
+            ax.step(xs, ys, where="post", color=col, lw=float(scfg.get("lw", 1.5)), ls=str(scfg.get("ls", "-")), label=lbl, zorder=3)
+        else:
+            ax.plot(xs, ys, color=col, lw=float(scfg.get("lw", 1.8)), ls=str(scfg.get("ls", "-")), marker=scfg.get("marker") or None, markersize=float(scfg.get("markerSize", 5.0)), alpha=float(scfg.get("alpha", 0.95)), label=lbl, zorder=3)
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), spec, opts)
+    if opts.get("showLegend", True) and len(headers) > 2:
+        ax.legend(loc=str(spec.get("legendLoc", "best")), frameon=bool(spec.get("legendFrame", True)), fontsize=max(6.8, float(opts.get("fontSize", 9.0)) - 1.2))
+
+
+def render_pro_chart_into_figure(
+    fig: Any,
+    chart_type: str,
+    headers: List[str],
+    rows: List[List[str]],
+    colors: List[str],
+    cmap_name: str,
+    opts: Dict[str, Any],
+) -> None:
+    """Dispatch declarative pro publication chart types onto matplotlib Figure."""
+    spec = opts.get("styleSpec") if isinstance(opts.get("styleSpec"), dict) else {}
+    if chart_type == "bar3d":
+        _draw_bar3d(fig, headers, rows, colors, cmap_name, spec, opts)
+        fig.subplots_adjust(left=0.04, right=0.94, bottom=0.08, top=0.90)
+    elif chart_type == "area3d_stacked":
+        _draw_area3d_stacked(fig, headers, rows, colors, spec, opts)
+        fig.tight_layout(pad=0.6)
+    elif chart_type == "dual_axis_line":
+        _draw_dual_axis_line(fig, headers, rows, colors, spec, opts)
+        fig.tight_layout(pad=0.65)
+    elif chart_type == "line_gradient":
+        _draw_line_gradient(fig, headers, rows, colors, spec, opts)
+        fig.tight_layout(pad=0.65)
+    elif chart_type == "bar_split":
+        _draw_bar_split(fig, headers, rows, colors, spec, opts)
+        fig.tight_layout(pad=0.65)
+    elif chart_type == "area_layered":
+        _draw_area_layered(fig, headers, rows, colors, spec, opts)
+        fig.tight_layout(pad=0.65)
+    elif chart_type == "grid_map":
+        _draw_grid_map(fig, headers, rows, colors, cmap_name, spec, opts)
+        fig.tight_layout(pad=0.5)
+    elif chart_type == "field_panel":
+        _draw_field_panel(fig, headers, rows, colors, cmap_name, spec, opts)
+        fig.subplots_adjust(left=0.08 if spec.get("showTicks") else 0.01, right=0.99, bottom=0.08 if spec.get("showTicks") else 0.01, top=0.99)
+    elif chart_type == "step_timeseries":
+        _draw_step_timeseries(fig, headers, rows, colors, spec, opts)
+        fig.tight_layout(pad=0.55)
+    elif chart_type == "multi_series_custom":
+        _draw_multi_series_custom(fig, headers, rows, colors, spec, opts)
+        fig.tight_layout(pad=0.6)

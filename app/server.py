@@ -34,6 +34,7 @@ APP_DIR = pathlib.Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
 sys.path.insert(0, str(APP_DIR))
 
+from ai_runtime import AIJobTracker, ReferenceRegistry, handle_render_request, handle_search_request
 from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
@@ -69,6 +70,10 @@ PAIRED_AI_PATHS = {
     "/api/ai/cancel",
     "/api/ai/preview",
     "/api/ai/quick",
+    "/api/ai/attach-ref",
+    "/api/ai/search",
+    "/api/ai/status",
+    "/api/render",
 }
 
 
@@ -116,14 +121,16 @@ class AppRuntime:
         self.ai_running = False
         self.ai_cancelled = False
         self._ai_proc: Optional[subprocess.Popen] = None
-        self.ai_conversation_id = ""
+        self.ai_conversation_ids: Dict[str, str] = {}
+        self.refs = ReferenceRegistry()
+        self.jobs = AIJobTracker()
         self.httpd: Optional[ThreadingHTTPServer] = None
         self.agy_bin = find_local_agy_bin()
 
     def switch_project(self, new_dir: pathlib.Path) -> Dict[str, Any]:
         self.store = SceneStore(new_dir)
         self.active_fig_id = self.store.payload["figures"][0]["id"]
-        self.ai_conversation_id = ""
+        self.ai_conversation_ids.clear()
         self.hub.broadcast("project_changed", {"projectDir": str(self.store.project_dir)})
         return self.bootstrap_data()
 
@@ -171,9 +178,10 @@ class AppRuntime:
         finally:
             sock.close()
 
-    def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str]) -> Dict[str, Any]:
+    def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "") -> Dict[str, Any]:
         srv_url = f"http://127.0.0.1:{self.port}"
-        ctx = self.store.build_ai_prompt(fig_id, instruction, selected_ids, srv_url)
+        eff_ref = ref_image_path or self.refs.get_ref(fig_id)
+        ctx = self.store.build_ai_prompt(fig_id, instruction, selected_ids, srv_url, ref_image_path=eff_ref)
         return {"ok": True, **ctx}
 
     def cancel_in_app_ai(self) -> Dict[str, Any]:
@@ -193,42 +201,43 @@ class AppRuntime:
         self.hub.broadcast("ai_status", {"running": False, "stage": "已停止本次 AI 操作"})
         return {"ok": True, "cancelled": True}
 
-    def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str]) -> Dict[str, Any]:
+    def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False) -> Dict[str, Any]:
         if not self.agy_bin:
             return {"ok": False, "code": "ERR_AI_UNAVAILABLE", "error": "Local agy CLI not found."}
+        if ref_image_path:
+            att = self.refs.attach_from_path(self.store.project_dir, fig_id, ref_image_path)
+            if not att.get("ok"):
+                return att
+            ref_image_path = att["refImagePath"]
+            self.store.blocked_ref_hashes = self.refs.blocked_hashes()
+        eff_ref = ref_image_path or self.refs.get_ref(fig_id)
         with self.ai_lock:
             if self.ai_running:
                 return {"ok": False, "code": "ERR_AI_BUSY", "error": "An AI task is already running."}
             self.ai_running = True
             self.ai_cancelled = False
+            if reset_session:
+                self.ai_conversation_ids.pop(fig_id, None)
 
-        ctx = self.preview_ai_context(fig_id, instruction, selected_ids)
+        ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref)
+        run_id = self.jobs.start(fig_id, instruction, eff_ref)
 
         def worker() -> None:
             try:
-                self.hub.broadcast("ai_status", {"running": True, "stage": "正在读取画布坐标与诊断信息..."})
+                self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "stage": "正在读取参考图与画布坐标..."})
                 cmd = [
                     self.agy_bin, "-p", ctx["prompt"],
                     "--output-format", "stream-json",
                     "--mode", "auto",
                     "--disable-slash-commands",
-                    "--print-timeout", "180s",
+                    "--print-timeout", "480s",
                 ]
-                if self.ai_conversation_id:
-                    cmd.extend(["-r", self.ai_conversation_id])
-
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(self.store.project_dir),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                )
+                prev_cid = self.ai_conversation_ids.get(fig_id, "")
+                if prev_cid:
+                    cmd.extend(["-r", prev_cid])
+                proc = subprocess.Popen(cmd, cwd=str(self.store.project_dir), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
                 with self.ai_lock:
                     self._ai_proc = proc
-
                 final_chunks: List[str] = []
                 assert proc.stdout is not None
                 for raw_line in proc.stdout:
@@ -239,48 +248,37 @@ class AppRuntime:
                         evt = json.loads(line)
                     except json.JSONDecodeError:
                         final_chunks.append(line)
-                        self.hub.broadcast("ai_stream", {"text": line[:200]})
                         continue
                     cid = evt.get("conversation_id") or evt.get("conversationId") or ""
                     if cid:
-                        self.ai_conversation_id = cid
-                    txt = ""
-                    if isinstance(evt.get("text"), str):
-                        txt = evt["text"]
-                    elif isinstance(evt.get("delta"), str):
-                        txt = evt["delta"]
-                    elif isinstance(evt.get("result"), str):
-                        txt = evt["result"]
-                    elif isinstance(evt.get("message"), dict):
+                        self.ai_conversation_ids[fig_id] = cid
+                    txt = evt.get("text") if isinstance(evt.get("text"), str) else (evt.get("delta") if isinstance(evt.get("delta"), str) else (evt.get("result") if isinstance(evt.get("result"), str) else ""))
+                    if not txt and isinstance(evt.get("message"), dict):
                         content = evt["message"].get("content")
-                        if isinstance(content, str):
-                            txt = content
-                        elif isinstance(content, list):
-                            txt = "".join(c.get("text", "") for c in content if isinstance(c, dict))
+                        txt = content if isinstance(content, str) else ("".join(c.get("text", "") for c in content if isinstance(c, dict)) if isinstance(content, list) else "")
                     if txt:
                         final_chunks.append(txt)
-                        self.hub.broadcast("ai_stream", {"text": txt[-300:]})
-
+                        self.jobs.update_stage(run_id, txt[-120:])
+                        self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "text": txt[-300:]})
                 err_out = proc.stderr.read().strip() if proc.stderr else ""
                 rc = proc.wait()
                 was_cancelled = self.ai_cancelled
-                if was_cancelled:
-                    self.hub.broadcast("ai_done", {"ok": False, "cancelled": True, "reply": "已按你的要求停止本次 AI 修改。", "exitCode": rc})
-                else:
-                    summary = "\n".join(final_chunks[-6:]).strip() or (err_out if rc != 0 else "已完成画布修改。")
-                    self.hub.broadcast("ai_done", {"ok": rc == 0, "cancelled": False, "reply": summary[:1200], "exitCode": rc})
+                reply = "已按你的要求停止本次 AI 修改。" if was_cancelled else ("\n".join(final_chunks[-6:]).strip() or (err_out if rc != 0 else "已完成画布修改。"))
+                self.jobs.finish(run_id, ok=(rc == 0 and not was_cancelled), cancelled=was_cancelled, reply=reply[:2000], exit_code=rc)
+                self.hub.broadcast("ai_done", {"ok": rc == 0 and not was_cancelled, "cancelled": was_cancelled, "runId": run_id, "figId": fig_id, "reply": reply[:1200], "exitCode": rc})
             except OSError as exc:
                 LOGGER.error("AI worker subprocess error: %s", exc)
-                self.hub.broadcast("ai_done", {"ok": False, "cancelled": False, "code": "ERR_AI_UNAVAILABLE", "reply": str(exc), "exitCode": -1})
+                self.jobs.finish(run_id, ok=False, cancelled=False, reply=str(exc), exit_code=-1)
+                self.hub.broadcast("ai_done", {"ok": False, "cancelled": False, "runId": run_id, "code": "ERR_AI_UNAVAILABLE", "reply": str(exc), "exitCode": -1})
             finally:
                 with self.ai_lock:
                     self._ai_proc = None
                     self.ai_running = False
                     self.ai_cancelled = False
-                self.hub.broadcast("ai_status", {"running": False, "stage": ""})
+                self.hub.broadcast("ai_status", {"running": False, "runId": run_id, "stage": ""})
 
         threading.Thread(target=worker, daemon=True).start()
-        return {"ok": True, "started": True}
+        return {"ok": True, "started": True, "runId": run_id, "figId": fig_id, "promptVersion": ctx.get("promptVersion", "")}
 
 
 def make_handler(rt: AppRuntime):
@@ -468,6 +466,9 @@ def make_handler(rt: AppRuntime):
             if path == "/api/trace":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 return self._send_json(rt.store.extract_edit_trace(fid))
+            if path == "/api/ai/status":
+                rid = (qs.get("runId") or [""])[0]
+                return self._send_json(rt.jobs.get(rid))
             if path == "/api/ai/preview":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 inst = (qs.get("instruction") or [""])[0]
@@ -537,7 +538,25 @@ def make_handler(rt: AppRuntime):
                 fid = body.get("figId") or rt.active_fig_id
                 inst = str(body.get("instruction") or "").strip()
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
-                return self._send_json(rt.preview_ai_context(fid, inst, sel))
+                return self._send_json(rt.preview_ai_context(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or "")))
+
+            if path == "/api/ai/attach-ref":
+                fid = body.get("figId") or rt.active_fig_id
+                if body.get("clear"):
+                    rt.refs.clear_ref(fid)
+                    return self._send_json({"ok": True, "figId": fid, "refImagePath": ""})
+                res = rt.refs.attach_from_base64(rt.store.project_dir, fid, str(body.get("fileName") or "ref.png"), str(body.get("base64Data") or "")) if body.get("base64Data") else rt.refs.attach_from_path(rt.store.project_dir, fid, str(body.get("path") or ""))
+                if res.get("ok"):
+                    rt.store.blocked_ref_hashes = rt.refs.blocked_hashes()
+                return self._send_json(res, 200 if res.get("ok") else 400)
+
+            if path == "/api/ai/search":
+                st_code, res = handle_search_request(rt, body)
+                return self._send_json(res, st_code)
+
+            if path == "/api/render":
+                st_code, res = handle_render_request(rt, body)
+                return self._send_json(res, st_code)
 
             if path == "/api/ai/run":
                 fid = body.get("figId") or rt.active_fig_id
@@ -545,7 +564,7 @@ def make_handler(rt: AppRuntime):
                 if not inst:
                     return self._send_json({"ok": False, "code": "ERR_EMPTY_INSTRUCTION", "error": "Empty AI instruction."}, 400)
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
-                return self._send_json(rt.run_in_app_ai(fid, inst, sel))
+                return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False))))
 
             if path == "/api/ai/cancel":
                 return self._send_json(rt.cancel_in_app_ai())
