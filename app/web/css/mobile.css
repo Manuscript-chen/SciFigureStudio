@@ -251,6 +251,14 @@
     .chart-split {
       grid-template-columns: 1fr;
     }
+    .set-item-wrap {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+    .set-drop-wrap {
+      width: 100%;
+    }
 
     /* U9 Mandatory Mobile Input Font Size >= 16px (Prevents iOS/Android auto-zoom!) */
     input[type="text"],

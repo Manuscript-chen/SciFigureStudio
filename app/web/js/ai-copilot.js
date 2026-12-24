@@ -4,6 +4,7 @@ import {
   APP, apiGet, apiPost, escAttr, flushSyncScene, getCurFig, getScene,
   humanError, pushHistory, showToast,
 } from "/js/state.js";
+import { applyAiConfigSnapshot, updateBoundSessionId } from "/js/ai-config-ui.js";
 import { getRemoteHost, isOfflineApp, renderSvgToPngBlobOffline } from "/js/offline-runtime.js";
 import { serializeCleanSvg } from "/js/svg-render.js";
 
@@ -250,11 +251,15 @@ export function renderAiDrawerMeta() {
     badge.textContent = String(hist.length);
     badge.classList.toggle("is-hidden", !hist.length);
   }
-  const sub = document.getElementById("aiSubbar");
-  if (sub) {
-    const ok = APP.boot?.agyAvailable;
-    const isPaired = Boolean(APP.boot?.isLoopback || APP.boot?.mobilePaired || APP.boot?.aiAuthorized);
-    sub.textContent = !isPaired ? "请先输入电脑配对码解锁" : (ok ? "本机免额外 API 实时共绘就绪" : "本机快捷优化就绪");
+  if (APP.aiConfig) {
+    applyAiConfigSnapshot(APP.aiConfig);
+  } else {
+    const sub = document.getElementById("aiSubbar");
+    if (sub) {
+      const ok = APP.boot?.agyAvailable;
+      const isPaired = Boolean(APP.boot?.isLoopback || APP.boot?.mobilePaired || APP.boot?.aiAuthorized);
+      sub.textContent = !isPaired ? "请先输入电脑配对码解锁" : (ok ? "本机免额外 API 实时共绘就绪" : "本机快捷优化就绪");
+    }
   }
   const memCount = (APP.memories?.projectRules?.length || 0) + (APP.memories?.userPreferences?.length || 0);
   const memEl = document.getElementById("settingsMemCount");
@@ -312,7 +317,14 @@ export async function runInAppAi() {
   appendChatMsg("user", req, { target: tgt });
   if (inp) inp.value = "";
   setAiBusyUi(true, "正在读取画布并执行修改...");
-  const r = await apiPost("/api/ai/run", { figId: APP.figId, instruction: req, selectedIds: APP.selectedIds, refImagePath: APP.aiRefImagePath || "" });
+  const r = await apiPost("/api/ai/run", {
+    figId: APP.figId,
+    instruction: req,
+    selectedIds: APP.selectedIds,
+    refImagePath: APP.aiRefImagePath || "",
+    model: APP.aiConfig?.model || "",
+    effort: APP.aiConfig?.effort || "",
+  });
   if (!r.ok) {
     setAiBusyUi(false);
     const msg = humanError(r, "启动 AI 助手失败");
@@ -351,12 +363,14 @@ export function connectLiveEvents() {
   _sseSource.addEventListener("ai_status", (ev) => {
     try {
       const d = JSON.parse(ev.data);
+      if (d.sessionId) updateBoundSessionId(d.figId, d.sessionId);
       setAiBusyUi(Boolean(d.running), d.stage || "");
     } catch (err) { void err; }
   });
   _sseSource.addEventListener("ai_done", (ev) => {
     try {
       const d = JSON.parse(ev.data);
+      if (d.sessionId) updateBoundSessionId(d.figId, d.sessionId);
       setAiBusyUi(false);
       const reply = (d.reply || "").trim() || (d.ok ? "已完成画布修改。" : "本次修改未完成。");
       const lines = reply.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);

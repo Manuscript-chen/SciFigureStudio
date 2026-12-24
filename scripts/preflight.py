@@ -336,6 +336,36 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
                 errs.append("Loopback bootstrap leaked LAN URL")
             fig_id = boot["activeFigId"]
 
+            # AI Config (Model/Effort/Session) persistence & CLI flag verification
+            from agy_bridge import AgyBridge
+            st_cfg0, cfg0 = _http_req(f"{srv_url}/api/ai/config?fig={fig_id}")
+            if st_cfg0 != 200 or not cfg0.get("ok") or not cfg0.get("models"):
+                errs.append(f"GET /api/ai/config failed: {st_cfg0} {cfg0}")
+            st_cfg_bad, _ = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "effort": "invalid_level"})
+            if st_cfg_bad != 400:
+                errs.append(f"POST /api/ai/config accepted invalid effort: {st_cfg_bad}")
+            st_cfg1, cfg1 = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "model": "claude-opus-5-5-high", "effort": "high"})
+            if st_cfg1 != 200 or cfg1.get("model") != "claude-opus-5-5-high" or cfg1.get("effort") != "high":
+                errs.append(f"POST /api/ai/config did not persist model/effort: {cfg1}")
+            st_cfg_rst, cfg_rst = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "model": "", "effort": "", "resetSessionFigId": fig_id})
+            if st_cfg_rst != 200 or cfg_rst.get("model") != "" or cfg_rst.get("effort") != "" or cfg_rst.get("sessionId") != "":
+                errs.append(f"POST /api/ai/config reset failed: {cfg_rst}")
+            old_mem_env = os.environ.get("SCIFIGURE_MEMORY_DIR")
+            os.environ["SCIFIGURE_MEMORY_DIR"] = str(iso_mem)
+            try:
+                br = AgyBridge("agy")
+                br.apply_post(iso_proj, fig_id, {"model": "gemini-4-neon-xhigh", "effort": "xhigh"})
+                br.set_session(iso_proj, fig_id, "conv-test-123456")
+                cmd_t, m_t, e_t = br.build_command("test", APP_DIR, iso_proj, fig_id)
+                if "--model" not in cmd_t or "gemini-4-neon-xhigh" not in cmd_t or "--effort" not in cmd_t or "xhigh" not in cmd_t or "-r" not in cmd_t or "conv-test-123456" not in cmd_t or m_t != "gemini-4-neon-xhigh" or e_t != "xhigh":
+                    errs.append(f"AgyBridge.build_command missing expected flags: {cmd_t}")
+                br.apply_post(iso_proj, fig_id, {"model": "", "effort": "", "resetSessionFigId": fig_id})
+            finally:
+                if old_mem_env is None:
+                    os.environ.pop("SCIFIGURE_MEMORY_DIR", None)
+                else:
+                    os.environ["SCIFIGURE_MEMORY_DIR"] = old_mem_env
+
             # AI Preview, Math, Chart, Quick Fix, Fast PNG, Swap Path Wall, MCP
             st_p, prev = _http_req(f"{srv_url}/api/ai/preview", payload={"figId": fig_id, "instruction": "对齐三张卡片", "selectedIds": []})
             if st_p != 200 or "对齐三张卡片" not in prev.get("prompt", ""):

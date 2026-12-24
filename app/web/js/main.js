@@ -6,6 +6,7 @@ import {
   openLearningReviewModal, refreshAiContextPreview, registerCopilotCallbacks,
   renderAiDrawerMeta, runInAppAi, runQuickLocalFix, setAiBusyUi, toggleAiChatWide, toggleAiDrawer,
 } from "/js/ai-copilot.js";
+import { applyAiConfigSnapshot, fetchAiConfig, initAiConfigUi } from "/js/ai-config-ui.js";
 import { initAiRefSearch } from "/js/ai-ref-search.js";
 import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { closeChartModal, initChartModal, insertAutoSubfigBadge, isChartModalOpen, openChartModal } from "/js/chart-modal.js";
@@ -79,6 +80,7 @@ function switchFigureById(figId) {
   renderCanvas();
   renderSidebarAll();
   renderAiDrawerMeta();
+  fetchAiConfig({ figId });
   updateHistoryButtons();
   requestAnimationFrame(fitViewport);
 }
@@ -277,6 +279,7 @@ async function bootApp() {
   APP.payload = data.payload;
   APP.scenes = data.scenes || {};
   APP.memories = data.memories || APP.memories;
+  if (data.aiConfig) applyAiConfigSnapshot(data.aiConfig);
   setAiBusyUi(Boolean(data.aiRunning));
 
   const projName = (data.projectDir || "").split(/[\\/]/).filter(Boolean).pop() || "工程";
@@ -287,6 +290,7 @@ async function bootApp() {
   const figs = APP.payload.figures || [];
   const urlFig = new URLSearchParams(window.location.search).get("fig");
   APP.figId = (urlFig && figs.some((f) => f.id === urlFig)) ? urlFig : (data.activeFigId || (figs[0]?.id || ""));
+  if (APP.figId && data.aiConfig && data.aiConfig.figId !== APP.figId) fetchAiConfig({ figId: APP.figId });
   APP.selectedIds = [];
   renderCanvas();
   renderSidebarAll();
@@ -316,6 +320,7 @@ function initUI() {
   initMathModal();
   initChartModal();
   initColorStudio();
+  initAiConfigUi();
   initAiRefSearch();
 
   const shapeSearch = document.getElementById("shapeSearchInp");

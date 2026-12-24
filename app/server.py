@@ -18,7 +18,6 @@ import logging
 import os
 import pathlib
 import queue
-import shutil
 import socket
 import subprocess
 import sys
@@ -34,6 +33,7 @@ APP_DIR = pathlib.Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
 sys.path.insert(0, str(APP_DIR))
 
+from agy_bridge import AgyBridge
 from ai_runtime import AIJobTracker, ReferenceRegistry, handle_render_request, handle_search_request, parse_agy_stream_event
 from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
@@ -57,24 +57,8 @@ from workspace_defaults import find_local_agy_bin, resolve_default_project, reso
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
 LOGGER = logging.getLogger("scifigure.server")
 
-STRICT_LOOPBACK_PATHS = {
-    "/api/project/pick",
-    "/api/project/open",
-    "/api/open-folder",
-    "/api/shutdown",
-    "/api/mobile/pairing",
-    "/api/mobile/revoke",
-}
-PAIRED_AI_PATHS = {
-    "/api/ai/run",
-    "/api/ai/cancel",
-    "/api/ai/preview",
-    "/api/ai/quick",
-    "/api/ai/attach-ref",
-    "/api/ai/search",
-    "/api/ai/status",
-    "/api/render",
-}
+STRICT_LOOPBACK_PATHS = {"/api/project/pick", "/api/project/open", "/api/open-folder", "/api/shutdown", "/api/mobile/pairing", "/api/mobile/revoke"}
+PAIRED_AI_PATHS = {"/api/ai/run", "/api/ai/cancel", "/api/ai/config", "/api/ai/preview", "/api/ai/quick", "/api/ai/attach-ref", "/api/ai/search", "/api/ai/status", "/api/render"}
 
 
 class EventHub:
@@ -121,16 +105,15 @@ class AppRuntime:
         self.ai_running = False
         self.ai_cancelled = False
         self._ai_procs: Dict[str, subprocess.Popen] = {}
-        self.ai_conversation_ids: Dict[str, str] = {}
         self.refs = ReferenceRegistry()
         self.jobs = AIJobTracker()
         self.httpd: Optional[ThreadingHTTPServer] = None
         self.agy_bin = find_local_agy_bin()
+        self.agy_cfg = AgyBridge(self.agy_bin)
 
     def switch_project(self, new_dir: pathlib.Path) -> Dict[str, Any]:
         self.store = SceneStore(new_dir)
         self.active_fig_id = self.store.payload["figures"][0]["id"]
-        self.ai_conversation_ids.clear()
         self.hub.broadcast("project_changed", {"projectDir": str(self.store.project_dir)})
         return self.bootstrap_data()
 
@@ -161,6 +144,7 @@ class AppRuntime:
             "pairedCount": self.pairing.paired_count(),
             "agyAvailable": bool(self.agy_bin),
             "aiRunning": self.ai_running,
+            "aiConfig": self.agy_cfg.snapshot(self.store.project_dir, self.active_fig_id),
             "payload": self.store.payload,
             "scenes": self.store.scenes,
             "memories": self.store.get_relevant_memories(),
@@ -201,7 +185,7 @@ class AppRuntime:
         self.hub.broadcast("ai_status", {"running": False, "stage": "已停止本次 AI 操作"})
         return {"ok": True, "cancelled": True}
 
-    def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False) -> Dict[str, Any]:
+    def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False, model: str = "", effort: str = "") -> Dict[str, Any]:
         if not self.agy_bin:
             return {"ok": False, "code": "ERR_AI_UNAVAILABLE", "error": "Local agy CLI not found."}
         if ref_image_path:
@@ -218,27 +202,21 @@ class AppRuntime:
             self.ai_running = True
             self.ai_cancelled = False
             if reset_session:
-                self.ai_conversation_ids.pop(fig_id, None)
+                self.agy_cfg.clear_session(self.store.project_dir, fig_id)
 
         ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref)
         run_id = self.jobs.start(fig_id, instruction, eff_ref)
+        cmd, used_model, used_effort = self.agy_cfg.build_command(ctx["prompt"], APP_DIR, self.store.project_dir, fig_id, model_override=model, effort_override=effort)
+        cmd.extend(["--print-timeout", "480s"])
 
         def worker() -> None:
             try:
-                self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "stage": "正在读取参考图与画布坐标..."})
-                cmd = [
-                    self.agy_bin, "-p", ctx["prompt"],
-                    "--output-format", "stream-json",
-                    "--mode", "auto",
-                    "--dangerously-skip-permissions",
-                    "--disable-slash-commands",
-                    "--add-dir", str(APP_DIR),
-                    "--print-timeout", "480s",
-                ]
-                prev_cid = self.ai_conversation_ids.get(fig_id, "")
-                if prev_cid:
-                    cmd.extend(["-r", prev_cid])
-                proc = subprocess.Popen(cmd, cwd=str(self.store.project_dir), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+                cur_cid = self.agy_cfg.get_session(self.store.project_dir, fig_id)
+                self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "stage": "正在读取参考图与画布坐标..."})
+                p_kw: Dict[str, Any] = {"cwd": str(self.store.project_dir), "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "encoding": "utf-8", "errors": "replace"}
+                if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+                    p_kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+                proc = subprocess.Popen(cmd, **p_kw)
                 with self.ai_lock:
                     self._ai_procs[fig_id] = proc
                 final_chunks: List[str] = []
@@ -253,11 +231,14 @@ class AppRuntime:
                         final_chunks.append(line)
                         continue
                     cid, stage, txt = parse_agy_stream_event(evt)
+                    cid_changed = bool(cid and cid != cur_cid)
                     if cid:
-                        self.ai_conversation_ids[fig_id] = cid
-                    if stage:
-                        self.jobs.update_stage(run_id, stage)
-                        self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "stage": stage})
+                        cur_cid = cid
+                        self.agy_cfg.set_session(self.store.project_dir, fig_id, cid)
+                    if stage or cid_changed:
+                        if stage:
+                            self.jobs.update_stage(run_id, stage)
+                        self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "stage": stage or "已连接 Antigravity 会话..."})
                     if txt:
                         final_chunks.append(txt)
                         self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "text": txt[-300:]})
@@ -266,7 +247,7 @@ class AppRuntime:
                 was_cancelled = self.ai_cancelled
                 reply = "已按你的要求停止本次 AI 修改。" if was_cancelled else ("\n".join(final_chunks[-6:]).strip() or (err_out if rc != 0 else "已完成画布修改。"))
                 self.jobs.finish(run_id, ok=(rc == 0 and not was_cancelled), cancelled=was_cancelled, reply=reply[:2000], exit_code=rc)
-                self.hub.broadcast("ai_done", {"ok": rc == 0 and not was_cancelled, "cancelled": was_cancelled, "runId": run_id, "figId": fig_id, "reply": reply[:1200], "exitCode": rc})
+                self.hub.broadcast("ai_done", {"ok": rc == 0 and not was_cancelled, "cancelled": was_cancelled, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "model": used_model, "effort": used_effort, "reply": reply[:1200], "exitCode": rc})
             except OSError as exc:
                 LOGGER.error("AI worker subprocess error: %s", exc)
                 self.jobs.finish(run_id, ok=False, cancelled=False, reply=str(exc), exit_code=-1)
@@ -468,6 +449,9 @@ def make_handler(rt: AppRuntime):
             if path == "/api/trace":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 return self._send_json(rt.store.extract_edit_trace(fid))
+            if path == "/api/ai/config":
+                fid = (qs.get("fig") or [rt.active_fig_id])[0]
+                return self._send_json(rt.agy_cfg.snapshot(rt.store.project_dir, fid, force_refresh=(qs.get("refresh") or [""])[0] == "1"))
             if path == "/api/ai/status":
                 rid = (qs.get("runId") or [""])[0]
                 return self._send_json(rt.jobs.get(rid))
@@ -560,13 +544,17 @@ def make_handler(rt: AppRuntime):
                 st_code, res = handle_render_request(rt, body)
                 return self._send_json(res, st_code)
 
+            if path == "/api/ai/config":
+                st_cfg, res_cfg = rt.agy_cfg.apply_post(rt.store.project_dir, rt.active_fig_id, body)
+                return self._send_json(res_cfg, st_cfg)
+
             if path == "/api/ai/run":
                 fid = body.get("figId") or rt.active_fig_id
                 inst = str(body.get("instruction") or "").strip()
                 if not inst:
                     return self._send_json({"ok": False, "code": "ERR_EMPTY_INSTRUCTION", "error": "Empty AI instruction."}, 400)
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
-                return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False))))
+                return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False)), model=str(body.get("model") or ""), effort=str(body.get("effort") or "")))
 
             if path == "/api/ai/cancel":
                 return self._send_json(rt.cancel_in_app_ai())
@@ -748,13 +736,7 @@ def _launch_desktop_window(url: str) -> None:
     browser = next((c for c in candidates if pathlib.Path(c).exists()), "")
     profile = resolve_profile_dir(APP_DIR.parent)
     if browser:
-        subprocess.Popen([
-            browser,
-            f"--app={url}",
-            f"--user-data-dir={profile}",
-            "--window-size=1480,920",
-            "--disable-features=Translate",
-        ])
+        subprocess.Popen([browser, f"--app={url}", f"--user-data-dir={profile}", "--window-size=1480,920", "--disable-features=Translate"])
     else:
         import webbrowser
         webbrowser.open(url)

@@ -507,6 +507,17 @@ def run_playwright_probes(
             page.wait_for_timeout(240)
             if page.locator("#aiChatFeed .chat-msg").count() < 2:
                 errs.append("AI Chat did not render user + assistant bubbles")
+            # Verify Antigravity Model/Effort custom dropdowns persist & sync with Settings
+            page.click("#aiModelDropBtn")
+            page.wait_for_selector("#aiModelDropBtnMenu.open", state="visible", timeout=3000)
+            page.click('#aiModelDropBtnMenu [data-opt-val="claude-opus-5-5-high"]')
+            page.wait_for_timeout(160)
+            page.click("#aiEffortDropBtn")
+            page.wait_for_selector("#aiEffortDropBtnMenu.open", state="visible", timeout=3000)
+            page.click('#aiEffortDropBtnMenu [data-opt-val="high"]')
+            page.wait_for_timeout(180)
+            if page.locator("#aiModelDropBtn").get_attribute("data-value") != "claude-opus-5-5-high" or page.locator("#aiEffortDropBtn").get_attribute("data-value") != "high":
+                errs.append("AI drawer model/effort custom dropdown did not update state")
             if screenshots_dir:
                 page.screenshot(path=str(screenshots_dir / "desktop_1440_ai_split.png"))
 
@@ -520,13 +531,15 @@ def run_playwright_probes(
             page.click("#btnAiWideToggle")
             page.wait_for_timeout(160)
 
-            # Verify AI Chat History Survives Full Page Reload!
+            # Verify AI Chat History & Antigravity Model/Effort Survive Full Page Reload!
             page.reload(wait_until="networkidle")
             page.wait_for_selector("#mainSvg .svg-atom", state="visible", timeout=10000)
             page.click("#btnToggleAiDrawer")
             page.wait_for_selector("#aiDrawer.open", state="visible", timeout=4000)
             if page.locator("#aiChatFeed .chat-msg").count() < 2:
                 errs.append("AI chat history did not persist across page reload")
+            if page.locator("#aiModelDropBtn").get_attribute("data-value") != "claude-opus-5-5-high" or page.locator("#setAiModelDropBtn").get_attribute("data-value") != "claude-opus-5-5-high":
+                errs.append("Antigravity model preference did not persist or sync with Settings after reload")
             page.keyboard.press("Escape")
             page.wait_for_timeout(140)
 

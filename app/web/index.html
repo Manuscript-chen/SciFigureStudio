@@ -246,6 +246,24 @@
     <!-- Per-Figure Persistent Multi-Session Switcher -->
     <div class="ai-sessions-bar" id="aiSessionsBar"></div>
 
+    <!-- Antigravity Model / Thinking Effort Selector & Live Bound Session ID -->
+    <div class="ai-runtime-bar" id="aiRuntimeBar">
+      <div class="ai-runtime-row">
+        <div class="ai-cfg-model" id="aiModelDropHost"></div>
+        <div class="ai-cfg-effort" id="aiEffortDropHost"></div>
+        <button type="button" class="tb-btn tb-icon-only ai-cfg-refresh" id="btnRefreshAiModels" title="同步本机 Antigravity 模型列表" aria-label="同步本机 Antigravity 模型列表">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        </button>
+      </div>
+      <div class="ai-session-row">
+        <span class="ai-cid-badge" id="aiAgySessionBadge">Antigravity 会话：未绑定（首轮自动创建）</span>
+        <div class="row is-hidden" id="aiCidActions" style="flex-shrink:0;">
+          <button type="button" class="btn-sm btn-xs" id="btnCopyAgyCid">复制 ID</button>
+          <button type="button" class="btn-sm btn-xs" id="btnResetAgyCid">新会话</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Pinned Live Miniature Figure Strip (Visible in Wide Focus Mode) -->
     <div class="ai-wide-preview" id="aiWidePreview">
       <div class="ai-wide-thumb" id="aiWideThumbHost" aria-label="当前画布实时预览"></div>
@@ -729,8 +747,36 @@
           </div>
         </div>
 
-        <!-- Tab 3: AI Co-Working, Memory & Isolated Danger Reset -->
+        <!-- Tab 3: AI Co-Working, Model/Effort, Session & Isolated Danger Reset -->
         <div class="set-pane" data-setpane="ai">
+          <div class="set-group">
+            <div class="set-group-title">Antigravity 模型与会话（即改即生效）</div>
+            <div class="set-item set-item-wrap">
+              <div class="set-item-txt">
+                <strong>默认调用模型</strong>
+                <span>在应用内发送指令时自动传给本机 Antigravity</span>
+              </div>
+              <div class="set-drop-wrap" id="setAiModelDropHost"></div>
+            </div>
+            <div class="set-item set-item-wrap">
+              <div class="set-item-txt">
+                <strong>推理思考强度</strong>
+                <span>控制思考深度，复杂架构重排建议选高或极高</span>
+              </div>
+              <div class="set-drop-wrap" id="setAiEffortDropHost"></div>
+            </div>
+            <div class="set-item set-item-wrap">
+              <div class="set-item-txt">
+                <strong>当前图稿绑定会话</strong>
+                <span id="setAiSessionText">未绑定（发送首条指令后自动关联，可在 Antigravity 会话列表查看）</span>
+              </div>
+              <div class="row" style="flex-shrink:0;">
+                <button type="button" class="btn-sm btn-xs" id="btnSetRefreshModels">同步模型</button>
+                <button type="button" class="btn-sm btn-xs is-hidden" id="btnSetCopyCid">复制 ID</button>
+                <button type="button" class="btn-sm btn-xs is-hidden" id="btnSetResetCid">解绑重开</button>
+              </div>
+            </div>
+          </div>
           <div class="set-group">
             <div class="set-group-title">已积累的排版习惯记忆</div>
             <div class="set-item">

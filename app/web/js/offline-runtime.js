@@ -181,6 +181,16 @@ export async function offlineApiGet(path) {
       projectDir: "local://workspace",
       activeFigId: figs[0].id,
       agyAvailable: false,
+      aiConfig: {
+        ok: true,
+        agyAvailable: false,
+        model: "",
+        effort: "",
+        models: [{ id: "", label: "跟随 Antigravity 默认" }],
+        efforts: [{ value: "", label: "自动（随模型默认）" }],
+        figId: figs[0].id,
+        sessionId: "",
+      },
       lanMode: false,
       isLoopback: false,
       mobilePaired: false,
@@ -190,6 +200,20 @@ export async function offlineApiGet(path) {
       customTemplates: readJson(KEY_TPLS, []),
       favoriteIcons: readJson(KEY_FAVS, []),
       memories: { projectRules: [], userPreferences: [], pendingSkillProposals: 0 },
+    };
+  }
+  if (cleanPath === "/api/ai/config") {
+    return {
+      ok: true,
+      agyAvailable: false,
+      model: "",
+      effort: "",
+      models: [{ id: "", label: "跟随 Antigravity 默认" }],
+      modelsLive: false,
+      modelsNote: "手机离线模式，连接同一 Wi-Fi 下的电脑端后可切换模型",
+      efforts: [{ value: "", label: "自动（随模型默认）" }],
+      figId: "",
+      sessionId: "",
     };
   }
   if (cleanPath === "/api/trace") {
@@ -253,6 +277,18 @@ export async function offlineApiPost(path, body = {}) {
     const arr = Array.from(favs);
     writeJson(KEY_FAVS, arr);
     return { ok: true, favorites: arr };
+  }
+  if (cleanPath === "/api/ai/config") {
+    return {
+      ok: true,
+      agyAvailable: false,
+      model: String(body.model || ""),
+      effort: String(body.effort || ""),
+      models: [{ id: "", label: "跟随 Antigravity 默认" }],
+      efforts: [{ value: "", label: "自动（随模型默认）" }],
+      figId: String(body.figId || figs[0].id),
+      sessionId: "",
+    };
   }
   if (cleanPath === "/api/learn") {
     return { ok: true, saved: { project: 0, user_pref: 0, skill_proposal: 0 } };
