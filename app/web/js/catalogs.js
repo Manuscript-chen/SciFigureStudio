@@ -178,7 +178,10 @@ export const FONT_FAMILIES = [
   { id: "SimSun, Noto Serif SC, serif", name: "宋体（国标传统）" },
   { id: "KaiTi, STKaiti, serif", name: "楷体（注释说明）" },
   { id: "Times New Roman, Noto Serif SC, serif", name: "Times New Roman（推荐·英数）" },
+  { id: "Georgia, Times New Roman, serif", name: "Georgia（期刊衬线）" },
   { id: "Arial, Noto Sans SC, sans-serif", name: "Arial（无衬线英数）" },
+  { id: "Cooper Black, Arial Black, serif", name: "Cooper Black（重磅展示）" },
+  { id: "Arial Black, Impact, sans-serif", name: "Arial Black（特粗标题）" },
   { id: "Cambria, Times New Roman, serif", name: "Cambria（数学英数）" },
   { id: "Consolas, Courier New, monospace", name: "Consolas（代码协议）" },
 ];

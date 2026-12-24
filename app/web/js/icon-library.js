@@ -84,11 +84,15 @@ export function buildBioiconInnerGroup(bio, uid, w = 130, h = 110) {
   return `<g transform="translate(${ox.toFixed(2)},${oy.toFixed(2)}) scale(${sc.toFixed(5)})">${scopedBody}</g>`;
 }
 
-let _mode = "specimen"; // "specimen" | "photo" | "bio" | "lucide"
+let _mode = "specimen"; // "specimen" | "photo" | "bio" | "lucide" | "online"
 let _curSpecCat = "all";
 let _curPhotoCat = "all";
 let _curCat = "hardware";
 let _curBioCat = "all";
+let _onlineKind = "icon"; // "icon" | "photo" | "svg"
+let _onlineItems = [];
+let _onlineBusy = false;
+let _onlineQuery = "";
 let _curTint = "#1c2026";
 let _favOnly = false;
 let _swapTargetId = null;
@@ -113,7 +117,7 @@ export function closeIconModal() {
 
 export async function openIconStudio(opts = {}) {
   _swapTargetId = opts.swapTargetId || null;
-  if (["specimen", "photo", "bio", "lucide"].includes(opts.mode)) _mode = opts.mode;
+  if (["specimen", "photo", "bio", "lucide", "online"].includes(opts.mode)) _mode = opts.mode;
   else if (!SPECIMEN_CATALOG.length && _mode === "specimen") _mode = "bio";
   if (opts.category && LUCIDE_CATEGORIES.some((c) => c.id === opts.category)) _curCat = opts.category;
   if (opts.tint) _curTint = opts.tint;
@@ -156,15 +160,47 @@ function renderIconStudioBody() {
       <button type="button" class="ic-mode-btn ${_mode === "specimen" ? "active" : ""}" data-icmode="specimen">实物与空间 (${SPECIMEN_CATALOG.length})</button>
       <button type="button" class="ic-mode-btn ${_mode === "photo" ? "active" : ""}" data-icmode="photo">开源真照片 (${PHOTO_CATALOG.length})</button>
       <button type="button" class="ic-mode-btn ${_mode === "bio" ? "active" : ""}" data-icmode="bio">Bioicons (${BIOICON_CATALOG.length})</button>
-      <button type="button" class="ic-mode-btn ${_mode === "lucide" ? "active" : ""}" data-icmode="lucide">线性图标 (${ICON_CATALOG.length})</button>`;
+      <button type="button" class="ic-mode-btn ${_mode === "lucide" ? "active" : ""}" data-icmode="lucide">线性图标 (${ICON_CATALOG.length})</button>
+      <button type="button" class="ic-mode-btn ${_mode === "online" ? "active" : ""}" data-icmode="online">在线搜图标/实景</button>`;
     modeHost.querySelectorAll("[data-icmode]").forEach((b) => {
       b.onclick = () => { _mode = b.dataset.icmode; _favOnly = false; renderIconStudioBody(); };
     });
   }
-  if (tintWrap) tintWrap.classList.toggle("is-hidden", _mode !== "lucide");
+  if (tintWrap) tintWrap.classList.toggle("is-hidden", _mode !== "lucide" && !(_mode === "online" && _onlineKind === "icon"));
   gridHost.classList.toggle("is-bio", _mode !== "lucide");
 
   const q = (document.getElementById("iconSearchInp")?.value || "").trim().toLowerCase();
+
+  // Mode 5: Online Open-Source Iconify (200k+ SVGs) & Openverse/Wikimedia Photos/Maps
+  if (_mode === "online") {
+    tabsHost.innerHTML = `
+      <button type="button" class="ic-tab ${_onlineKind === "icon" ? "active" : ""}" data-olkind="icon">开源矢量图标 (Iconify 20万+)</button>
+      <button type="button" class="ic-tab ${_onlineKind === "photo" ? "active" : ""}" data-olkind="photo">公开实景/生态图 (Openverse)</button>
+      <button type="button" class="ic-tab ${_onlineKind === "svg" ? "active" : ""}" data-olkind="svg">开放矢量地图/插图 (Wikimedia)</button>
+      <button type="button" class="ic-tab" id="btnOnlineGo" style="margin-left:auto;border-color:var(--sel-blue);color:var(--sel-blue);">${_onlineBusy ? "检索中..." : "立即在线搜索"}</button>`;
+    if (tintHost && _onlineKind === "icon") {
+      tintHost.innerHTML = SWATCH_TINTS.map((hx) => `<button type="button" class="ic-tint-dot ${_curTint === hx ? "active" : ""}" style="background:${hx}" data-ictint="${hx}" aria-label="图标配色 ${hx}"></button>`).join("");
+      tintHost.querySelectorAll("[data-ictint]").forEach((b) => { b.onclick = () => { _curTint = b.dataset.ictint; renderIconStudioBody(); }; });
+    }
+    tabsHost.querySelectorAll("[data-olkind]").forEach((b) => {
+      b.onclick = () => { _onlineKind = b.dataset.olkind; renderIconStudioBody(); };
+    });
+    document.getElementById("btnOnlineGo")?.addEventListener("click", () => runOnlineAssetSearch());
+    gridHost.innerHTML = _onlineBusy
+      ? `<div class="wps-empty-hint" style="grid-column:1/-1;padding:28px;">正在从 Iconify / Openverse / Wikimedia 在线检索“${escAttr(_onlineQuery)}”...</div>`
+      : (_onlineItems.length
+        ? _onlineItems.map((it, idx) => `<div class="ic-tile-wrap"><button type="button" class="ic-tile bio-tile" data-pick-ol="${idx}">
+            <div class="bio-stage" style="height:64px;width:100%;overflow:hidden;border-radius:5px;display:flex;align-items:center;justify-content:center;">
+              <img src="${escAttr(it.imageUrl)}" alt="${escAttr(it.title)}" style="max-width:100%;max-height:100%;object-fit:${it.kind === "photo" ? "cover" : "contain"};display:block;"/>
+            </div>
+            <span>${escAttr(String(it.title || "").slice(0, 22))}</span>
+            <span class="bio-meta">${escAttr(it.license || it.source || "Open")}</span></button></div>`).join("")
+        : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">在上方搜索框输入英文关键词（如 microscope、earth、rocket、iceberg、world map、factory），按回车或点“立即在线搜索”即可直接点选插入画布。</div>`);
+    gridHost.querySelectorAll("[data-pick-ol]").forEach((btn) => {
+      btn.onclick = () => applyPickedOnlineAsset(_onlineItems[Number(btn.dataset.pickOl)]);
+    });
+    return;
+  }
 
   // Mode 1: NSFC / Top-Paper Colored Engineering Specimens & Atmospheric Primitives
   if (_mode === "specimen") {
@@ -346,11 +382,52 @@ function applyPickedVectorAsset(asset, prefix = "bi") {
   closeIconModal(); commitChange(); showToast(`已插入“${asset.n}”（纯矢量 600 DPI 清晰）`);
 }
 
+async function runOnlineAssetSearch() {
+  const q = (document.getElementById("iconSearchInp")?.value || "").trim();
+  if (!q) { showToast("请先输入搜索关键词（建议英文词，如 globe、microscope）"); return; }
+  _onlineQuery = q;
+  _onlineBusy = true;
+  renderIconStudioBody();
+  try {
+    const res = await apiPost("/api/ai/search", { mode: "asset", kind: _onlineKind, query: q, maxResults: 10, download: true });
+    _onlineItems = res.ok && Array.isArray(res.results) ? res.results : [];
+    if (!_onlineItems.length) showToast("未检索到匹配的开放素材，请换英文关键词重试");
+  } catch (err) {
+    showToast("在线素材检索失败，请检查网络");
+  } finally {
+    _onlineBusy = false;
+    renderIconStudioBody();
+  }
+}
+
+async function applyPickedOnlineAsset(asset) {
+  const fig = getCurFig();
+  if (!fig || !asset || !asset.localPath) { showToast("该素材未成功缓存到本地，请重试"); return; }
+  const vw = fig.width || 900, vh = fig.height || 540;
+  const isSvg = String(asset.localPath).toLowerCase().endsWith(".svg");
+  const op = isSvg
+    ? { op: "add_raw_svg", label: String(asset.title || "开源图标").slice(0, 24), svg_file: asset.localPath, color: _onlineKind === "icon" ? _curTint : "", x: Math.round(vw / 2 - 36), y: Math.round(vh / 2 - 36), w: 72, h: 72 }
+    : { op: "add_image", label: String(asset.title || "开放实景").slice(0, 24), path: asset.localPath, x: Math.round(vw / 2 - 120), y: Math.round(vh / 2 - 90), w: 240, h: 180, clip_shape: "roundrect", rx: 8, frame_border: false };
+  const res = await apiPost("/api/ops", { figId: fig.id, actor: "human", note: `插入在线开源素材 ${asset.title}`, ops: [op] });
+  if (res.ok && res.scene) {
+    APP.scenes[fig.id] = res.scene;
+    const lastId = res.results?.[0]?.id;
+    if (lastId) APP.selectedIds = [lastId];
+    closeIconModal();
+    commitChange();
+    showToast(`已插入“${asset.title}”（可直接在右侧裁剪/换色/调尺寸）`);
+  } else {
+    showToast(res.error || "插入在线素材失败");
+  }
+}
+
 export function initIconStudio() {
   ensureIconPacksLoaded();
   document.getElementById("btnCloseIcon")?.addEventListener("click", closeIconModal);
   document.getElementById("iconModal")?.addEventListener("click", (e) => { if (e.target.id === "iconModal") closeIconModal(); });
-  document.getElementById("iconSearchInp")?.addEventListener("input", renderIconStudioBody);
+  const inp = document.getElementById("iconSearchInp");
+  inp?.addEventListener("input", () => { if (_mode !== "online") renderIconStudioBody(); });
+  inp?.addEventListener("keydown", (e) => { if (e.key === "Enter" && _mode === "online") { e.preventDefault(); runOnlineAssetSearch(); } });
   document.getElementById("btnAiGenIcon")?.addEventListener("click", () => {
     const q = (document.getElementById("iconSearchInp")?.value || "").trim();
     closeIconModal();

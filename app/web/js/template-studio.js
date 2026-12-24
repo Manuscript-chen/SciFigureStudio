@@ -5,6 +5,7 @@ import { serializeCleanSvg } from "/js/svg-render.js";
 
 const TPL_CATS = [
   { id: "all", name: "全部视觉模板" },
+  { id: "custom", name: "顶刊/数模复现与自存" },
   { id: "isometric", name: "空间立体与层叠" },
   { id: "flowchart", name: "算法与求解流程" },
   { id: "architecture", name: "AI模型与系统架构" },
@@ -14,7 +15,6 @@ const TPL_CATS = [
   { id: "pathway", name: "实验装置与通路" },
   { id: "lens", name: "放大对比与定位" },
   { id: "diagram", name: "集合层次与因果" },
-  { id: "custom", name: "我的自定义模板" },
 ];
 
 let _builtinTemplates = [];
@@ -109,15 +109,33 @@ function renderTemplateStudio() {
     return true;
   });
   const customs = (_curCat === "all" || _curCat === "custom")
-    ? _customTemplates.filter((t) => !q || String(t.name || "").toLowerCase().includes(q))
+    ? _customTemplates.filter((t) => !q || `${t.name || ""} ${t.venue || ""} ${t.desc || ""} ${(t.tags || []).join(" ")}`.toLowerCase().includes(q))
     : [];
+
+  const renderCustomThumb = (t) => {
+    if (t.thumbSvg) return t.thumbSvg;
+    const fw = Math.max(t.width || 900, 1), fh = Math.max(t.height || 540, 1);
+    const els = (t.items || []).slice(0, 48).map((it) => {
+      const rx = ((it.x || 0) / fw) * 180, ry = ((it.y || 0) / fh) * 110;
+      const rw = Math.max(4, ((it.w ?? it.width ?? 60) / fw) * 180);
+      const rh = Math.max(3, ((it.h ?? it.height ?? 20) / fh) * 110);
+      if (it.addType === "connector") {
+        const x2 = ((it.x2 ?? (it.x || 0) + 40) / fw) * 180, y2 = ((it.y2 ?? (it.y || 0)) / fh) * 110;
+        return `<line x1="${rx.toFixed(1)}" y1="${ry.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${escAttr(it.colorHex || "#475569")}" stroke-width="0.9"/>`;
+      }
+      if (it.addType === "chart") return `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" rx="2" fill="#e8f0f8" stroke="#3b6ea5" stroke-width="0.8"/>`;
+      if (it.addType === "text") return `<rect x="${rx.toFixed(1)}" y="${(ry + rh * 0.3).toFixed(1)}" width="${Math.min(rw, 42).toFixed(1)}" height="${Math.max(2.2, Math.min(5, rh * 0.35)).toFixed(1)}" rx="1" fill="${escAttr(it.colorHex || "#334155")}" opacity="0.65"/>`;
+      return `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" rx="2" fill="${escAttr(it.fillHex || "#f1f5f9")}" fill-opacity="${Math.min(0.85, Math.max(0.2, it.fillOpacity ?? 0.5))}" stroke="${escAttr(it.strokeHex || "#64748b")}" stroke-width="0.7"/>`;
+    }).join("");
+    return `<svg viewBox="0 0 180 110"><rect width="180" height="110" fill="#ffffff"/>${els}</svg>`;
+  };
 
   const cardsHtml = [
     ...customs.map((t) => `
       <div class="tpl-card">
         <button type="button" class="tpl-card-main" data-apply-utpl="${escAttr(t.id)}">
-          <div class="tpl-thumb">${t.thumbSvg || `<svg viewBox="0 0 180 110"><rect x="16" y="16" width="148" height="78" rx="6" fill="#f8fafc" stroke="#cbd5e1"/><text x="90" y="60" text-anchor="middle" font-size="11" fill="#475569">自定义模板</text></svg>`}</div>
-          <div class="tpl-card-head"><strong>${escAttr(t.name)}</strong><span class="tpl-venue-tag">${escAttr(t.venue || "自定义")}</span></div>
+          <div class="tpl-thumb">${renderCustomThumb(t)}</div>
+          <div class="tpl-card-head"><strong>${escAttr(t.name)}</strong><span class="tpl-venue-tag">${escAttr(t.venue || "复现模板")}</span></div>
           <span class="tpl-desc">${escAttr(t.desc || `${(t.items || []).length} 个可拆改矢量组件`)}</span>
         </button>
         <button type="button" class="tpl-del-btn" data-del-utpl="${escAttr(t.id)}" aria-label="删除模板">删除</button>

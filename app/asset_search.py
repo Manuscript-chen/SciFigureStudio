@@ -1,11 +1,13 @@
 """Fast open-licensed visual asset, vector icon & geospatial basemap search for SciFigureStudio.
 
 Provides two domain-agnostic built-in search modes invoked via /api/ai/search and studio_tools.py:
-1. `search_visual_assets`: Searches Iconify (200k+ open-source MIT/CC0/Apache crisp SVG icons)
-   and Wikimedia Commons (CC/PD photos, scientific illustrations, SVG maps & silhouettes).
-2. `fetch_basemap_tile`: Fetches and stitches real open-access geospatial basemap tiles
-   (CartoDB Positron / Voyager / Dark Matter, ESRI Ocean Bathymetry, OpenStreetMap) cropped
-   strictly to the requested (lon_min, lat_min, lon_max, lat_max) bounding box.
+1. `search_visual_assets`:
+   - Iconify (200k+ open-source MIT/CC0/Apache crisp SVG icons) with parallel pipe-batching (`q1|q2|q3`)
+   - Openverse (CC0/CC-BY high-res photos & illustrations) + Wikimedia Commons (CC/PD photos & SVG maps)
+2. `fetch_basemap_tile`:
+   - 100% keyless open-access geospatial tile providers (ESRI World Light/Dark Gray Base,
+     ESRI World Ocean Bathymetry, ESRI World Imagery, OpenStreetMap, plus grayscale urban street mode)
+     stitched and cropped strictly to [lon_min, lat_min, lon_max, lat_max].
 """
 from __future__ import annotations
 
@@ -23,24 +25,37 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Tuple
 
 LOGGER = logging.getLogger("scifigure.asset_search")
-USER_AGENT = "SciFigureStudio/4.2 (Academic Open-Access Asset Search; mailto:research@scifigurestudio.local)"
+USER_AGENT = "SciFigureStudio/4.3 (Academic Open-Access Asset Search; mailto:research@scifigurestudio.local)"
 
-TILE_PROVIDERS: Dict[str, Dict[str, str]] = {
+TILE_PROVIDERS: Dict[str, Dict[str, Any]] = {
+    "light_gray": {
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        "attr": "ESRI World Light Gray Base",
+    },
     "positron_nolabels": {
-        "url": "https://a.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png",
-        "attr": "CartoDB Positron (OSM)",
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        "attr": "ESRI World Light Gray Base",
     },
     "positron": {
-        "url": "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
-        "attr": "CartoDB Positron (OSM)",
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        "attr": "ESRI World Light Gray Base",
     },
-    "voyager_nolabels": {
-        "url": "https://a.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}.png",
-        "attr": "CartoDB Voyager (OSM)",
+    "dark_gray": {
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        "attr": "ESRI World Dark Gray Base",
     },
     "dark_nolabels": {
-        "url": "https://a.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
-        "attr": "CartoDB Dark Matter (OSM)",
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        "attr": "ESRI World Dark Gray Base",
+    },
+    "street_gray": {
+        "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "attr": "OpenStreetMap Contributors (Grayscale Street Layer)",
+        "grayscale": True,
+    },
+    "voyager_nolabels": {
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+        "attr": "ESRI World Street Map",
     },
     "ocean_bathymetry": {
         "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}",
@@ -50,6 +65,10 @@ TILE_PROVIDERS: Dict[str, Dict[str, str]] = {
         "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}",
         "attr": "ESRI World Physical Map (US NPS)",
     },
+    "satellite": {
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        "attr": "ESRI World Imagery",
+    },
     "osm": {
         "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
         "attr": "OpenStreetMap Contributors",
@@ -57,13 +76,13 @@ TILE_PROVIDERS: Dict[str, Dict[str, str]] = {
 }
 
 
-def _http_get(url: str, timeout: int = 10) -> bytes:
+def _http_get(url: str, timeout: int = 9) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
 
-def _http_get_json(url: str, timeout: int = 10) -> Dict[str, Any]:
+def _http_get_json(url: str, timeout: int = 9) -> Dict[str, Any]:
     return json.loads(_http_get(url, timeout=timeout).decode("utf-8", errors="replace"))
 
 
@@ -73,11 +92,11 @@ def _safe_stem(name: str, prefix: str = "asset") -> str:
     return f"{prefix}_{s}_{h}" if s else f"{prefix}_{h}"
 
 
-def _search_iconify(cache_dir: pathlib.Path, query: str, max_results: int = 6, download: bool = True) -> List[Dict[str, Any]]:
+def _search_iconify_one(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
     q_enc = urllib.parse.quote(query)
-    url = f"https://api.iconify.design/search?query={q_enc}&limit={min(max_results * 2, 16)}"
+    url = f"https://api.iconify.design/search?query={q_enc}&limit={min(max_results * 2, 12)}"
     try:
-        data = _http_get_json(url, timeout=10)
+        data = _http_get_json(url, timeout=8)
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
         LOGGER.warning("Iconify search failed (%s): %s", query, exc)
         return []
@@ -95,7 +114,7 @@ def _search_iconify(cache_dir: pathlib.Path, query: str, max_results: int = 6, d
         local_path = ""
         if download:
             try:
-                svg_bytes = _http_get(svg_url, timeout=8)
+                svg_bytes = _http_get(svg_url, timeout=6)
                 if b"<svg" in svg_bytes[:256]:
                     target = cache_dir / f"{_safe_stem(icon_id, 'ico')}.svg"
                     target.write_bytes(svg_bytes)
@@ -105,6 +124,7 @@ def _search_iconify(cache_dir: pathlib.Path, query: str, max_results: int = 6, d
         out.append({
             "source": "Iconify Open SVG",
             "kind": "icon",
+            "query": query,
             "id": icon_id,
             "title": icon_id,
             "collection": col_meta.get("name", pref),
@@ -115,22 +135,75 @@ def _search_iconify(cache_dir: pathlib.Path, query: str, max_results: int = 6, d
     return out
 
 
+def _search_openverse(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
+    q_enc = urllib.parse.quote(query)
+    url = f"https://api.openverse.org/v1/images/?q={q_enc}&page_size={min(max_results * 2, 10)}"
+    try:
+        data = _http_get_json(url, timeout=9)
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        LOGGER.warning("Openverse search failed (%s): %s", query, exc)
+        return []
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    out: List[Dict[str, Any]] = []
+    for item in data.get("results") or []:
+        dl_url = item.get("url") or item.get("thumbnail") or ""
+        thumb_url = item.get("thumbnail") or dl_url
+        if not dl_url:
+            continue
+        title = str(item.get("title") or query)[:80]
+        lic = f"CC-{str(item.get('license') or '').upper()}"
+        local_path = ""
+        if download:
+            for cand_u in (dl_url, thumb_url):
+                if not cand_u:
+                    continue
+                try:
+                    raw = _http_get(cand_u, timeout=7)
+                    if len(raw) < 2048:
+                        continue
+                    ext = ".jpg" if raw[:3] == b"\xff\xd8\xff" else (".png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else (".webp" if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP" else ""))
+                    if ext:
+                        target = cache_dir / f"{_safe_stem(title, 'ov')}{ext}"
+                        target.write_bytes(raw)
+                        local_path = str(target)
+                        break
+                except (urllib.error.URLError, OSError) as exc:
+                    LOGGER.debug("Openverse download skipped (%s): %s", cand_u, exc)
+        if download and not local_path:
+            continue
+        out.append({
+            "source": f"Openverse ({item.get('source', 'cc')})",
+            "kind": "photo",
+            "query": query,
+            "title": title,
+            "license": lic,
+            "width": item.get("width", 0),
+            "height": item.get("height", 0),
+            "imageUrl": dl_url,
+            "pageUrl": item.get("foreign_landing_url", ""),
+            "localPath": local_path,
+        })
+        if len(out) >= max_results:
+            break
+    return out
+
+
 def _search_commons_assets(
     cache_dir: pathlib.Path,
     query: str,
     kind: str = "all",
-    max_results: int = 6,
+    max_results: int = 4,
     download: bool = True,
 ) -> List[Dict[str, Any]]:
     extra = " filetype:svg" if kind == "svg" else (" filetype:bitmap" if kind == "photo" else "")
     q_enc = urllib.parse.quote(f"{query}{extra}".strip())
     url = (
         f"https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6"
-        f"&gsrsearch={q_enc}&gsrlimit={min(max_results * 2, 12)}"
-        f"&prop=imageinfo&iiprop=url|extmetadata|size|mime&iiurlwidth=1200&format=json"
+        f"&gsrsearch={q_enc}&gsrlimit={min(max_results * 2, 10)}"
+        f"&prop=imageinfo&iiprop=url|extmetadata|size|mime&iiurlwidth=1000&format=json"
     )
     try:
-        data = _http_get_json(url, timeout=12)
+        data = _http_get_json(url, timeout=9)
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
         LOGGER.warning("Wikimedia Commons asset search failed (%s): %s", query, exc)
         return []
@@ -151,11 +224,10 @@ def _search_commons_assets(
         meta = ii.get("extmetadata") or {}
         title = str(p.get("title") or "").replace("File:", "")
         lic = (meta.get("LicenseShortName") or {}).get("value", "CC/PD")
-        desc = re.sub(r"<[^>]+>", "", (meta.get("ImageDescription") or {}).get("value", ""))[:200]
         local_path = ""
         if download:
             try:
-                raw = _http_get(dl_url, timeout=10)
+                raw = _http_get(dl_url, timeout=8)
                 if len(raw) >= 256:
                     if is_svg and b"<svg" in raw[:512]:
                         ext = ".svg"
@@ -176,9 +248,9 @@ def _search_commons_assets(
         out.append({
             "source": "Wikimedia Commons",
             "kind": "svg" if is_svg else "photo",
+            "query": query,
             "title": title,
             "license": lic,
-            "caption": desc,
             "width": ii.get("width", 0),
             "height": ii.get("height", 0),
             "imageUrl": dl_url,
@@ -198,26 +270,59 @@ def search_visual_assets(
     max_results: int = 6,
     download: bool = True,
 ) -> Dict[str, Any]:
-    """Search open-licensed icons (Iconify) and photos/illustrations/SVG maps (Wikimedia Commons)."""
-    q = str(query or "").strip()
-    if not q:
+    """Search open-licensed icons (Iconify) and photos/illustrations/SVGs (Openverse + Wikimedia).
+
+    Supports pipe-separated batch queries (`q1|q2|q3`) executed in parallel for fast multi-icon retrieval.
+    """
+    raw_q = str(query or "").strip()
+    if not raw_q:
         return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Asset search query cannot be empty."}
+    sub_queries = [q.strip() for q in raw_q.split("|") if q.strip()][:12]
     k = str(kind or "all").strip().lower()
     cache_dir = project_dir / "drafts" / "ai_search_cache"
     results: List[Dict[str, Any]] = []
-    if k == "icon":
-        results.extend(_search_iconify(cache_dir, q, max_results=max_results, download=download))
-    elif k in ("photo", "svg"):
-        results.extend(_search_commons_assets(cache_dir, q, kind=k, max_results=max_results, download=download))
+
+    if len(sub_queries) > 1:
+        per_q = max(1, min(3, max_results))
+        def _run_one(sq: str) -> List[Dict[str, Any]]:
+            if k == "icon":
+                return _search_iconify_one(cache_dir, sq, max_results=per_q, download=download)
+            if k == "svg":
+                return _search_commons_assets(cache_dir, sq, kind="svg", max_results=per_q, download=download)
+            if k == "photo":
+                res = _search_openverse(cache_dir, sq, max_results=per_q, download=download)
+                return res if res else _search_commons_assets(cache_dir, sq, kind="photo", max_results=per_q, download=download)
+            return _search_iconify_one(cache_dir, sq, max_results=per_q, download=download)
+
+        with ThreadPoolExecutor(max_workers=min(6, len(sub_queries))) as pool:
+            futs = [pool.submit(_run_one, sq) for sq in sub_queries]
+            for fut in as_completed(futs):
+                try:
+                    results.extend(fut.result())
+                except Exception as exc:
+                    LOGGER.warning("Batch asset search item failed: %s", exc)
     else:
-        half = max(2, max_results // 2)
-        results.extend(_search_iconify(cache_dir, q, max_results=half, download=download))
-        results.extend(_search_commons_assets(cache_dir, q, kind="all", max_results=max_results - len(results), download=download))
+        sq = sub_queries[0]
+        if k == "icon":
+            results.extend(_search_iconify_one(cache_dir, sq, max_results=max_results, download=download))
+        elif k == "svg":
+            results.extend(_search_commons_assets(cache_dir, sq, kind="svg", max_results=max_results, download=download))
+        elif k == "photo":
+            ov = _search_openverse(cache_dir, sq, max_results=max(2, max_results // 2 + 1), download=download)
+            results.extend(ov)
+            rem = max(0, max_results - len(results))
+            if rem > 0:
+                results.extend(_search_commons_assets(cache_dir, sq, kind="photo", max_results=rem, download=download))
+        else:
+            half = max(2, max_results // 2)
+            results.extend(_search_iconify_one(cache_dir, sq, max_results=half, download=download))
+            results.extend(_search_openverse(cache_dir, sq, max_results=max(1, max_results - len(results)), download=download))
+
     return {
         "ok": True,
         "mode": "asset",
         "kind": k,
-        "query": q,
+        "query": raw_q,
         "count": len(results),
         "results": results,
     }
@@ -236,11 +341,11 @@ def fetch_basemap_tile(
     project_dir: pathlib.Path,
     bbox: List[float],
     *,
-    style: str = "positron_nolabels",
+    style: str = "street_gray",
     zoom: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Fetch & stitch real open-access raster map tiles cropped strictly to [lon0, lat0, lon1, lat1]."""
-    from PIL import Image
+    """Fetch & stitch real keyless open-access raster map tiles cropped strictly to [lon0, lat0, lon1, lat1]."""
+    from PIL import Image, ImageEnhance, ImageOps
 
     if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
         return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "bbox must be [lon_min, lat_min, lon_max, lat_max]"}
@@ -248,26 +353,22 @@ def fetch_basemap_tile(
     if lon1 <= lon0 or lat1 <= lat0:
         return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Invalid bbox ordering"}
 
-    st_key = str(style or "positron_nolabels").strip().lower()
-    prov = TILE_PROVIDERS.get(st_key) or TILE_PROVIDERS["positron_nolabels"]
+    st_key = str(style or "street_gray").strip().lower()
+    prov = TILE_PROVIDERS.get(st_key) or TILE_PROVIDERS["street_gray"]
 
-    # Choose optimal zoom keeping tile count <= 16 while maximizing crisp detail
     if zoom is None:
         chosen_z = 6
-        for z in range(15, 2, -1):
+        for z in range(14, 2, -1):
             x0f, y1f = _lonlat_to_tile_f(lon0, lat1, z)
             x1f, y0f = _lonlat_to_tile_f(lon1, lat0, z)
             nx = int(math.floor(x1f)) - int(math.floor(x0f)) + 1
             ny = int(math.floor(y0f)) - int(math.floor(y1f)) + 1
-            if nx * ny <= 16 and nx >= 2 and ny >= 2:
-                chosen_z = z
-                break
             if nx * ny <= 16:
                 chosen_z = z
                 break
         z = chosen_z
     else:
-        z = max(2, min(16, int(zoom)))
+        z = max(2, min(15, int(zoom)))
 
     x0f, y_top_f = _lonlat_to_tile_f(lon0, lat1, z)
     x1f, y_bot_f = _lonlat_to_tile_f(lon1, lat0, z)
@@ -286,7 +387,7 @@ def fetch_basemap_tile(
 
     def _get_one(tx: int, ty: int) -> Tuple[Tuple[int, int], Any]:
         u = prov["url"].format(z=z, x=tx % n_max, y=max(0, min(n_max - 1, ty)))
-        raw = _http_get(u, timeout=10)
+        raw = _http_get(u, timeout=9)
         return (tx, ty), Image.open(io.BytesIO(raw)).convert("RGBA")
 
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -311,6 +412,10 @@ def fetch_basemap_tile(
     px1 = int(round((x1f - tx0) * tw))
     py1 = int(round((y_bot_f - ty0) * th))
     cropped = canvas.crop((max(0, px0), max(0, py0), min(canvas.width, max(px0 + 4, px1)), min(canvas.height, max(py0 + 4, py1))))
+    if prov.get("grayscale"):
+        gray = ImageOps.grayscale(cropped.convert("RGB"))
+        gray = ImageEnhance.Contrast(gray).enhance(1.15)
+        cropped = gray.convert("RGBA")
 
     cache_dir = project_dir / "drafts" / "ai_search_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)

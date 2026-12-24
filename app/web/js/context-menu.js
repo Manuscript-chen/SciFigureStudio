@@ -1,5 +1,6 @@
 /* Canvas Right-Click Context Menu: Overlap Layer Picker (with live hover ring), Z-Order, Explode & Group */
 
+import { openChartModal } from "/js/chart-modal.js";
 import { openMathModal } from "/js/math-modal.js";
 import { APP, commitChange, escAttr, findGroupOf, findItem, getBc, getCurFig, isLocked, pushHistory } from "/js/state.js";
 import { renderCanvas } from "/js/svg-render.js";
@@ -61,9 +62,10 @@ export function updateFloatBar() {
       <button class="fb-btn" data-fb="z_up" type="button" aria-label="上移一层">↑</button>
       <button class="fb-btn" data-fb="z_down" type="button" aria-label="下移一层">↓</button>
       ${it.kind === "text" && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="dbl" type="button">改字</button><button class="fb-btn" data-fb="halo" type="button">白底</button>` : ""}
+      ${it.addType === "chart" && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="chart" type="button">改图表</button>` : ""}
       ${it.addType === "formula" && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="math" type="button">改公式</button>` : ""}
       ${canExp ? `<span class="fb-sep"></span><button class="fb-btn ai" data-fb="explode" type="button">打散零件</button>` : ""}
-      ${!locked ? `<span class="fb-sep"></span><button class="fb-btn ai" data-fb="ask_ai" type="button">AI</button><button class="fb-btn danger" data-fb="del" type="button">删</button>` : ""}`;
+      ${!locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="dup" type="button">复制</button><button class="fb-btn ai" data-fb="ask_ai" type="button">AI</button><button class="fb-btn danger" data-fb="del" type="button">删</button>` : ""}`;
   }
   fb.innerHTML = html;
   fb.classList.add("show");
@@ -84,6 +86,8 @@ export function updateFloatBar() {
       else if (a === "z_up") nudgeZOrder(APP.selectedIds, "up");
       else if (a === "z_down") nudgeZOrder(APP.selectedIds, "down");
       else if (a === "explode") explodeSelectedBlock(it.id);
+      else if (a === "chart") openChartModal(it);
+      else if (a === "dup") duplicateSelected(true);
       else if (a === "math") openMathModal(it);
       else if (a === "del") deleteSelected();
       else if (a === "dbl") _openInlineTextEditor(it);

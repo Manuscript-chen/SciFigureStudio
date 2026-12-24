@@ -30,15 +30,16 @@ export function renderLayersTab(body, fig, renderSidebarCb) {
 
   const renderRow = (it, isChild = false) => {
     const bc = it.isAdded ? null : sc.blocks[it.id];
-    const hid = Boolean(bc && bc.hidden);
+    const hid = Boolean(it.isAdded ? it.hidden : (bc && bc.hidden));
     const lkd = isLocked(it.id, fig);
     const sel = APP.selectedIds.includes(it.id);
     return `<div class="layer-row ${sel ? "active" : ""} ${hid ? "is-dim" : ""} ${isChild ? "is-child" : ""}" data-lid="${it.id}">
       <span class="layer-name">${escAttr(it.label || it.text || it.id)}</span>
-      <button type="button" class="layer-mini" data-lzup="${it.id}" aria-label="上移一层">↑</button>
-      <button type="button" class="layer-mini" data-lzdn="${it.id}" aria-label="下移一层">↓</button>
-      <button type="button" class="layer-mini ${lkd ? "locked" : ""}" data-llk="${it.id}" aria-label="${lkd ? "解锁" : "锁定"}">${lkd ? LOCK_ON_SVG : LOCK_OFF_SVG}</button>
-      ${!it.isAdded ? `<button type="button" class="layer-mini" data-lhd="${it.id}" aria-label="${hid ? "显示" : "隐藏"}">${hid ? EYE_OFF_SVG : EYE_ON_SVG}</button>` : ""}
+      <button type="button" class="layer-mini" data-lzup="${it.id}" aria-label="上移一层" title="上移一层">↑</button>
+      <button type="button" class="layer-mini" data-lzdn="${it.id}" aria-label="下移一层" title="下移一层">↓</button>
+      <button type="button" class="layer-mini ${lkd ? "locked" : ""}" data-llk="${it.id}" aria-label="${lkd ? "解锁" : "锁定"}" title="${lkd ? "解锁" : "锁定"}">${lkd ? LOCK_ON_SVG : LOCK_OFF_SVG}</button>
+      <button type="button" class="layer-mini" data-lhd="${it.id}" aria-label="${hid ? "显示" : "隐藏"}" title="${hid ? "显示" : "隐藏"}">${hid ? EYE_OFF_SVG : EYE_ON_SVG}</button>
+      <button type="button" class="layer-mini" data-ldel="${it.id}" aria-label="删除图层" title="删除此图层" style="color:#dc2626;">×</button>
     </div>`;
   };
 
@@ -104,9 +105,25 @@ export function renderLayersTab(body, fig, renderSidebarCb) {
   });
   body.querySelectorAll("[data-lhd]").forEach((b) => b.onclick = (e) => {
     e.stopPropagation();
+    const id = b.dataset.lhd;
+    const it = findItem(id, fig);
     pushHistory();
-    const bc = sc.blocks[b.dataset.lhd] || (sc.blocks[b.dataset.lhd] = {});
-    bc.hidden = !bc.hidden;
+    if (it && it.isAdded) it.hidden = !it.hidden;
+    else { const bc = sc.blocks[id] || (sc.blocks[id] = {}); bc.hidden = !bc.hidden; }
     commitChange();
+  });
+  body.querySelectorAll("[data-ldel]").forEach((b) => b.onclick = (e) => {
+    e.stopPropagation();
+    const id = b.dataset.ldel;
+    if (isLocked(id, fig)) return;
+    const it = findItem(id, fig);
+    if (!it) return;
+    pushHistory();
+    if (it.isAdded) sc.addedItems = (sc.addedItems || []).filter((x) => x.id !== id);
+    else if (it.isAiRegion) { sc.aiRegions = (sc.aiRegions || []).filter((x) => x.id !== id); delete sc.blocks[id]; }
+    else { const bc = sc.blocks[id] || (sc.blocks[id] = {}); bc.hidden = true; }
+    APP.selectedIds = APP.selectedIds.filter((x) => x !== id);
+    commitChange();
+    renderSidebarCb();
   });
 }

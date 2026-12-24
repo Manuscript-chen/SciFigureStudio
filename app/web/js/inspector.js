@@ -3,9 +3,10 @@
 import { CANVAS_STYLES, DASH_OPTIONS, FONT_FAMILIES, GLOBAL_PALETTES, MARKER_OPTIONS } from "/js/catalogs.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { extractDocumentColors, openColorStudio, renderColorChipHtml, replaceDocumentColor } from "/js/color-studio.js";
+import { bindCanvasSizeSection, bindConnStyleSection, bindGeometrySection, bindImageCraftSection, renderCanvasSizeSection, renderConnStyleSection, renderGeometrySection, renderImageCraftSection } from "/js/inspector-canvas.js";
 import { renderSameTypeSwapTab } from "/js/inspector-swap.js";
 import { openMathModal } from "/js/math-modal.js";
-import { applyScholarlyTypographyMode, convertConnectorToCorridor, cropRealPixelRoiCallout, sendConnectorsToUnderlay, togglePhotoCutout } from "/js/specimen-tools.js";
+import { applyScholarlyTypographyMode, convertConnectorToCorridor, sendConnectorsToUnderlay } from "/js/specimen-tools.js";
 import { APP, bindImeGuard, commitChange, escAttr, findGroupOf, findItem, getBc, getCurFig, getScene, isLocked, pushHistory, showToast } from "/js/state.js";
 import { EFFECT_PRESETS } from "/js/textbox-wordart.js";
 import { mountCustomDropdown } from "/js/ui-dropdown.js";
@@ -63,6 +64,7 @@ function renderPropsTab(body, fig) {
     const docCols = extractDocumentColors(12);
     const curBg = sc.canvasBgHex || (CANVAS_STYLES.find((c) => c.id === sc.canvasBgId)?.bg || "#FFFFFF");
     body.innerHTML = `
+      ${renderCanvasSizeSection(fig)}
       <div class="sec">
         <div class="sec-hd">
           <span>画布背景</span>
@@ -93,6 +95,7 @@ function renderPropsTab(body, fig) {
         </details>
       </div>`;
 
+    bindCanvasSizeSection(body, fig, renderSidebar);
     document.getElementById("btnSideTransBg").onclick = () => { pushHistory(); sc.canvasTransparent = !sc.canvasTransparent; commitChange(); };
     document.getElementById("btnSideBgHex").onclick = (e) => openColorStudio(e.currentTarget, {
       title: "自定义画布背景色", hex: curBg, allowNone: true,
@@ -204,13 +207,15 @@ function renderPropsTab(body, fig) {
   const hdr = `<div class="sel-header">
     <span class="sel-pill ${pCls}">${pLabel}</span>
     <span class="sel-name">${escAttr(it.label || it.text || id)}</span>
-    <button type="button" class="btn-sm btn-xs" id="btnJumpSwap">同型互换</button>
+    <button type="button" class="btn-sm btn-xs" id="btnJumpSwap">互换</button>
     <button type="button" class="btn-sm btn-xs ${locked ? "active" : ""}" id="btnTogLock" aria-label="${locked ? "解锁" : "锁定"}">${locked ? LOCK_SVG : UNLOCK_SVG}</button>
+    <button type="button" class="btn-sm btn-xs danger" id="btnHdrDel" title="删除选中元素 (Delete)">删</button>
   </div>`;
 
   const bindCommonHeader = () => {
     document.getElementById("btnTogLock")?.addEventListener("click", toggleLockSelected);
     document.getElementById("btnJumpSwap")?.addEventListener("click", () => { APP.sideTab = "swap"; renderSidebar(); });
+    document.getElementById("btnHdrDel")?.addEventListener("click", deleteSelected);
   };
 
   // --- C0: VECTOR MATH FORMULA ---
@@ -260,24 +265,11 @@ function renderPropsTab(body, fig) {
 
   // --- C0C: REAL PHOTO / CUTOUT SPECIMEN ---
   if (it.addType === "image") {
-    body.innerHTML = hdr + `
-      <div class="sec">
-        <div class="sec-hd"><span>实景照片与抠底工艺</span>${it.photoLic ? `<span class="sec-sub">${escAttr(it.photoLic)}</span>` : ""}</div>
-        <div class="row">
-          <button type="button" class="btn-sm ${it.cutoutActive ? "active" : ""}" id="btnImgCutout" style="flex:1;">${it.cutoutActive ? "恢复原底" : "羽化去白底"}</button>
-          <button type="button" class="btn-sm ${it.groundedShadow ? "active" : ""}" id="btnImgGroundSh" style="flex:1;">贴地接触影</button>
-        </div>
-        <button type="button" class="btn-sm ai btn-full" id="btnImgRoiZoom">生成真像素 ROI 局部放大镜</button>
-        <div class="slider-row"><label>圆角</label><input type="range" id="slImgRx" min="0" max="24" value="${Math.round(it.rx ?? 6)}"/><span class="val">${Math.round(it.rx ?? 6)}px</span></div>
-      </div>
+    body.innerHTML = hdr + renderImageCraftSection(it) + `
       <div class="sec"><div class="sec-hd"><span>层级与操作</span></div>${renderZRow()}
         <div class="row"><button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button><button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button></div>
       </div>`;
-    bindCommonHeader(); bindZRow(body);
-    document.getElementById("btnImgCutout").onclick = () => togglePhotoCutout(it);
-    document.getElementById("btnImgGroundSh").onclick = () => { pushHistory(); it.groundedShadow = !it.groundedShadow; commitChange(); };
-    document.getElementById("btnImgRoiZoom").onclick = () => cropRealPixelRoiCallout(it);
-    document.getElementById("slImgRx").oninput = (e) => { it.rx = Number(e.target.value); const v = e.target.parentElement?.querySelector(".val"); if (v) v.textContent = `${it.rx}px`; commitChange(true); };
+    bindCommonHeader(); bindZRow(body); bindImageCraftSection(body, it);
     document.getElementById("btnDup").onclick = () => duplicateSelected(true);
     document.getElementById("btnDel").onclick = deleteSelected;
     return;
@@ -438,11 +430,11 @@ function renderPropsTab(body, fig) {
 
   // --- C2: CONNECTOR ---
   if (it.addType === "connector") {
-    body.innerHTML = hdr + `
+    body.innerHTML = hdr + renderConnStyleSection(it) + `
       <div class="sec">
         <div class="sec-hd"><span>线条与箭头颜色</span></div>
         ${renderColorChipHtml("btnConnCol", it.colorHex || "#1E56C5", "线条颜色")}
-        <div class="slider-row"><label>线宽</label><input type="range" id="slCsw" min="1" max="8" step="0.5" value="${it.strokeWidth || 1.8}"/><span class="val">${it.strokeWidth || 1.8}px</span></div>
+        <div class="slider-row"><label>线宽</label><input type="range" id="slCsw" min="0.8" max="12" step="0.4" value="${it.strokeWidth || 1.8}"/><span class="val">${it.strokeWidth || 1.8}px</span></div>
         <div class="filter-pills">${DASH_OPTIONS.map((d) => `<button type="button" class="f-pill ${(it.strokeDash || "none") === d.id ? "active" : ""}" data-cdash="${d.id}">${d.name}</button>`).join("")}</div>
       </div>
       <div class="sec">
@@ -463,7 +455,7 @@ function renderPropsTab(body, fig) {
       <div class="sec"><div class="sec-hd"><span>层级与操作</span></div>${renderZRow()}
         <div class="row"><button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button><button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button></div>
       </div>`;
-    bindCommonHeader(); bindZRow(body);
+    bindCommonHeader(); bindZRow(body); bindConnStyleSection(body, it);
     document.getElementById("btnConnCol").onclick = (e) => openColorStudio(e.currentTarget, {
       title: "连线颜色", hex: it.colorHex || "#1E56C5",
       onApply: (hex) => { pushHistory(); it.colorHex = hex || "#1E56C5"; commitChange(); },
@@ -534,7 +526,7 @@ function renderPropsTab(body, fig) {
         <div class="filter-pills">${DASH_OPTIONS.map((d) => `<button type="button" class="f-pill ${(it.isAdded ? (it.strokeDash || "none") : (bc?.strokeDash || "none")) === d.id ? "active" : ""}" data-sdash="${d.id}">${d.name}</button>`).join("")}</div>
       ` : ""}
     </div>
-    ${it.isAdded ? renderEffectPicker(it.effect) : ""}
+    ${it.isAdded ? renderGeometrySection(it) + renderEffectPicker(it.effect) : ""}
     <div class="sec">
       <div class="sec-hd"><span>层级与拆解</span></div>
       ${renderZRow()}
@@ -545,7 +537,7 @@ function renderPropsTab(body, fig) {
       </div>
     </div>`;
 
-  bindCommonHeader(); bindZRow(body);
+  bindCommonHeader(); bindZRow(body); bindGeometrySection(it);
   const stxt = document.getElementById("inShapeTxt");
   if (stxt) { bindImeGuard(stxt); stxt.oninput = () => { it.innerText = stxt.value; it.text = stxt.value; commitChange(true); }; stxt.onchange = () => commitChange(false); }
   document.getElementById("btnShapeTxtCol")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {

@@ -349,6 +349,7 @@ export function renderCanvas() {
   if (!APP.compareOrig) {
     const addedOrdered = [...(sc.addedItems || [])].sort((a, b) => (a.zOffset || 0) - (b.zOffset || 0));
     for (const item of addedOrdered) {
+      if (item.hidden) continue;
       const g = document.createElementNS(ns, "g");
       g.setAttribute("class", `svg-atom kind-${item.kind}${item.locked ? " is-locked" : ""}`);
       g.setAttribute("data-bid", item.id);
