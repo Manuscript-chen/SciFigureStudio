@@ -2,10 +2,11 @@
 
 一款面向中文科研与大创申报场景的独立桌面与手机 PWA 科研绘图软件：采用“极简悬浮画布”方向 A 界面（微灰画布衬托纯白论文图稿、1px 细线分隔、深墨黑单点强调，支持浅色画廊与深色画室外壳切换）。所有素材均来自开源专业图库与顶刊精排版式，完全离线本地运行，免外部 API 密钥，可直接联动本机 Antigravity 实时共绘，并一键导出 600 DPI 彩灰稿与原生可拆改 PPTX。
 
-## 独立封装与安装（免本机 Python 与 Android 手机版）
+## 独立封装与安装（Windows 双轨独立版与 Android 混合手机版）
 
-- **Windows 64 位零未签名 EXE 独立版**：解压 `dist/SciFigureStudio-v4.0.0-win64.zip` 后，包内不包含任何自编译未签名 EXE（全部可执行程序均为 Python 与 OpenJS 官方有效数字签名，显著降低浏览器与杀软误报拦截）。双击 `启动科研图匠.vbs` 可绿色无黑框运行；双击 `一键安装到桌面和开始菜单.bat` 可免管理员权限安装到当前用户目录、生成专属图标快捷方式并注册系统卸载项，个人图稿保存在 `%LOCALAPPDATA%\SciFigureStudio`，升级或卸载不会误删。
-- **Android 离线混合手机版 APK**：将 `dist/SciFigureStudio-v4.0.0-android.apk`（1.22 MB，已签名）传到手机直接安装即可。断网独立状态下支持完整触控画布、104 套顶刊模板、251 枚开源图库、91 种形状与连线、文本框、同型互换、本地持久化与 SVG 和高清 PNG 导出（自动写入手机 `Downloads/SciFigureStudio` 并弹出系统分享）；在右上角设置填入同一 Wi-Fi 下电脑端地址后，可按需解锁电脑端的 104 套 Python 图表、LaTeX 公式、AI 共绘与 600 DPI 和 PPTX 导出。
+- **Windows 64 位一键精绘安装向导（推荐）**：双击 `dist/SciFigureStudio-Setup-4.0.0-win64.exe` 打开高分屏图形安装向导（4 步进度条、实时磁盘剩余空间、流光进度条、可折叠日志、Restart Manager 占用检测），免管理员权限安装到当前用户目录，部署内嵌 Microsoft Edge WebView2 的原生桌面壳 `科研图匠 SciFigureStudio.exe`、独立 Python 3.13 运行时、全新圆角品牌图标快捷方式与轻量卸载程序，个人图稿独立存放在 `%LOCALAPPDATA%\SciFigureStudio`。
+- **Windows 64 位零未签名 EXE 绿色免拦截版**：若浏览器或杀软拦截未签名 `.exe`，改下 `dist/SciFigureStudio-4.0.0-win64-portable.zip`。包内不包含任何自编译未签名 EXE（仅含 Python 与 OpenJS 官方有效数字签名运行组件），解压后双击 `启动科研图匠.vbs` 无黑框运行，或运行 `一键安装到桌面和开始菜单.bat`。
+- **Android 离线混合手机版 APK**：将 `dist/SciFigureStudio-v4.0.0-android.apk`（2.00 MB，已 v2/v3 签名，内置完整 Android 8+ 自适应图标与启动页）传到手机直接安装即可。断网独立状态下支持完整触控画布、104 套顶刊模板、251 枚开源图库、98 个矢量标本、16 张 CC0 实拍图、91 种形状与连线、文本框、同型互换、本地持久化与 SVG 和高清 PNG 导出（自动写入手机 `Downloads/SciFigureStudio` 并弹出系统分享）；在右上角设置填入同一 Wi-Fi 下电脑端地址后，可按需解锁电脑端的 120 套 Python 图表、LaTeX 公式、AI 共绘与 600 DPI 和 PPTX 导出。
 
 ## 源码模式快速启动
 

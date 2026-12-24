@@ -22,6 +22,9 @@ build_staging/
 packaging/*.ico
 packaging/*.exe
 packaging/*.zip
+packaging/native/webview2/
+packaging/native/*.exe
+packaging/native/*.exe.config
 
 # Android build outputs & local release signing keystore
 mobile/android/local.properties

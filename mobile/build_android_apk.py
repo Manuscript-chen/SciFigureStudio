@@ -13,12 +13,12 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import time
-
-from PIL import Image
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB_SRC = REPO_ROOT / "app" / "web"
+PKG_DIR = REPO_ROOT / "packaging"
 ANDROID_DIR = REPO_ROOT / "mobile" / "android"
 ASSETS_WWW = ANDROID_DIR / "app" / "src" / "main" / "assets" / "www"
 RES_DIR = ANDROID_DIR / "app" / "src" / "main" / "res"
@@ -58,23 +58,10 @@ def sync_web_assets() -> None:
 
 
 def generate_mipmap_icons() -> None:
-    src_png = WEB_SRC / "icon-512.png"
-    sizes = {
-        "mipmap-mdpi": 48,
-        "mipmap-hdpi": 72,
-        "mipmap-xhdpi": 96,
-        "mipmap-xxhdpi": 144,
-        "mipmap-xxxhdpi": 192,
-    }
-    with Image.open(src_png) as img:
-        rgba = img.convert("RGBA")
-        for folder, px in sizes.items():
-            d = RES_DIR / folder
-            d.mkdir(parents=True, exist_ok=True)
-            resized = rgba.resize((px, px), Image.Resampling.LANCZOS)
-            resized.save(d / "ic_launcher.png", format="PNG")
-            resized.save(d / "ic_launcher_round.png", format="PNG")
-    print("  Generated Android mipmap launcher icons (mdpi..xxxhdpi)")
+    if str(PKG_DIR) not in sys.path:
+        sys.path.insert(0, str(PKG_DIR))
+    from make_brand_icons import generate_all_brand_icons
+    generate_all_brand_icons()
 
 
 def ensure_gradle_wrapper() -> pathlib.Path:

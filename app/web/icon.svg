@@ -1,26 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0b1736"/>
-      <stop offset="56%" stop-color="#1d4ed8"/>
-      <stop offset="100%" stop-color="#0f766e"/>
+    <linearGradient id="sfs_bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#131822"/>
+      <stop offset="60%" stop-color="#1a2232"/>
+      <stop offset="100%" stop-color="#15292f"/>
     </linearGradient>
-    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#dbeafe" stop-opacity="0.72"/>
-    </linearGradient>
+    <radialGradient id="sfs_glow" cx="0.82" cy="0.82" r="0.62">
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#14b8a6" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="sfs_squircle_clip">
+      <rect x="20" y="20" width="472" height="472" rx="112" ry="112"/>
+    </clipPath>
   </defs>
-  <rect width="512" height="512" rx="115" fill="url(#bg)"/>
-  <g transform="translate(208 202) rotate(-32) skewX(24)">
-    <rect x="-92" y="-62" width="184" height="124" rx="22" fill="url(#glass)" stroke="#ffffff" stroke-width="5" stroke-opacity="0.75"/>
+  <g clip-path="url(#sfs_squircle_clip)">
+    <rect x="20" y="20" width="472" height="472" rx="112" ry="112" fill="url(#sfs_bg)"/>
+    <rect x="20" y="20" width="472" height="472" rx="112" ry="112" fill="url(#sfs_glow)"/>
+    
+  <g id="scifigure_emblem">
+    <!-- Top-left drafting card (clean translucent slate plate) -->
+    <rect x="94" y="102" width="212" height="146" rx="28" fill="#cbd5e1" fill-opacity="0.16" stroke="#cbd5e1" stroke-opacity="0.52" stroke-width="7"/>
+    <!-- Subtle inner schematic lines on top-left plate -->
+    <line x1="128" y1="146" x2="218" y2="146" stroke="#e2e8f0" stroke-opacity="0.45" stroke-width="9" stroke-linecap="round"/>
+    <line x1="128" y1="176" x2="184" y2="176" stroke="#94a3b8" stroke-opacity="0.42" stroke-width="9" stroke-linecap="round"/>
+
+    <!-- Bottom-right pure paper specimen plate -->
+    <rect x="176" y="244" width="242" height="166" rx="30" fill="#f8fafc" stroke="#ffffff" stroke-width="5"/>
+
+    <!-- Crisp 4-bar publication chart inside paper plate -->
+    <rect x="210" y="330" width="32" height="48" rx="9" fill="#94a3b8" fill-opacity="0.55"/>
+    <rect x="258" y="302" width="32" height="76" rx="9" fill="#0f766e"/>
+    <rect x="306" y="276" width="32" height="102" rx="9" fill="#181c24"/>
+    <rect x="354" y="312" width="32" height="66" rx="9" fill="#14b8a6"/>
+
+    <!-- Bold precision Bezier spline connecting drafting plate to figure plate -->
+    <path d="M162 214 C 248 164, 256 266, 366 208" fill="none" stroke="#ffffff" stroke-width="20" stroke-linecap="round"/>
+
+    <!-- Pine-teal primary anchor circle -->
+    <circle cx="162" cy="214" r="28" fill="#0f766e" stroke="#ffffff" stroke-width="9"/>
+
+    <!-- Bright teal precision diamond control node -->
+    <polygon points="376,174 410,208 376,242 342,208" fill="#14b8a6" stroke="#ffffff" stroke-width="9" stroke-linejoin="round"/>
   </g>
-  <g transform="translate(310 314) rotate(-32) skewX(24)">
-    <rect x="-92" y="-62" width="184" height="124" rx="22" fill="url(#glass)" stroke="#ffffff" stroke-width="5" stroke-opacity="0.75"/>
+
   </g>
-  <path d="M196 198 C258 184, 254 316, 316 304" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round"/>
-  <line x1="156" y1="226" x2="236" y2="170" stroke="#ffffff" stroke-width="5" stroke-opacity="0.85"/>
-  <circle cx="196" cy="198" r="11" fill="#ffffff"/>
-  <circle cx="156" cy="226" r="6" fill="#ffffff"/>
-  <circle cx="236" cy="170" r="6" fill="#ffffff"/>
-  <circle cx="316" cy="304" r="11" fill="#ffffff"/>
+  <rect x="22" y="22" width="468" height="468" rx="110" ry="110" fill="none" stroke="#334155" stroke-opacity="0.85" stroke-width="6"/>
 </svg>
