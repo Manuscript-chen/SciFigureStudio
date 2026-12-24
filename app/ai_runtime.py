@@ -326,3 +326,14 @@ def handle_search_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str,
         agy_bin=rt.agy_bin,
     )
     return (200 if res.get("ok") else 500), res
+
+
+def handle_prototypes_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    from style_profile_loader import list_style_profiles, match_design_prototypes
+    intent = str(body.get("intent") or body.get("query") or "").strip()
+    profile = str(body.get("profile") or body.get("styleProfile") or "auto").strip()
+    top_k = max(1, min(6, int(body.get("topK") or 3)))
+    custom = (rt.templates.list_all().get("templates") or []) if hasattr(rt, "templates") else []
+    res = match_design_prototypes(intent, profile=profile, top_k=top_k, extra_templates=custom)
+    res["profiles"] = list_style_profiles()
+    return 200, res

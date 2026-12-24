@@ -184,8 +184,31 @@ def main() -> int:
     p_as.add_argument("--instruction", required=True)
     p_as.add_argument("--ids", default="", help="Comma-separated selected element IDs")
     p_as.add_argument("--ref", default="", help="Optional reference image path")
+    p_as.add_argument("--profile", default="auto", choices=["auto", "mcm", "cumcm", "nsfc", "nature_science"])
     p_as.add_argument("--effort", default="medium")
     p_as.add_argument("--reset-session", action="store_true")
+
+    p_mp = sub.add_parser("match-prototypes", help="Match scientific expression intent against the Scene-Structure Design Prototype Library")
+    p_mp.add_argument("--intent", required=True, help="Scientific narrative logic or figure goal")
+    p_mp.add_argument("--profile", default="auto", choices=["auto", "mcm", "cumcm", "nsfc", "nature_science"])
+    p_mp.add_argument("--top-k", type=int, default=3)
+
+    p_cr = sub.add_parser("create", help="Zero-reference autonomous figure creation via SciFigureStudio built-in AI with a single on-demand Style Profile")
+    p_cr.add_argument("--fig", default="", help="Optional existing figure ID (creates blank figure if omitted)")
+    p_cr.add_argument("--name", default="原创科研配图")
+    p_cr.add_argument("--width", type=int, default=960)
+    p_cr.add_argument("--height", type=int, default=580)
+    p_cr.add_argument("--profile", default="auto", choices=["auto", "mcm", "cumcm", "nsfc", "nature_science"])
+    p_cr.add_argument("--instruction", required=True, help="Figure logic, paper excerpt, or raw data brief (no target reference image)")
+    p_cr.add_argument("--effort", default="medium")
+    p_cr.add_argument("--out-png", default="", help="Optional output PNG path")
+    p_cr.add_argument("--out-pptx", default="", help="Optional native editable PPTX export path")
+
+    p_ex = sub.add_parser("export", help="Export live SciFigureStudio figure to high-DPI PNG and/or native editable PPTX")
+    p_ex.add_argument("--fig", default="")
+    p_ex.add_argument("--out-png", default="")
+    p_ex.add_argument("--out-pptx", default="")
+    p_ex.add_argument("--scale", type=float, default=3.0)
 
     args = ap.parse_args()
     srv = args.server.rstrip("/")
@@ -289,12 +312,72 @@ def main() -> int:
         print(json.dumps({"ok": True, "zoomPath": str(out_p), "region": [rx, ry, rw, rh], "zoom": zf, "stretchBg": bool(args.stretch_bg), "localMae": round(loc_mae, 2), "localCorr": round(loc_corr, 4)}, ensure_ascii=False, indent=2))
         return 0
 
+    if args.cmd == "match-prototypes":
+        res = _http_json(f"{srv}/api/ai/prototypes", {"intent": args.intent, "profile": args.profile, "topK": args.top_k}, timeout=30)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "create":
+        import time as _t
+        fid_c = args.fig
+        if not fid_c:
+            nf = _http_json(f"{srv}/api/figures/new", {"name": args.name, "width": args.width, "height": args.height})
+            if not nf.get("ok"):
+                print(json.dumps(nf, ensure_ascii=False, indent=2))
+                return 1
+            fid_c = nf["figure"]["id"]
+        run = _http_json(f"{srv}/api/ai/run", {
+            "figId": fid_c, "instruction": args.instruction, "selectedIds": [],
+            "refImagePath": "", "resetSession": True, "effort": args.effort,
+            "styleProfile": args.profile, "blindCreate": True,
+        }, timeout=30)
+        if not run.get("ok"):
+            print(json.dumps(run, ensure_ascii=False, indent=2))
+            return 1
+        rid = run["runId"]
+        t0 = _t.monotonic()
+        st: Dict[str, Any] = {}
+        while _t.monotonic() - t0 < 1560:
+            _t.sleep(4)
+            st = _http_json(f"{srv}/api/ai/status?runId={rid}", timeout=30)
+            if not st.get("running"):
+                break
+        ren = _http_json(f"{srv}/api/render", {"figId": fid_c, "outPath": args.out_png, "scale": 2.5}, timeout=120)
+        pptx_out = ""
+        if args.out_pptx and ren.get("svgPath") and pathlib.Path(ren["svgPath"]).exists():
+            svg_txt = pathlib.Path(ren["svgPath"]).read_text(encoding="utf-8")
+            ex = _http_json(f"{srv}/api/export/pptx", {"figId": fid_c, "svg": svg_txt}, timeout=120)
+            if ex.get("ok") and ex.get("path"):
+                import shutil as _sh
+                pathlib.Path(args.out_pptx).parent.mkdir(parents=True, exist_ok=True)
+                _sh.copy2(ex["path"], args.out_pptx)
+                pptx_out = args.out_pptx
+        out_obj = {"ok": bool(st.get("ok") and ren.get("ok")), "figId": fid_c, "runId": rid, "profile": args.profile, "elapsedSec": round(_t.monotonic() - t0, 1), "ai": st, "render": ren, "pptxPath": pptx_out}
+        print(json.dumps(out_obj, ensure_ascii=False, indent=2))
+        return 0 if out_obj["ok"] else 1
+
+    if args.cmd == "export":
+        fid_e = _resolve_fig(srv, args.fig)
+        ren = _http_json(f"{srv}/api/render", {"figId": fid_e, "outPath": args.out_png, "scale": args.scale}, timeout=120)
+        pptx_out = ""
+        if args.out_pptx and ren.get("svgPath") and pathlib.Path(ren["svgPath"]).exists():
+            svg_txt = pathlib.Path(ren["svgPath"]).read_text(encoding="utf-8")
+            ex = _http_json(f"{srv}/api/export/pptx", {"figId": fid_e, "svg": svg_txt}, timeout=120)
+            if ex.get("ok") and ex.get("path"):
+                import shutil as _sh
+                pathlib.Path(args.out_pptx).parent.mkdir(parents=True, exist_ok=True)
+                _sh.copy2(ex["path"], args.out_pptx)
+                pptx_out = args.out_pptx
+        print(json.dumps({"ok": bool(ren.get("ok")), "figId": fid_e, "pngPath": ren.get("pngPath", ""), "svgPath": ren.get("svgPath", ""), "pptxPath": pptx_out}, ensure_ascii=False, indent=2))
+        return 0 if ren.get("ok") else 1
+
     if args.cmd == "assist":
         import time as _t
         sel = [x.strip() for x in args.ids.split(",") if x.strip()]
         run = _http_json(f"{srv}/api/ai/run", {
             "figId": fig_id, "instruction": args.instruction, "selectedIds": sel,
             "refImagePath": args.ref, "resetSession": args.reset_session, "effort": args.effort,
+            "styleProfile": args.profile,
         }, timeout=30)
         if not run.get("ok"):
             print(json.dumps(run, ensure_ascii=False, indent=2))

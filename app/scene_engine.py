@@ -220,10 +220,10 @@ class SceneStore:
     # ------------------------------------------------------------------
     # Single-Owner Transparent AI Context Builder (Used by both /api/ai/run and /api/ai/preview)
     # ------------------------------------------------------------------
-    def build_ai_prompt(self, fig_id: str, instruction: str, selected_ids: List[str], server_url: str, ref_image_path: str = "", is_followup: bool = False) -> Dict[str, Any]:
+    def build_ai_prompt(self, fig_id: str, instruction: str, selected_ids: List[str], server_url: str, ref_image_path: str = "", is_followup: bool = False, style_profile: str = "auto", blind_create: bool = False) -> Dict[str, Any]:
         fig = self.get_figure_meta(fig_id) or {"id": fig_id, "name": fig_id}
         tools_py = APP_ROOT / "app" / "studio_tools.py"
-        return build_canvas_ai_prompt(fig, self.get_scene(fig_id), instruction, selected_ids, server_url, tools_py, self.get_relevant_memories(), ref_image_path=ref_image_path, is_followup=is_followup)
+        return build_canvas_ai_prompt(fig, self.get_scene(fig_id), instruction, selected_ids, server_url, tools_py, self.get_relevant_memories(), ref_image_path=ref_image_path, is_followup=is_followup, style_profile=style_profile, blind_create=blind_create)
 
     # ------------------------------------------------------------------
     # AI Perception: inspect_scene (Exact Geometry + Collision/Alignment Diagnostics)

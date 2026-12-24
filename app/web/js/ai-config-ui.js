@@ -14,6 +14,24 @@ const DEFAULT_EFFORTS = [
   { value: "none", label: "关闭思考 (none)" },
 ];
 const SHORT_EFFORT_TAG = { low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高", none: "关" };
+const PROFILE_LABEL_MAP = { auto: "自动风格", mcm: "美赛 MCM", cumcm: "国赛 CUMCM", nsfc: "基金/大创", nature_science: "Nature·Science" };
+const PROFILE_STORE_KEY = "sfs_ai_style_profile_v1";
+
+export function getActiveStyleProfile() {
+  const v = String(APP.aiStyleProfile || localStorage.getItem(PROFILE_STORE_KEY) || "auto").trim();
+  return PROFILE_LABEL_MAP[v] ? v : "auto";
+}
+
+function syncProfileUi(val) {
+  const clean = PROFILE_LABEL_MAP[val] ? val : "auto";
+  APP.aiStyleProfile = clean;
+  try { localStorage.setItem(PROFILE_STORE_KEY, clean); } catch (err) { void err; }
+  const pill = document.getElementById("aiStyleProfilePill");
+  if (pill) pill.textContent = PROFILE_LABEL_MAP[clean];
+  document.querySelectorAll("#aiProfileSeg [data-ai-profile]").forEach((b) => {
+    b.classList.toggle("active", (b.dataset.aiProfile || "auto") === clean);
+  });
+}
 
 let _setModelDrop = null;
 let _setEffortDrop = null;
@@ -299,6 +317,20 @@ export function initAiConfigUi() {
       e.stopPropagation();
       onEffortChange(b.dataset.aiEffort || "");
     };
+  });
+
+  syncProfileUi(getActiveStyleProfile());
+  document.querySelectorAll("#aiProfileSeg [data-ai-profile]").forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const pid = b.dataset.aiProfile || "auto";
+      syncProfileUi(pid);
+      showToast(`已切换场景风格包：${PROFILE_LABEL_MAP[pid]}`);
+    };
+  });
+  document.getElementById("aiStyleProfilePill")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    document.getElementById("aiModelPopoverBtn")?.click();
   });
 
   document.getElementById("btnRefreshAiModels")?.addEventListener("click", (e) => {

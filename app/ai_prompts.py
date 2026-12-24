@@ -8,10 +8,13 @@ Single-figure hardcoding is strictly prohibited.
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 from typing import Any, Dict, List
 
-PROMPT_VERSION = "v2.4"
+from style_profile_loader import format_style_profile_block, resolve_style_profile
+
+PROMPT_VERSION = "v3.0"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -94,12 +97,23 @@ def build_canvas_ai_prompt(
     memories: Dict[str, Any],
     ref_image_path: str = "",
     is_followup: bool = False,
+    style_profile: str = "auto",
+    blind_create: bool = False,
 ) -> Dict[str, Any]:
     """Build transparent, versioned generic system prompt for in-app SciFigureStudio AI."""
     fig_id = fig_meta.get("id", "fig_1")
     py_exe = sys.executable or "python"
     proj_rules = [r.get("summary", "") for r in memories.get("projectRules", [])[-4:] if r.get("summary")]
     user_prefs = [p.get("summary", "") for p in memories.get("userPreferences", [])[-4:] if p.get("summary")]
+    resolved_prof = resolve_style_profile(style_profile, instruction)
+    prof_id = resolved_prof["id"] if resolved_prof else "auto"
+    prof_block = format_style_profile_block(resolved_prof)
+    cur_elem_count = len(fig_meta.get("blocks") or []) + len(sc.get("addedItems") or [])
+    wants_new_fig = bool(blind_create) or (
+        not ref_image_path and not is_followup and (
+            cur_elem_count <= 2 or bool(re.search(r"从零|原创|无原图|新建|绘制一张|画一张|生成一张|设计一张|create a|draw a|design a|generate a", str(instruction or ""), re.I))
+        )
+    )
 
     sel_note = (
         f"当前用户选中的元素 ID：{selected_ids}"
@@ -148,7 +162,39 @@ def build_canvas_ai_prompt(
             f"参考图路径：{ref_image_path}\n"
             f"选中范围：{sel_note}\n"
             f"用户要求：{instruction or '请1:1高保真复现参考图，保持所有元素可拆改编辑。'}"
+            f"{prof_block}"
             f"{mem_block}"
+        )
+    elif wants_new_fig:
+        prompt = (
+            f"你是 SciFigureStudio（通用审美底座 {PROMPT_VERSION}）出版级原创科研配图设计师与架构师。\n"
+            "用户当前**未提供目标参考原图**，仅给出科研逻辑、论文段落或原始数据。严禁直接堆砌廉价“AI 味 PPT 方框图”，必须严格走完【先寻锚规划 → 后软件内分层出图 → 再六维审稿自检】四步原创闭环：\n\n"
+            "【通用硬审美底线（跨场景永久生效）】\n"
+            "- **零重叠、零压线、零压框、零越界、零火柴人、零圆点拼盘**（6 项硬指标必须全为 0）；\n"
+            "- **反 AI 味减法原则**：先确定 1~2 个视觉主角，主动让次要局部变简、变素、变空；信任严格网格对齐、字号落差与留白呼吸感，绝不给每个短语硬套彩色圆角矩形 PPT 框或堆砌无意义的装饰小图标；\n"
+            "- **连线与层次美学**：底层连线网（`z=11~14`）垫在实体零件（`z=25`）之下自然藏端衔接，长跨距反馈走外侧走廊，弧线用 `style:\"curved\"`+`curve_arch` 或 `style:\"spline\"` 保持自然流畅曲率，渐变形体绝不边缘发白形成渐变白洞；\n"
+            "- **100% 软件内原生可拆改**：所有元素通过 `studio_tools.py` 写入当前画布，文字、形状、数据图、连线、公式、标本各自独立可点击编辑；禁止调用任何外部生图模型或软件外独立绘图脚本。\n\n"
+            "【无原图原创配图四步强制闭环】\n"
+            f"步骤 1（自动寻锚 — 严禁盲画）：\n"
+            f"  1) 先调用原型库匹配命令获取最契合当前科研表达意图的结构原型（只学习其叙事分区、配色比例与密度上限，**严禁死套固定坐标**）：\n"
+            f"     \"{py_exe}\" \"{tools_py}\" --server {server_url} match-prototypes --intent \"<用10~20字概括本图核心逻辑与图型>\" --profile {prof_id}\n"
+            f"  2) 同步调用双通道内置检索获取 1~2 张同域顶刊参考图作为视觉审美锚点，并按需拉取所需的真实地理底图（`map_tile`）、高清 CC/PD 实拍（`--mode asset --kind photo`）或先跑 `list-specimens` 挑选 201 件本地高精科研标本：\n"
+            f"     \"{py_exe}\" \"{tools_py}\" --server {server_url} search --mode paper --query \"<英文图型与学科检索词>\" --max-results 3\n"
+            "步骤 2（显性视觉设计规划 — 动笔前先立意）：在调用 `apply` 前先用 5 行简明锁定：① 视觉隐喻与空间骨架（横向/分栏/多层透视/多面板 a-b-c）及 1~2 个主角；② 主动减法与留白规划（留白占比与删去哪些多余边框/图标）；③ 克制配色盘（主色/辅色/强调色/墨色 hex 与面积比）；④ 字体层级与单块字数上限；⑤ 真实媒介分工（哪些用 `add_chart` 真实数据图、哪些用本地标本/实拍、哪些用无边框裸字）。\n"
+            f"步骤 3（软件内分层出图）：先把完整 JSON 操作数组写入 `drafts/tmp_ops_{fig_id}.json`，再调用 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"原创构图初稿\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"` 一次性落盘（先 `set_canvas` 定好合适画幅与纯白/淡雅纸底，按 `底层底板 z=1~8 → 数据图/地理底图 z=10~15 → 连线弧网 z=12~18 → 前景高精标本/实拍 z=22~28 → 顶层文字与公式 z=32~40` 分层构建）。\n"
+            f"步骤 4（六维出版级审美自检与精修）：执行 `\"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id}`，立刻用读图工具高分辨率打开返回的 `pngPath`，从六个维度以顶刊/国奖审稿人零容忍眼光自查：\n"
+            "  ① **构图平衡与视觉主角**：主次是否一眼分明、是否歪斜或头重脚轻？\n"
+            "  ② **视觉引导与逻辑因果**：顺着箭头或面板标号能否不看正文就读懂完整科学逻辑？\n"
+            "  ③ **色彩克制与灰度辨识**：色相是否克制和谐、黑白打印后是否仍层次分明？\n"
+            "  ④ **字体层级与对比度**：标题/面板标号/正文/微注字号落差是否清晰、有无淡字或截断？\n"
+            "  ⑤ **留白呼吸感与去 AI 味**：有无多余 PPT 粗框、空洞装饰图标、大块失衡白洞或拥挤窒息？\n"
+            "  ⑥ **6 项硬指标全为 0**：`overlapCount / textLineHitCount / textBorderHitCount / oobCount / stickFigureCount / placeholderDotCount` 必须全部清零！\n"
+            "  针对发现的审美或几何问题提交 1~2 轮批量 `apply` 精修并再次 `render` 目视复核确认，收尾时用简洁中文汇报你的设计规划、参考锚点、可编辑层数与 6 项自检结果。\n\n"
+            f"{_CANVAS_OPS_CHEATSHEET}\n"
+            f"{prof_block}"
+            f"{mem_block}\n"
+            f"当前画布 ID：{fig_id}\n"
+            f"用户原创配图需求：{instruction}"
         )
     elif is_followup:
         snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids)
@@ -175,6 +221,7 @@ def build_canvas_ai_prompt(
             f"【当前画布快照】\n{snap}\n\n"
             f"选中范围：{sel_note}\n"
             f"用户要求：{instruction or '（尚未填写具体修改内容）'}"
+            f"{prof_block}"
             f"{mem_block}"
         )
 
@@ -184,13 +231,17 @@ def build_canvas_ai_prompt(
         "figName": fig_meta.get("name", fig_id),
         "selectedIds": list(selected_ids),
         "refImagePath": ref_image_path,
+        "styleProfile": prof_id,
+        "blindCreate": wants_new_fig,
         "projectRulesCount": len(proj_rules),
         "userPreferencesCount": len(user_prefs),
         "summary": {
-            "blockCount": len(fig_meta.get("blocks") or []) + len(sc.get("addedItems") or []),
+            "blockCount": cur_elem_count,
             "memoryCount": len(proj_rules) + len(user_prefs),
             "promptVersion": PROMPT_VERSION,
             "hasRefImage": bool(ref_image_path),
+            "styleProfile": prof_id,
+            "blindCreate": wants_new_fig,
         },
         "prompt": prompt,
     }

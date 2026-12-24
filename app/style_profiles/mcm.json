@@ -1,0 +1,37 @@
+{
+  "id": "mcm",
+  "label": "美赛 MCM/ICM",
+  "shortLabel": "美赛",
+  "language": "en",
+  "description": "Outstanding-level English mathematical modeling figures: crisp serif/sans hierarchy, 2-3 muted track inks, composite data/sensitivity plots & clean workflows.",
+  "preferredFonts": {
+    "heading": "Times New Roman",
+    "body": "Arial",
+    "math": "Times New Roman"
+  },
+  "palette": {
+    "primary": "#1e3a5f",
+    "secondary": "#2f6f7e",
+    "accent": "#c05621",
+    "neutral": "#475569",
+    "bgTint": "#f8fafc",
+    "ratio": "76% white/neutral canvas, 16% primary+secondary ink, 8% accent highlight"
+  },
+  "preferredAspect": "1.45:1 ~ 1.80:1",
+  "densityLimit": {
+    "maxWordsPerBox": 14,
+    "minWhitespacePct": 24,
+    "maxBorderedBoxes": 10
+  },
+  "searchJournalHints": ["Nature Communications", "Science Advances", "PLOS ONE", "Proceedings of the National Academy of Sciences"],
+  "rules": [
+    "ALL text, axis labels, legends, and annotations MUST be in natural, concise academic English (zero Chinese).",
+    "Omit duplicate top title banners inside the figure when the LaTeX caption already carries the figure title; use crisp panel letters (a), (b), (c) for multi-panel composites.",
+    "Prefer quantitative clarity: clean 2D/3D charts (sensitivity bands, tornado/pareto rankings, dual-axis trends, georeferenced street/ocean maps via map_tile) and restrained 2-3 ink color schemes legible in grayscale.",
+    "Distinguish empirical measurements, calibrated simulations, and policy scenarios explicitly via line style (solid vs dashed) and concise legend keys."
+  ],
+  "pitfalls": [
+    "Avoid crowded rainbow palettes or heavy dark drop-shadows that turn muddy in grayscale PDF review.",
+    "Never draw fake hand-sketched maps when map_tile provides real georeferenced basemaps."
+  ]
+}

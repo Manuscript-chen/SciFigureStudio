@@ -4,7 +4,7 @@ import {
   APP, apiGet, apiPost, escAttr, flushSyncScene, getCurFig, getScene,
   humanError, pushHistory, showToast,
 } from "/js/state.js";
-import { applyAiConfigSnapshot, updateBoundSessionId } from "/js/ai-config-ui.js";
+import { applyAiConfigSnapshot, getActiveStyleProfile, updateBoundSessionId } from "/js/ai-config-ui.js";
 import { getRemoteHost, isOfflineApp, renderSvgToPngBlobOffline } from "/js/offline-runtime.js";
 import { serializeCleanSvg } from "/js/svg-render.js";
 
@@ -292,7 +292,7 @@ export async function refreshAiContextPreview() {
   const fig = getCurFig();
   if (!fig) return;
   const inst = (document.getElementById("aiPromptInput")?.value || "").trim();
-  const r = await apiPost("/api/ai/preview", { figId: fig.id, instruction: inst, selectedIds: APP.selectedIds, refImagePath: APP.aiRefImagePath || "" });
+  const r = await apiPost("/api/ai/preview", { figId: fig.id, instruction: inst, selectedIds: APP.selectedIds, refImagePath: APP.aiRefImagePath || "", styleProfile: getActiveStyleProfile() });
   const pre = document.getElementById("aiContextPreview");
   const meta = document.getElementById("aiTechMeta");
   if (!r.ok) {
@@ -355,6 +355,7 @@ export async function runInAppAi() {
     instruction: req,
     selectedIds: APP.selectedIds,
     refImagePath: APP.aiRefImagePath || "",
+    styleProfile: getActiveStyleProfile(),
     model: APP.aiConfig?.model || "",
     effort: APP.aiConfig?.effort || "",
     clientBboxes: APP.bboxMap,

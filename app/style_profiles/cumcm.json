@@ -1,0 +1,37 @@
+{
+  "id": "cumcm",
+  "label": "国赛 CUMCM",
+  "shortLabel": "国赛",
+  "language": "zh-en",
+  "description": "全国大学生数学建模竞赛国奖风格：中文华文宋体/中宋混排、MATLAB parula 三维曲面与精细等高线、物理几何机理图与递进建模路线图。",
+  "preferredFonts": {
+    "heading": "STZhongsong",
+    "body": "STSong",
+    "math": "Times New Roman"
+  },
+  "palette": {
+    "primary": "#1d4e89",
+    "secondary": "#2a8c82",
+    "accent": "#d95f02",
+    "neutral": "#3a3636",
+    "bgTint": "#f8fafc",
+    "ratio": "72% 纯白与浅灰底面，20% 主辅工程色，8% 关键极值/约束高亮色"
+  },
+  "preferredAspect": "1.35:1 ~ 1.75:1",
+  "densityLimit": {
+    "maxWordsPerBox": 16,
+    "minWhitespacePct": 22,
+    "maxBorderedBoxes": 9
+  },
+  "searchJournalHints": ["Scientific Reports", "Nature Communications", "Optics Express", "Applied Energy"],
+  "rules": [
+    "中文正文与标注优先采用真矢量华文宋体 STSong 或中宋 STZhongsong（暖炭墨 #3A3636，避开 SimSun 点阵锯齿），数学变量与公式用 Times New Roman 斜体或 add_formula 原生 LaTeX。",
+    "三维曲面、等高线寻优与空间场图优先使用 MATLAB parula 色阶（深蓝→青绿→明黄）配红色阈值等值线 highlightLevels，严禁色带方向颠倒。",
+    "工程与物理机理图必须呈现真实几何与物理关系（坐标系、角度、反射/受力/约束边界、核心方程锚点），绝不退化为纯文字框流程图。",
+    "正文下方已有图题时，图内顶部不重复大横幅标题，确保黑白灰度打印仍清晰可辨。"
+  ],
+  "pitfalls": [
+    "避免三维图视角遮挡主峰或轴标签压住刻度数字。",
+    "避免用泛化装饰图标替代真实物理/几何结构。"
+  ]
+}

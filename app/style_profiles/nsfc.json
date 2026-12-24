@@ -1,0 +1,37 @@
+{
+  "id": "nsfc",
+  "label": "基金 · 大创 NSFC",
+  "shortLabel": "基金/大创",
+  "language": "zh",
+  "description": "国自然/省自然/大创申报书标杆审美：横版宽幅充实饱满、2.5D 透视薄面与嵌入式科学微图、实景/硬件标本融合、少边框纯黑裸字。",
+  "preferredFonts": {
+    "heading": "STZhongsong",
+    "body": "STSong",
+    "math": "Times New Roman"
+  },
+  "palette": {
+    "primary": "#2d5a7b",
+    "secondary": "#5c7a6b",
+    "accent": "#c07a45",
+    "neutral": "#3e3e3e",
+    "bgTint": "#f4f2ee",
+    "ratio": "70% 暖白与低饱和透视薄面，22% 莫兰迪科研主辅色，8% 核心闭环/突破强调色"
+  },
+  "preferredAspect": "1.50:1 ~ 1.85:1",
+  "densityLimit": {
+    "maxWordsPerBox": 15,
+    "minWhitespacePct": 18,
+    "maxBorderedBoxes": 6
+  },
+  "searchJournalHints": ["Nature Communications", "Science Advances", "IEEE", "Nature Machine Intelligence"],
+  "rules": [
+    "坚持横版宽幅（宽高比 >= 1.35，推荐 1.55~1.85），画面内容充实饱满但不拥挤（禁止大片空旷白纸的稀疏概念画）。",
+    "中文采用 STSong / STZhongsong + 暖炭墨 #3E3E3E（文字 >=85% 为深炭墨），严禁满屏带粗黑边框的 PPT 文字矩形框（全图带边框文字框 <= 6 个，其余用无边框裸字紧贴图形上下）。",
+    "空间层次用柔和连续的 2.5D 菱形薄面或斜切透视层板（fill_opacity 0.24~0.42、无硬边框、杜绝边缘发白渐变洞），把高精离线科研标本（list-specimens）、真实 CC/PD 场景照片与无边 1:1 科学数据微图自然融合，让色彩活在实体与数据图本身。",
+    "底层连线网（z=11~14）垫在实体标本（z=25）之下自然藏端衔接，长跨距反馈闭环走外侧走廊并标注简洁方向文字。"
+  ],
+  "pitfalls": [
+    "严禁把算法层退化成一排彩色文字方框或廉价网页小图标堆砌。",
+    "严禁浅层字面转译（如写记忆就画发光脑、写隐私就画大挂锁），应画出真实端-边-云器件、数据流、微图与机理结构。"
+  ]
+}

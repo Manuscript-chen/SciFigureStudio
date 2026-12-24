@@ -392,7 +392,9 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
             ]) + "\n"
             mcp_proc = subprocess.run([sys.executable, str(APP_DIR / "mcp_server.py")], input=mcp_reqs, capture_output=True, text=True, encoding="utf-8", env=mcp_env, timeout=20)
             mcp_lines = [json.loads(ln) for ln in mcp_proc.stdout.splitlines() if ln.strip()]
-            if len(mcp_lines) < 3 or len(mcp_lines[1]["result"]["tools"]) != 2:
+            mcp_tool_names = {t.get("name") for t in (mcp_lines[1]["result"]["tools"] if len(mcp_lines) >= 2 else [])}
+            req_mcp = {"canvas_inspect", "canvas_apply_ops", "canvas_match_prototypes", "canvas_search_refs", "canvas_create_blind", "canvas_render_audit"}
+            if len(mcp_lines) < 3 or not req_mcp.issubset(mcp_tool_names):
                 errs.append("MCP stdio handshake failed")
 
             if run_browser:

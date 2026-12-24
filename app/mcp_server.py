@@ -35,6 +35,68 @@ TOOLS = [
             "required": ["ops"],
         },
     },
+    {
+        "name": "canvas_match_prototypes",
+        "description": "Match a scientific expression intent against SciFigureStudio's Scene-Structure Design Prototype Library using one on-demand style profile (mcm, cumcm, nsfc, nature_science, or auto).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "intent": {"type": "string", "description": "Scientific narrative logic or figure goal."},
+                "profile": {"type": "string", "enum": ["auto", "mcm", "cumcm", "nsfc", "nature_science"], "default": "auto"},
+                "top_k": {"type": "integer", "default": 3},
+            },
+            "required": ["intent"],
+        },
+    },
+    {
+        "name": "canvas_search_refs",
+        "description": "Search open-access paper reference figures (dual-channel OA + web fallback), open-licensed icons/photos (mode='asset'), or georeferenced map tiles (mode='map_tile') inside SciFigureStudio.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["paper", "asset", "map_tile"], "default": "paper"},
+                "query": {"type": "string"},
+                "kind": {"type": "string", "enum": ["all", "icon", "photo", "svg"], "default": "all"},
+                "journal": {"type": "string"},
+                "fig_type": {"type": "string"},
+                "bbox": {"type": "string", "description": "lon0,lat0,lon1,lat1 for map_tile mode"},
+                "style": {"type": "string", "default": "street_nolabels"},
+                "max_results": {"type": "integer", "default": 4},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "canvas_create_blind",
+        "description": "Invoke SciFigureStudio's zero-reference autonomous figure creation loop (anchor -> design plan -> native editable build -> 6-dim aesthetic self-audit) with a single lightweight on-demand style profile (mcm, cumcm, nsfc, nature_science, or auto). Designed for external writing skills (mcm-paper-writer, cumcm-paper-writer, dachuang-proposal-writer).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "instruction": {"type": "string", "description": "Single-figure logic, paper excerpt, or raw CSV data brief (no target reference image needed)."},
+                "profile": {"type": "string", "enum": ["auto", "mcm", "cumcm", "nsfc", "nature_science"], "default": "auto"},
+                "fig_id": {"type": "string", "description": "Optional existing figure ID; creates a blank figure if omitted."},
+                "name": {"type": "string", "default": "原创科研配图"},
+                "width": {"type": "integer", "default": 960},
+                "height": {"type": "integer", "default": 580},
+                "effort": {"type": "string", "enum": ["low", "medium", "high"], "default": "medium"},
+                "out_png": {"type": "string", "description": "Optional output PNG path after completion."},
+            },
+            "required": ["instruction"],
+        },
+    },
+    {
+        "name": "canvas_render_audit",
+        "description": "Render live SciFigureStudio figure to high-DPI PNG/SVG and return all 6 geometric/realism audit metrics (overlapCount, textLineHitCount, textBorderHitCount, oobCount, stickFigureCount, placeholderDotCount).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fig_id": {"type": "string"},
+                "out_path": {"type": "string"},
+                "compare_ref": {"type": "string"},
+                "scale": {"type": "number", "default": 2.0},
+            },
+        },
+    },
 ]
 
 
@@ -79,17 +141,62 @@ def _handle(msg: Dict[str, Any]) -> Dict[str, Any] | None:
         name = params.get("name", "")
         args = params.get("arguments") or {}
         try:
-            fid = _resolve_fig(args.get("fig_id", ""))
-            if name == "canvas_inspect":
-                out = _http_json(f"{SERVER_URL}/api/inspect?fig={fid}")
-            elif name == "canvas_apply_ops":
-                out = _http_json(f"{SERVER_URL}/api/ops", {
-                    "figId": fid, "actor": "ai",
-                    "note": args.get("note") or "AI 协助修改",
-                    "ops": args.get("ops") or [],
+            if name == "canvas_match_prototypes":
+                out = _http_json(f"{SERVER_URL}/api/ai/prototypes", {
+                    "intent": args.get("intent", ""), "profile": args.get("profile", "auto"), "topK": int(args.get("top_k") or 3),
+                })
+            elif name == "canvas_search_refs":
+                out = _http_json(f"{SERVER_URL}/api/ai/search", {
+                    "mode": args.get("mode", "paper"), "query": args.get("query", ""), "kind": args.get("kind", "all"),
+                    "journal": args.get("journal", ""), "figType": args.get("fig_type", ""),
+                    "bbox": args.get("bbox", ""), "style": args.get("style", "street_nolabels"),
+                    "maxResults": int(args.get("max_results") or 4), "download": True,
+                })
+            elif name == "canvas_create_blind":
+                import time as _t
+                fid_c = str(args.get("fig_id") or "").strip()
+                if not fid_c:
+                    nf = _http_json(f"{SERVER_URL}/api/figures/new", {
+                        "name": args.get("name") or "原创科研配图",
+                        "width": int(args.get("width") or 960), "height": int(args.get("height") or 580),
+                    })
+                    fid_c = (nf.get("figure") or {}).get("id", "")
+                run = _http_json(f"{SERVER_URL}/api/ai/run", {
+                    "figId": fid_c, "instruction": args.get("instruction", ""), "selectedIds": [],
+                    "refImagePath": "", "resetSession": True, "effort": args.get("effort") or "medium",
+                    "styleProfile": args.get("profile") or "auto", "blindCreate": True,
+                })
+                if run.get("ok"):
+                    rid = run["runId"]
+                    t0 = _t.monotonic()
+                    st = {}
+                    while _t.monotonic() - t0 < 1500:
+                        _t.sleep(4)
+                        st = _http_json(f"{SERVER_URL}/api/ai/status?runId={rid}")
+                        if not st.get("running"):
+                            break
+                    ren = _http_json(f"{SERVER_URL}/api/render", {"figId": fid_c, "outPath": args.get("out_png", ""), "scale": 2.5})
+                    out = {"ok": bool(st.get("ok") and ren.get("ok")), "figId": fid_c, "profile": args.get("profile", "auto"), "ai": st, "render": ren}
+                else:
+                    out = run
+            elif name == "canvas_render_audit":
+                fid = _resolve_fig(args.get("fig_id", ""))
+                out = _http_json(f"{SERVER_URL}/api/render", {
+                    "figId": fid, "outPath": args.get("out_path", ""), "compareRef": args.get("compare_ref", ""),
+                    "scale": float(args.get("scale") or 2.0),
                 })
             else:
-                out = {"error": f"Unknown tool: {name}"}
+                fid = _resolve_fig(args.get("fig_id", ""))
+                if name == "canvas_inspect":
+                    out = _http_json(f"{SERVER_URL}/api/inspect?fig={fid}")
+                elif name == "canvas_apply_ops":
+                    out = _http_json(f"{SERVER_URL}/api/ops", {
+                        "figId": fid, "actor": "ai",
+                        "note": args.get("note") or "AI 协助修改",
+                        "ops": args.get("ops") or [],
+                    })
+                else:
+                    out = {"error": f"Unknown tool: {name}"}
             return {
                 "jsonrpc": "2.0", "id": mid,
                 "result": {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, indent=2)}]},

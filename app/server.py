@@ -37,7 +37,7 @@ from agy_session_pool import AgySessionPool
 from ai_fastpath import try_instant_local_command
 from ai_runtime import (
     AIJobTracker, ReferenceRegistry, format_model_label,
-    handle_render_request, handle_search_request, resolve_ref_image_file,
+    handle_prototypes_request, handle_render_request, handle_search_request, resolve_ref_image_file,
 )
 from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
@@ -62,7 +62,7 @@ logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(mess
 LOGGER = logging.getLogger("scifigure.server")
 
 STRICT_LOOPBACK_PATHS = {"/api/project/pick", "/api/project/open", "/api/open-folder", "/api/shutdown", "/api/mobile/pairing", "/api/mobile/revoke", "/api/mobile/lan", "/api/ai/mcp-register"}
-PAIRED_AI_PATHS = {"/api/ai/run", "/api/ai/cancel", "/api/ai/config", "/api/ai/preview", "/api/ai/quick", "/api/ai/attach-ref", "/api/ai/search", "/api/ai/ref-image", "/api/ai/status", "/api/render"}
+PAIRED_AI_PATHS = {"/api/ai/run", "/api/ai/cancel", "/api/ai/config", "/api/ai/preview", "/api/ai/quick", "/api/ai/attach-ref", "/api/ai/search", "/api/ai/prototypes", "/api/ai/ref-image", "/api/ai/status", "/api/render"}
 
 
 class EventHub:
@@ -174,9 +174,9 @@ class AppRuntime:
         self.lan_bridge.disable(); self.pairing.rotate(clear_sessions=True); self.lan_mode = False
         return {"ok": True, "lanMode": False, "dynamicLan": False, **self.pairing.info("")}
 
-    def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", is_followup: bool = False) -> Dict[str, Any]:
+    def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", is_followup: bool = False, style_profile: str = "auto", blind_create: bool = False) -> Dict[str, Any]:
         eff_ref = ref_image_path or self.refs.get_ref(fig_id)
-        return {"ok": True, **self.store.build_ai_prompt(fig_id, instruction, selected_ids, f"http://127.0.0.1:{self.port}", ref_image_path=eff_ref, is_followup=is_followup)}
+        return {"ok": True, **self.store.build_ai_prompt(fig_id, instruction, selected_ids, f"http://127.0.0.1:{self.port}", ref_image_path=eff_ref, is_followup=is_followup, style_profile=style_profile, blind_create=blind_create)}
 
     def cancel_in_app_ai(self, fig_id: str = "") -> Dict[str, Any]:
         with self.ai_lock:
@@ -186,9 +186,9 @@ class AppRuntime:
             self.hub.broadcast("ai_status", {"running": False, "stage": "已停止本次 AI 操作"})
         return {"ok": True, "cancelled": stopped}
 
-    def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False, model: str = "", effort: str = "", client_bboxes: Optional[Dict[str, Any]] = None, client_overlaps: Optional[List[Any]] = None) -> Dict[str, Any]:
+    def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False, model: str = "", effort: str = "", client_bboxes: Optional[Dict[str, Any]] = None, client_overlaps: Optional[List[Any]] = None, style_profile: str = "auto", blind_create: bool = False) -> Dict[str, Any]:
         t_fast = time.monotonic()
-        fast = try_instant_local_command(self.store, fig_id, instruction, selected_ids, ref_image_path=(ref_image_path or self.refs.get_ref(fig_id)), client_bboxes=client_bboxes, client_overlaps=client_overlaps)
+        fast = None if blind_create else try_instant_local_command(self.store, fig_id, instruction, selected_ids, ref_image_path=(ref_image_path or self.refs.get_ref(fig_id)), client_bboxes=client_bboxes, client_overlaps=client_overlaps)
         if fast is not None:
             run_id = self.jobs.start(fig_id, instruction, "")
             dur = round(max(0.01, time.monotonic() - t_fast), 2)
@@ -218,7 +218,7 @@ class AppRuntime:
                 self.agy_pool.cancel(fig_id)
 
         warm_worker, used_model, used_effort, is_followup = self.agy_pool.acquire(self.store.project_dir, fig_id, model_override=model, effort_override=effort)
-        ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref, is_followup=(is_followup and not eff_ref))
+        ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref, is_followup=(is_followup and not eff_ref and not blind_create), style_profile=style_profile, blind_create=blind_create)
         run_id = self.jobs.start(fig_id, instruction, eff_ref)
         model_lbl = format_model_label(self.agy_cfg, used_model, used_effort)
 
@@ -526,7 +526,11 @@ def make_handler(rt: AppRuntime):
                 fid = body.get("figId") or rt.active_fig_id
                 inst = str(body.get("instruction") or "").strip()
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
-                return self._send_json(rt.preview_ai_context(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or "")))
+                return self._send_json(rt.preview_ai_context(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), style_profile=str(body.get("styleProfile") or body.get("profile") or "auto"), blind_create=bool(body.get("blindCreate", False))))
+
+            if path == "/api/ai/prototypes":
+                st_p, res_p = handle_prototypes_request(rt, body)
+                return self._send_json(res_p, st_p)
 
             if path == "/api/ai/attach-ref":
                 fid = body.get("figId") or rt.active_fig_id
@@ -561,7 +565,7 @@ def make_handler(rt: AppRuntime):
                 if not inst:
                     return self._send_json({"ok": False, "code": "ERR_EMPTY_INSTRUCTION", "error": "Empty AI instruction."}, 400)
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
-                return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False)), model=str(body.get("model") or ""), effort=str(body.get("effort") or ""), client_bboxes=body.get("clientBboxes"), client_overlaps=body.get("clientOverlaps")))
+                return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False)), model=str(body.get("model") or ""), effort=str(body.get("effort") or ""), client_bboxes=body.get("clientBboxes"), client_overlaps=body.get("clientOverlaps"), style_profile=str(body.get("styleProfile") or body.get("profile") or "auto"), blind_create=bool(body.get("blindCreate", False))))
 
             if path == "/api/ai/cancel":
                 return self._send_json(rt.cancel_in_app_ai())
