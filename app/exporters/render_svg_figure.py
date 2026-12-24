@@ -204,12 +204,13 @@ def render_svg(svg_path: str, png_path: str, print_cm: float = 15.4, gray_out: s
 </body>
 </html>"""
 
-    exe = find_browser_exe()
+    _exp_dir = os.path.dirname(os.path.abspath(__file__))
+    if _exp_dir not in sys.path:
+        sys.path.insert(0, _exp_dir)
+    from browser_helper import launch_headless_chromium
+
     with sync_playwright() as p:
-        launch_kw = {"headless": True}
-        if exe:
-            launch_kw["executable_path"] = exe
-        browser = p.chromium.launch(**launch_kw)
+        browser = launch_headless_chromium(p)
         page = browser.new_page(viewport={"width": 1600, "height": 1200}, device_scale_factor=1)
         page.set_content(html, wait_until="load")
         dims = page.evaluate("""async () => {
