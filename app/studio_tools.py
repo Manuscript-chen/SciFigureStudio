@@ -56,6 +56,7 @@ def main() -> int:
 
     p_ins = sub.add_parser("inspect", help="Inspect scene graph, exact bboxes, AI tasks, and collision diagnostics")
     p_ins.add_argument("--fig", default="", help="Figure ID (defaults to active figure)")
+    p_ins.add_argument("--full", action="store_true", help="Output verbose indented JSON instead of compact element table")
 
     p_app = sub.add_parser("apply", help="Apply a batch of JSON canvas ops atomically (creates 1 Undo checkpoint)")
     p_app.add_argument("--fig", default="")
@@ -207,8 +208,23 @@ def main() -> int:
 
     if args.cmd == "inspect":
         res = _http_json(f"{srv}/api/inspect?fig={fig_id}")
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0 if "error" not in res else 1
+        if args.full or "error" in res:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if "error" not in res else 1
+        els = res.get("elements") or []
+        summary = {
+            "ok": res.get("ok"), "figId": res.get("figId"), "figName": res.get("figName"),
+            "size": f"{res.get('width')}x{res.get('height')}", "elementCount": len(els),
+            "diagnostics": res.get("diagnostics") or [],
+            "elements": [
+                f"{e.get('id')}|{e.get('addType') or e.get('kind')}|{(e.get('label') or e.get('text') or '')[:26].replace(chr(10), ' ')}|"
+                f"xywh=({round((e.get('bbox') or {}).get('x', 0))},{round((e.get('bbox') or {}).get('y', 0))},"
+                f"{round((e.get('bbox') or {}).get('w', 0))},{round((e.get('bbox') or {}).get('h', 0))})"
+                for e in els
+            ],
+        }
+        print(json.dumps(summary, ensure_ascii=False, indent=1))
+        return 0
 
     ops: List[Dict[str, Any]] = []
     note = "AI 调用画布工具"
@@ -217,7 +233,11 @@ def main() -> int:
         if args.ops_file:
             ops = json.loads(pathlib.Path(args.ops_file).read_text(encoding="utf-8"))
         elif args.ops:
-            ops = json.loads(args.ops)
+            try:
+                ops = json.loads(args.ops)
+            except json.JSONDecodeError as exc:
+                print(json.dumps({"ok": False, "error": f"Invalid --ops JSON ({exc}). Always write ops to a JSON file and pass --ops-file on Windows PowerShell."}, ensure_ascii=False))
+                return 1
     elif args.cmd == "move":
         note = f"AI 移动 {args.id}"
         ops = [{"op": "move", "id": args.id, "dx": args.dx, "dy": args.dy}]

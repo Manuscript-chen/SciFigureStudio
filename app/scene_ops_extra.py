@@ -180,6 +180,7 @@ def exec_extra_op(
             "curve_offset": "curveOffset", "mid_ratio": "midRatio",
             "start_marker": "startMarker", "end_marker": "endMarker", "scale": "scale",
             "svg_markup": "svgMarkup", "raw_viewbox": "rawViewBox", "card_border": "cardBorder",
+            "style": "connStyle", "conn_style": "connStyle", "shape": "shapeType",
             "clip_shape": "clipShape", "fit": "fit", "soft_edge": "softEdge", "frame_border": "frameBorder",
         }
         updated = []
