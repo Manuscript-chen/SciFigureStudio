@@ -23,6 +23,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from storage_guard import APP_VERSION  # noqa: E402
+from workspace_defaults import find_local_agy_bin  # noqa: E402
 
 UNINSTALL_REG_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SciFigureStudio"
 LOGGER = logging.getLogger("scifigure.setup")
@@ -93,6 +94,34 @@ def _start_menu_programs_dir() -> pathlib.Path:
     return pathlib.Path(out) if out else (pathlib.Path.home() / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs")
 
 
+def _refresh_shell_icons() -> None:
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
+    except (AttributeError, OSError) as exc:
+        LOGGER.debug("SHChangeNotify skipped: %s", exc)
+
+
+def _auto_register_antigravity_mcp(target: pathlib.Path) -> str:
+    agy_bin = find_local_agy_bin()
+    py_exe = target / "runtime" / "python.exe"
+    mcp_py = target / "app" / "mcp_server.py"
+    if not agy_bin or not py_exe.exists() or not mcp_py.exists():
+        return ""
+    kwargs = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace", "timeout": 15}
+    if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run([agy_bin, "mcp", "add", "sci-figure-studio", "--", str(py_exe), str(mcp_py)], **kwargs)
+        if proc.returncode == 0:
+            return "已自动注册 Antigravity MCP 画布联动（sci-figure-studio）"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        LOGGER.debug("Auto MCP registration skipped: %s", exc)
+    return ""
+
+
 def do_install(target_dir: pathlib.Path, create_shortcuts: bool, write_registry: bool, shutdown_default: bool) -> None:
     target = target_dir.resolve()
     if len(str(target)) < 5:
@@ -141,14 +170,6 @@ def do_install(target_dir: pathlib.Path, create_shortcuts: bool, write_registry:
             "启动科研图匠桌面工作台",
         )
         _create_shortcut(
-            sm_dir / "科研图匠（手机扫码同连）.lnk",
-            str(pyw),
-            f'-s -X utf8 "{launcher}" --lan',
-            str(target),
-            f"{ico},0",
-            "启动科研图匠并开放局域网手机配对",
-        )
-        _create_shortcut(
             sm_dir / "卸载科研图匠.lnk",
             "cmd.exe",
             f'/c "{uninst_bat}"',
@@ -156,6 +177,7 @@ def do_install(target_dir: pathlib.Path, create_shortcuts: bool, write_registry:
             f"{ico},0",
             "卸载科研图匠",
         )
+        _refresh_shell_icons()
 
     if write_registry and os.name == "nt":
         import winreg
@@ -168,6 +190,9 @@ def do_install(target_dir: pathlib.Path, create_shortcuts: bool, write_registry:
             winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, f'cmd.exe /c "{uninst_bat}"')
             winreg.SetValueEx(key, "NoModify", 0, winreg.REG_DWORD, 1)
             winreg.SetValueEx(key, "NoRepair", 0, winreg.REG_DWORD, 1)
+        mcp_msg = _auto_register_antigravity_mcp(target)
+        if mcp_msg:
+            print(mcp_msg)
 
     print(f"INSTALL_OK: {target}")
 

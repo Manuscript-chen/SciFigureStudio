@@ -1132,8 +1132,10 @@ namespace SciFigureStudioInstaller
                     totalW += widths[i];
                 }
                 float side = 4f * _dpi;
-                float avail = Math.Max(totalW, Width - side * 2f);
-                float sp = count > 1 ? Math.Max(14f * _dpi, (avail - totalW) / (count - 1)) : 0f;
+                float avail = Width - side * 2f;
+                float sp = count > 1 ? Math.Max(8f * _dpi, (avail - totalW) / (count - 1)) : 0f;
+                if (totalW + sp * (count - 1) > avail && count > 1)
+                    sp = Math.Max(4f * _dpi, (avail - totalW) / (count - 1));
                 var lxs = new float[count];
                 var rxs = new float[count];
                 float cx = side;
@@ -1523,7 +1525,7 @@ namespace SciFigureStudioInstaller
             {
                 _watch.Stop(); _elapsedTimer.Stop(); _bar.Active = false; _installing = false;
                 AppendLog("安装失败：" + ex.Message);
-                string hint = ex is UnauthorizedAccessException ? "\n\n提示：目录权限受限或被安全软件拦截，可点“浏览…”换到其他目录，或使用免安装绿色 ZIP。" : "";
+                string hint = ex is UnauthorizedAccessException ? "\n\n提示：腾讯电脑管家或杀软可能拦截未签名安装器写入 AppData\\Local\\Programs。\n可点“浏览…”换到其他目录（如 D:\\SciFigureStudio），或使用零未签名 EXE 绿色包内的“一键安装到桌面和开始菜单.bat”。" : "";
                 MessageBox.Show(this, "安装失败：\n" + ex.Message + hint, "安装错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 SetInputsEnabled(true);
                 _btnInstall.Text = "立即安装"; _btnInstall.Enabled = true;
