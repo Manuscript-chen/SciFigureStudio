@@ -204,11 +204,16 @@ export function updateBoundSessionId(figId, sessionId) {
 }
 
 async function saveAiConfigPatch(patch, toastMsg) {
+  const seq = nextSeq("ai_cfg");
+  if ("model" in patch || "effort" in patch) {
+    applyAiConfigSnapshot({ ...(APP.aiConfig || {}), ...patch });
+  }
   const r = await apiPost("/api/ai/config", { figId: APP.figId, ...patch });
   if (!r.ok) {
     showToast(humanError(r, "保存 AI 配置失败"));
     return;
   }
+  if (!isLatestSeq("ai_cfg", seq)) return;
   applyAiConfigSnapshot(r);
   if (toastMsg) showToast(toastMsg);
 }

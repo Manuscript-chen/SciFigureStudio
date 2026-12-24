@@ -1,6 +1,7 @@
 /* Canvas Pointer Interactions: Snap Guides, Overlap Alt-Click Cycle, Right-Click Menu, Drag, Resize & IME Editor */
 
 import { onAiRegionCreated } from "/js/ai-region-tools.js";
+import { registerTransformOpsCallbacks } from "/js/canvas-transform-ops.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { closeContextMenu, openContextMenu, updateFloatBar } from "/js/context-menu.js";
 import { openMathModal } from "/js/math-modal.js";
@@ -84,7 +85,7 @@ export function bindElementEvents(g, item) {
   });
 
   g.addEventListener("dblclick", (e) => {
-    if (isLocked(item.id)) return;
+    if (APP.tool !== "select" || APP.spaceDown || isLocked(item.id)) return;
     if (item.kind === "text" || item.addType === "shape") { e.stopPropagation(); openInlineTextEditor(item); }
     else if (item.addType === "formula") { e.stopPropagation(); openMathModal(item); }
     else if (item.addType === "chart") { e.stopPropagation(); openChartModal(item); }
@@ -136,17 +137,20 @@ export function bindElementEvents(g, item) {
     }
 
     if (e.shiftKey) {
-      const idx = APP.selectedIds.indexOf(item.id);
-      if (idx >= 0) APP.selectedIds.splice(idx, 1); else APP.selectedIds.push(item.id);
+      const grpIds = expandWithGroups([item.id]);
+      const allIn = grpIds.every((gid) => APP.selectedIds.includes(gid));
+      if (allIn) APP.selectedIds = APP.selectedIds.filter((sid) => !grpIds.includes(sid));
+      else APP.selectedIds = Array.from(new Set([...APP.selectedIds, ...grpIds]));
       renderCanvas(); _renderSidebar(); return;
     }
 
+    const wasMultiSelected = APP.selectedIds.length > 1 && APP.selectedIds.includes(item.id);
     if (!APP.selectedIds.includes(item.id)) {
       APP.selectedIds = expandWithGroups([item.id]);
       renderCanvas(); _renderSidebar();
     }
     if (APP.selectedIds.some((id) => isLocked(id))) return;
-    startMoveDrag(e);
+    startMoveDrag(e, wasMultiSelected ? item.id : null);
   });
 }
 
@@ -156,7 +160,7 @@ export function cancelActiveMoveDrag() {
   if (_activeMoveCancel) _activeMoveCancel();
 }
 
-export function startMoveDrag(e) {
+export function startMoveDrag(e, narrowClickId = null) {
   const fig = getCurFig();
   if (!fig || !APP.selectedIds.length) return;
   const startSvg = clientToSvg(e.clientX, e.clientY);
@@ -166,8 +170,8 @@ export function startMoveDrag(e) {
   const snap = ids.map((id) => {
     const it = findItem(id, fig);
     if (!it) return null;
-    if (it.isAdded) return { id, kind: "added", it, x: it.x, y: it.y, x2: it.x2, y2: it.y2, wps: Array.isArray(it.waypoints) ? it.waypoints.map((p) => [...p]) : null };
-    if (it.isAiRegion) return { id, kind: "reg", it, x: it.rect.x, y: it.rect.y };
+    if (it.isAdded) return { id, kind: "added", it, x: Number(it.x) || 0, y: Number(it.y) || 0, x2: Number(it.x2) || 0, y2: Number(it.y2) || 0, wps: Array.isArray(it.waypoints) ? it.waypoints.map((p) => [...p]) : null };
+    if (it.isAiRegion) return { id, kind: "reg", it, x: Number(it.rect.x) || 0, y: Number(it.rect.y) || 0 };
     const bc = getBc(fig.id, id);
     return { id, kind: "orig", bc, dx0: bc.dx || 0, dy0: bc.dy || 0, rawBb: APP.rawBboxMap[id] };
   }).filter(Boolean);
@@ -193,15 +197,7 @@ export function startMoveDrag(e) {
         s.it.x = Math.round((s.x + ddx) * 10) / 10;
         s.it.y = Math.round((s.y + ddy) * 10) / 10;
         if (s.it.addType === "connector") { s.it.x2 = Math.round(s.x2 + ddx); s.it.y2 = Math.round(s.y2 + ddy); if (s.wps) s.it.waypoints = s.wps.map((p) => [Math.round(p[0] + ddx), Math.round(p[1] + ddy)]); }
-        if (node) {
-          if (s.it.addType === "raw_svg") {
-            const tx = (s.it.x || 0) - (s.it.origX || 0);
-            const ty = (s.it.y || 0) - (s.it.origY || 0);
-            node.setAttribute("transform", `translate(${tx.toFixed(1)},${ty.toFixed(1)})`);
-          } else {
-            node.setAttribute("transform", `translate(${ddx.toFixed(1)},${ddy.toFixed(1)})`);
-          }
-        }
+        if (node) node.setAttribute("transform", `translate(${ddx.toFixed(1)},${ddy.toFixed(1)})`);
       } else if (s.kind === "reg") {
         s.it.rect.x = Math.round(s.x + ddx); s.it.rect.y = Math.round(s.y + ddy);
         if (node) node.setAttribute("transform", `translate(${ddx.toFixed(1)},${ddy.toFixed(1)})`);
@@ -220,7 +216,16 @@ export function startMoveDrag(e) {
     if (APP.dragMode === "move") APP.dragMode = null;
     if (commit && moved) commitChange();
     else if (!commit && moved) renderCanvas();
-    else updateFloatBar();
+    else if (commit && !moved && narrowClickId) {
+      const narrowed = expandWithGroups([narrowClickId]);
+      if (narrowed.length !== APP.selectedIds.length) {
+        APP.selectedIds = narrowed;
+        renderCanvas();
+        _renderSidebar();
+      } else {
+        updateFloatBar();
+      }
+    } else updateFloatBar();
   }
   function onUp() { cleanup(true); }
   function onCancel() { cleanup(false); }
@@ -228,73 +233,6 @@ export function startMoveDrag(e) {
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
   window.addEventListener("pointercancel", onCancel);
-}
-
-export function startCornerResize(e, id, corner) {
-  e.stopPropagation();
-  const fig = getCurFig();
-  const it = findItem(id, fig);
-  const bb = APP.bboxMap[id];
-  if (!it || !bb) return;
-  const cx = bb.x + bb.width / 2, cy = bb.y + bb.height / 2;
-  const sp = clientToSvg(e.clientX, e.clientY);
-  const sDist = Math.max(Math.hypot(sp.x - cx, sp.y - cy), 8);
-  const freeBox = it.addType === "shape" || (it.addType === "text" && (it.boxFill || it.boxStroke)) || it.isAiRegion;
-  const orig = it.isAiRegion ? { ...it.rect } : { x: it.x, y: it.y, w: it.w ?? it.width ?? bb.width, h: it.h ?? it.height ?? bb.height };
-  const bc = (!it.isAdded && !it.isAiRegion) ? getBc(fig.id, id) : null;
-  const origSc = it.addType === "raw_svg" ? (it.scale || 1) : (bc ? (bc.scale || 1) : 1);
-  const origFs = it.fontSize || 13;
-
-  let changed = false;
-  APP.dragMode = "resize";
-  document.getElementById("floatBar")?.classList.remove("show");
-
-  function onMove(ev) {
-    const pt = clientToSvg(ev.clientX, ev.clientY);
-    if (!changed) { pushHistory(); changed = true; }
-    if (freeBox) {
-      const target = it.isAiRegion ? it.rect : it;
-      let x0 = orig.x, y0 = orig.y, x1 = orig.x + orig.w, y1 = orig.y + orig.h;
-      if (corner.includes("w")) x0 = Math.min(pt.x, x1 - 14);
-      if (corner.includes("e")) x1 = Math.max(pt.x, x0 + 14);
-      if (corner.includes("n")) y0 = Math.min(pt.y, y1 - 14);
-      if (corner.includes("s")) y1 = Math.max(pt.y, y0 + 14);
-      target.x = Math.round(x0); target.y = Math.round(y0);
-      target.w = Math.round(x1 - x0); target.h = Math.round(y1 - y0);
-      if ("width" in target) target.width = target.w;
-      if ("height" in target) target.height = target.h;
-      renderCanvas();
-    } else if (it.addType === "formula" || it.addType === "chart" || it.addType === "image") {
-      const ratio = Math.max(0.4, Math.min(3.0, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
-      const nw = Math.round(orig.w * ratio * 10) / 10, nh = Math.round(orig.h * ratio * 10) / 10;
-      it.x = Math.round((cx - nw / 2) * 10) / 10; it.y = Math.round((cy - nh / 2) * 10) / 10;
-      it.w = nw; it.h = nh; renderCanvas();
-    } else if (it.addType === "raw_svg") {
-      const ratio = Math.max(0.35, Math.min(3.0, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
-      if (!it.origW) it.origW = orig.w;
-      if (!it.origH) it.origH = orig.h;
-      const nw = Math.round(orig.w * ratio * 10) / 10, nh = Math.round(orig.h * ratio * 10) / 10;
-      it.x = Math.round((cx - nw / 2) * 10) / 10; it.y = Math.round((cy - nh / 2) * 10) / 10;
-      it.w = nw; it.h = nh; it.scale = 1; renderCanvas();
-    } else if (it.addType === "text") {
-      const ratio = Math.max(0.5, Math.min(2.8, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
-      it.fontSize = Math.max(8, Math.min(72, Math.round(origFs * ratio)));
-      if (it.w != null || it.width != null) { it.w = Math.round(orig.w * ratio); it.h = Math.round(orig.h * ratio); }
-      renderCanvas();
-    } else if (bc) {
-      const ratio = Math.max(0.35, Math.min(2.5, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
-      bc.scale = Math.round(origSc * ratio * 100) / 100;
-      renderCanvas();
-    }
-  }
-  function onUp() {
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", onUp);
-    APP.dragMode = null;
-    if (changed) commitChange();
-  }
-  window.addEventListener("pointermove", onMove);
-  window.addEventListener("pointerup", onUp);
 }
 
 export function startConnectorHandleDrag(e, item, endWhich) {
@@ -382,10 +320,49 @@ export function openInlineTextEditor(item) {
 
 export function initStageEvents() {
   const stage = document.getElementById("canvasStage");
+  registerTransformOpsCallbacks({ clientToSvg, renderCanvas });
+  let suppressNextCtx = false;
+
+  function beginPanDrag(ev, deferRightBtn = false) {
+    const sx = ev.clientX, sy = ev.clientY, px0 = APP.panX, py0 = APP.panY;
+    let active = !deferRightBtn;
+    if (active) {
+      ev.preventDefault();
+      APP.dragMode = "pan";
+      stage.classList.add("panning", "is-panning-active");
+    }
+    const om = (mv) => {
+      const d = Math.hypot(mv.clientX - sx, mv.clientY - sy);
+      if (!active) {
+        if (d < 5) return;
+        active = true;
+        suppressNextCtx = true;
+        APP.dragMode = "pan";
+        stage.classList.add("panning", "is-panning-active");
+        closeContextMenu();
+      }
+      APP.panX = px0 + (mv.clientX - sx);
+      APP.panY = py0 + (mv.clientY - sy);
+      applyCanvasTransform();
+      updateFloatBar();
+    };
+    const ou = () => {
+      window.removeEventListener("pointermove", om);
+      window.removeEventListener("pointerup", ou);
+      window.removeEventListener("pointercancel", ou);
+      if (APP.dragMode === "pan") APP.dragMode = null;
+      stage.classList.remove("is-panning-active");
+      if (!APP.spaceDown) stage.classList.remove("panning");
+    };
+    window.addEventListener("pointermove", om);
+    window.addEventListener("pointerup", ou);
+    window.addEventListener("pointercancel", ou);
+  }
 
   stage.addEventListener("contextmenu", (e) => {
     if (e.target.closest(".ai-drawer")) return;
     e.preventDefault();
+    if (suppressNextCtx) { suppressNextCtx = false; return; }
     openContextMenu(e.clientX, e.clientY, clientToSvg(e.clientX, e.clientY));
   });
 
@@ -393,23 +370,44 @@ export function initStageEvents() {
     if (e.target.closest(".ai-drawer")) return;
     e.preventDefault();
     closeContextMenu();
+    if (e.shiftKey) {
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      APP.panX -= delta;
+      applyCanvasTransform(); updateFloatBar();
+      return;
+    }
+    if (e.altKey) {
+      APP.panY -= e.deltaY;
+      applyCanvasTransform(); updateFloatBar();
+      return;
+    }
+    if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.4 && Math.abs(e.deltaX) > 2) {
+      APP.panX -= e.deltaX;
+      applyCanvasTransform(); updateFloatBar();
+      return;
+    }
     const f = e.deltaY < 0 ? 1.1 : 0.91;
-    APP.zoom = Math.max(0.25, Math.min(3.5, APP.zoom * f));
+    const nextZoom = Math.max(0.25, Math.min(4.0, APP.zoom * f));
+    const ratio = nextZoom / APP.zoom;
+    const rect = stage.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+    APP.panX = (APP.panX - (e.clientX - cx)) * ratio + (e.clientX - cx);
+    APP.panY = (APP.panY - (e.clientY - cy)) * ratio + (e.clientY - cy);
+    APP.zoom = nextZoom;
     applyCanvasTransform(); updateFloatBar();
   }, { passive: false });
 
   stage.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".ai-drawer") || e.target.closest(".float-bar")) return;
+    if (e.target.closest(".ai-drawer") || e.target.closest(".float-bar") || e.target.closest(".canvas-hud") || e.target.closest(".canvas-zoom-hud") || e.target.closest(".floating-dock")) return;
     if (isMultiTouchActive() || (e.pointerType === "touch" && !e.isPrimary)) return;
+    if (e.button === 2 && e.pointerType === "mouse") {
+      suppressNextCtx = false;
+      beginPanDrag(e, true);
+      return;
+    }
     closeContextMenu();
-    if (e.button === 1 || (APP.spaceDown && e.button === 0)) {
-      e.preventDefault();
-      APP.dragMode = "pan";
-      stage.classList.add("panning");
-      const sx = e.clientX, sy = e.clientY, px0 = APP.panX, py0 = APP.panY;
-      const om = (ev) => { APP.panX = px0 + (ev.clientX - sx); APP.panY = py0 + (ev.clientY - sy); applyCanvasTransform(); updateFloatBar(); };
-      const ou = () => { window.removeEventListener("pointermove", om); window.removeEventListener("pointerup", ou); APP.dragMode = null; stage.classList.remove("panning"); };
-      window.addEventListener("pointermove", om); window.addEventListener("pointerup", ou);
+    if (e.button === 1 || (e.button === 0 && (APP.spaceDown || APP.tool === "pan"))) {
+      beginPanDrag(e, false);
       return;
     }
     if (e.button !== 0 || APP.compareOrig) return;
@@ -420,8 +418,13 @@ export function initStageEvents() {
     const startPt = clientToSvg(e.clientX, e.clientY);
 
     if (APP.tool === "select") {
-      if (e.target.closest(".svg-atom") || e.target.closest(".sel-handle") || e.target.closest(".conn-handle")) return;
+      if (e.target.closest(".svg-atom") || e.target.closest(".sel-handle") || e.target.closest(".rot-handle") || e.target.closest(".conn-handle")) return;
       if (APP.selectedIds.length) { APP.selectedIds = []; renderCanvas(); _renderSidebar(); }
+      // When zoomed in, left-dragging gray stage margin outside the paper pans smoothly
+      if (e.pointerType === "mouse" && APP.zoom > 1.05 && !e.target.closest("#artboard")) {
+        beginPanDrag(e, false);
+        return;
+      }
       // On touch screens, dragging empty canvas pans smoothly instead of drawing a tiny marquee
       if (e.pointerType === "touch") {
         const sx = e.clientX, sy = e.clientY, px0 = APP.panX, py0 = APP.panY;

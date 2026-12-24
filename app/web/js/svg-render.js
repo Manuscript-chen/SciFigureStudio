@@ -1,5 +1,6 @@
 /* Live SVG Canvas Renderer (Formula + Exploded Raw Parts + True Stack Order + Overlap Highlighter) */
 
+import { renderTransformHandles } from "/js/canvas-transform-ops.js";
 import { CANVAS_STYLES } from "/js/catalogs.js";
 import { APP, escAttr, findItem, getCurFig, getPal, getScene, hexRgba, isLocked } from "/js/state.js";
 import { buildGradientDef, ensureMarker, getManifestVecSvg, renderConnectorMarkup, renderShapeMarkup } from "/js/svg-shapes.js";
@@ -8,14 +9,12 @@ import { applySemanticPaletteToGroup } from "/js/theme-engine.js";
 import { applyEffectAttributes, renderEnhancedTextMarkup } from "/js/textbox-wordart.js";
 
 let _bindElementEvents = () => {};
-let _startCornerResize = () => {};
 let _startConnectorHandleDrag = () => {};
 let _applyCanvasTransform = () => {};
 let _updateFloatBar = () => {};
 
 export function registerRenderCallbacks(cbs) {
   if (cbs.bindElementEvents) _bindElementEvents = cbs.bindElementEvents;
-  if (cbs.startCornerResize) _startCornerResize = cbs.startCornerResize;
   if (cbs.startConnectorHandleDrag) _startConnectorHandleDrag = cbs.startConnectorHandleDrag;
   if (cbs.applyCanvasTransform) _applyCanvasTransform = cbs.applyCanvasTransform;
   if (cbs.updateFloatBar) _updateFloatBar = cbs.updateFloatBar;
@@ -23,15 +22,16 @@ export function registerRenderCallbacks(cbs) {
 
 export function composeTransform(bb, bc) {
   if (!bb || !bc) return "";
-  const dx = bc.dx || 0, dy = bc.dy || 0, sc = bc.scale || 1, fx = bc.flipX ? -1 : 1, rot = bc.rotate || 0;
-  if (!dx && !dy && Math.abs(sc - 1) < 0.002 && fx === 1 && !rot) return "";
+  const dx = bc.dx || 0, dy = bc.dy || 0, fx = bc.flipX ? -1 : 1, rot = bc.rotate || 0;
+  const sx = (bc.scaleX ?? bc.scale ?? 1), sy = (bc.scaleY ?? bc.scale ?? 1);
+  if (!dx && !dy && Math.abs(sx - 1) < 0.002 && Math.abs(sy - 1) < 0.002 && fx === 1 && !rot) return "";
   const cx = bb.x + bb.width / 2, cy = bb.y + bb.height / 2;
   const parts = [];
   if (dx || dy) parts.push(`translate(${dx.toFixed(1)},${dy.toFixed(1)})`);
-  if (rot || Math.abs(sc - 1) >= 0.002 || fx !== 1) {
+  if (rot || Math.abs(sx - 1) >= 0.002 || Math.abs(sy - 1) >= 0.002 || fx !== 1) {
     parts.push(`translate(${cx.toFixed(1)},${cy.toFixed(1)})`);
     if (rot) parts.push(`rotate(${rot})`);
-    if (Math.abs(sc - 1) >= 0.002 || fx !== 1) parts.push(`scale(${(sc * fx).toFixed(4)},${sc.toFixed(4)})`);
+    if (Math.abs(sx - 1) >= 0.002 || Math.abs(sy - 1) >= 0.002 || fx !== 1) parts.push(`scale(${(sx * fx).toFixed(4)},${sy.toFixed(4)})`);
     parts.push(`translate(${(-cx).toFixed(1)},${(-cy).toFixed(1)})`);
   }
   return parts.join(" ");
@@ -340,9 +340,18 @@ export function renderCanvas() {
     if (rawBb) {
       const dx = (bc && !bc.hidden) ? (bc.dx || 0) : 0;
       const dy = (bc && !bc.hidden) ? (bc.dy || 0) : 0;
-      const s = (bc && !bc.hidden) ? (bc.scale || 1) : 1;
+      const sx = (bc && !bc.hidden) ? (bc.scaleX ?? bc.scale ?? 1) : 1;
+      const sy = (bc && !bc.hidden) ? (bc.scaleY ?? bc.scale ?? 1) : 1;
+      const rot = (bc && !bc.hidden) ? (bc.rotate || 0) : 0;
       const cx = rawBb.x + rawBb.width / 2 + dx, cy = rawBb.y + rawBb.height / 2 + dy;
-      APP.bboxMap[blk.id] = { x: cx - rawBb.width * s / 2, y: cy - rawBb.height * s / 2, width: rawBb.width * s, height: rawBb.height * s };
+      const hw = (rawBb.width * sx) / 2, hh = (rawBb.height * sy) / 2;
+      if (rot) {
+        const rad = (rot * Math.PI) / 180, ca = Math.abs(Math.cos(rad)), sa = Math.abs(Math.sin(rad));
+        const rw = hw * ca + hh * sa, rh = hw * sa + hh * ca;
+        APP.bboxMap[blk.id] = { x: cx - rw, y: cy - rh, width: rw * 2, height: rh * 2 };
+      } else {
+        APP.bboxMap[blk.id] = { x: cx - hw, y: cy - hh, width: hw * 2, height: hh * 2 };
+      }
       if (!(bc && bc.hidden)) renderedStack.push(blk.id);
     }
     _bindElementEvents(g, blk);
@@ -382,8 +391,10 @@ export function renderCanvas() {
         if (item.rawViewBox) {
           const vbp = String(item.rawViewBox).trim().split(/[\s,]+/).map(Number);
           const vx = vbp[0] || 0, vy = vbp[1] || 0, vw0 = Math.max(vbp[2] || 100, 1), vh0 = Math.max(vbp[3] || 100, 1);
-          const sx = (item.w || vw0) / vw0, sy = (item.h || vh0) / vh0;
-          g.innerHTML = `<g transform="translate(${(item.x || 0).toFixed(1)},${(item.y || 0).toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) translate(${(-vx).toFixed(1)},${(-vy).toFixed(1)})">${item.svgMarkup || ""}</g>`;
+          const tw = Math.max(item.w || vw0, 8), th = Math.max(item.h || vh0, 8);
+          const sx = tw / vw0, sy = th / vh0;
+          g.innerHTML = `<rect data-hit-pad="1" x="${(item.x || 0).toFixed(1)}" y="${(item.y || 0).toFixed(1)}" width="${tw.toFixed(1)}" height="${th.toFixed(1)}" fill="transparent"/>`
+            + `<g transform="translate(${(item.x || 0).toFixed(1)},${(item.y || 0).toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) translate(${(-vx).toFixed(1)},${(-vy).toFixed(1)})">${item.svgMarkup || ""}</g>`;
         } else {
           const dx = (item.x || 0) - (item.origX || 0);
           const dy = (item.y || 0) - (item.origY || 0);
@@ -411,20 +422,25 @@ export function renderCanvas() {
       } else if (item.addType === "connector") {
         g.innerHTML = renderConnectorMarkup(svg, item);
       }
-      if (item.rotate && item.addType !== "raw_svg") {
-        const cx = item.x + (item.w || item.width || 40) / 2, cy = item.y + (item.h || item.height || 20) / 2;
-        g.setAttribute("transform", `rotate(${item.rotate} ${cx} ${cy})`);
-      }
-      if (sc.paletteId !== "original" && item.addType !== "chart" && item.addType !== "image") {
+      if (sc.paletteId !== "original" && item.addType !== "chart" && item.addType !== "image" && item.explodedPaletteId !== sc.paletteId) {
         applySemanticPaletteToGroup(g, pal, svg);
       }
       addedHost.appendChild(g);
       try {
-        const bb = g.getBBox();
+        const rawBb = g.getBBox();
         if (item.effect && item.effect !== "none") {
-          applyEffectAttributes(g, item.effect, bb, svg, item.strokeHex || item.fillHex || item.colorHex || "#1e56c5");
+          applyEffectAttributes(g, item.effect, rawBb, svg, item.strokeHex || item.fillHex || item.colorHex || "#1e56c5");
         }
-        APP.rawBboxMap[item.id] = { x: bb.x, y: bb.y, width: bb.width, height: bb.height };
+        APP.rawBboxMap[item.id] = { x: rawBb.x, y: rawBb.y, width: rawBb.width, height: rawBb.height };
+        if (item.rotate && item.addType !== "connector" && rawBb.width > 0.2) {
+          const rcx = rawBb.x + rawBb.width / 2, rcy = rawBb.y + rawBb.height / 2;
+          const rotWrap = document.createElementNS(ns, "g");
+          rotWrap.setAttribute("data-rot-wrap", "1");
+          rotWrap.setAttribute("transform", `rotate(${item.rotate} ${rcx.toFixed(1)} ${rcy.toFixed(1)})`);
+          while (g.firstChild) rotWrap.appendChild(g.firstChild);
+          g.appendChild(rotWrap);
+        }
+        const bb = g.getBBox();
         APP.bboxMap[item.id] = { x: bb.x, y: bb.y, width: bb.width, height: bb.height };
         renderedStack.push(item.id);
       } catch (err) {
@@ -545,30 +561,12 @@ export function renderSelectionOverlay(ovHost, fig) {
   const rw = Math.max(x1 - x0 + pad * 2, 12), rh = Math.max(y1 - y0 + pad * 2, 12);
   const g = document.createElementNS(ns, "g");
   g.setAttribute("id", "selBoxG");
-  const locked = ids.length === 1 && isLocked(ids[0], fig);
+  const locked = ids.every((id) => isLocked(id, fig));
   const sc = locked ? "#f59e0b" : (ids.length === 1 && findItem(ids[0], fig)?.isAiRegion ? "#0f766e" : "#1e56c5");
   g.innerHTML = `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" fill="none" stroke="${sc}" stroke-width="1.4" ${locked ? 'stroke-dasharray="4 3"' : ""} pointer-events="none"/>`;
 
-  if (ids.length === 1 && !locked) {
-    const hVis = coarse ? 11 : 9;
-    const hHit = coarse ? 28 : 14;
-    for (const pt of [{ c: "nw", x: rx, y: ry }, { c: "ne", x: rx + rw, y: ry }, { c: "sw", x: rx, y: ry + rh }, { c: "se", x: rx + rw, y: ry + rh }]) {
-      const hit = document.createElementNS(ns, "rect");
-      hit.setAttribute("class", "sel-handle"); hit.setAttribute("data-corner", pt.c);
-      hit.setAttribute("x", (pt.x - hHit / 2).toFixed(1)); hit.setAttribute("y", (pt.y - hHit / 2).toFixed(1));
-      hit.setAttribute("width", String(hHit)); hit.setAttribute("height", String(hHit));
-      hit.setAttribute("fill", "transparent");
-      hit.addEventListener("pointerdown", (e) => _startCornerResize(e, ids[0], pt.c));
-      g.appendChild(hit);
-
-      const h = document.createElementNS(ns, "circle");
-      h.setAttribute("class", "sel-handle"); h.setAttribute("data-corner", pt.c);
-      h.setAttribute("cx", pt.x.toFixed(1)); h.setAttribute("cy", pt.y.toFixed(1));
-      h.setAttribute("r", (hVis / 2).toFixed(1));
-      h.setAttribute("fill", "#ffffff"); h.setAttribute("stroke", sc); h.setAttribute("stroke-width", "1.6");
-      h.addEventListener("pointerdown", (e) => _startCornerResize(e, ids[0], pt.c));
-      g.appendChild(h);
-    }
+  if (!locked) {
+    renderTransformHandles(g, rx, ry, rw, rh, ids, sc, coarse, fig);
   }
   ovHost.appendChild(g);
 }

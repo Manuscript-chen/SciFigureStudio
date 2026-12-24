@@ -245,10 +245,19 @@
     display: none;
   }
 
-  .canvas-stage.panning { cursor: grab; }
+  .canvas-stage.panning,
+  .canvas-stage.tool-pan,
+  .canvas-stage.panning #mainSvg .svg-atom,
+  .canvas-stage.tool-pan #mainSvg .svg-atom { cursor: grab; }
+  .canvas-stage.is-panning-active,
+  .canvas-stage.is-panning-active #mainSvg .svg-atom { cursor: grabbing; }
   .canvas-stage.tool-crosshair { cursor: crosshair; }
   .canvas-stage.tool-text { cursor: text; }
   .canvas-stage.tool-painter { cursor: cell; }
+  #mainSvg .rot-handle { cursor: grab; }
+  #mainSvg .rot-handle:active { cursor: grabbing; }
+  .hud-pan-btn { display: inline-flex; align-items: center; gap: 4px; }
+  .hud-pan-btn.active { background: var(--accent); color: var(--accent-fg); }
 
   .canvas-pan {
     flex-shrink: 0;

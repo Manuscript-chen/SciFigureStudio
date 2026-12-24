@@ -70,10 +70,13 @@ export async function ensureIconPacksLoaded() {
 export function renderCatalogIconMarkup(iconId, x, y, w, h, color = "#1c2026", strokeW = 1.7) {
   const ic = ICON_CATALOG.find((z) => z.id === iconId);
   if (!ic) return null;
-  const s = Math.min(w, h) / 24;
-  const tx = x + (w - 24 * s) / 2, ty = y + (h - 24 * s) / 2;
-  const body = String(ic.p || "").replace(/stroke-width="2"/g, `stroke-width="${strokeW}"`);
-  return `<g transform="translate(${tx.toFixed(1)},${ty.toFixed(1)}) scale(${s.toFixed(4)})" style="color:${color}" fill="none" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round">${body}</g>`;
+  const bw = Math.max(w || 24, 8), bh = Math.max(h || 24, 8);
+  const sx = bw / 24, sy = bh / 24;
+  const body = String(ic.p || "")
+    .replace(/stroke-width="2"/g, `stroke-width="${strokeW}"`)
+    .replace(/<(path|circle|rect|line|polyline|polygon|ellipse)\b/g, '<$1 vector-effect="non-scaling-stroke"');
+  return `<rect data-hit-pad="1" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="transparent"/>`
+    + `<g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})" style="color:${color}" fill="none" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round">${body}</g>`;
 }
 
 export function buildBioiconInnerGroup(bio, uid, w = 130, h = 110) {
@@ -359,29 +362,36 @@ function applyPickedVectorAsset(asset, prefix = "bi") {
   const sc = getScene(fig.id);
   const uid = `${prefix}_${Date.now().toString(36).slice(-5)}`;
   const isSpatial = asset.c === "spatial_air";
-  const bw = isSpatial ? 260 : (prefix === "sp" ? 96 : 136);
-  const bh = isSpatial ? 110 : (prefix === "sp" ? 80 : 112);
+  const maxW = isSpatial ? 260 : (prefix === "sp" ? 96 : 136);
+  const maxH = isSpatial ? 110 : (prefix === "sp" ? 80 : 112);
+  const vb = String(asset.vb || "0 0 100 100").trim().split(/[\s,]+/).map(Number);
+  const vw = Math.max(vb[2] || 100, 1), vh = Math.max(vb[3] || 100, 1);
+  const fit = Math.min(maxW / vw, maxH / vh);
+  const bw = Math.max(24, Math.round(vw * fit));
+  const bh = Math.max(24, Math.round(vh * fit));
+  const scopedBody = String(asset.b || "").replace(/__P__/g, `${uid}_`);
   const slot = findOpenCanvasSlot(bw, bh, fig);
   const gx = slot.x, gy = slot.y;
-  const wrapped = `<g transform="translate(${gx},${gy})">${buildBioiconInnerGroup(asset, uid, bw, bh)}</g>`;
   pushHistory();
   if (_swapTargetId) {
     const it = findItem(_swapTargetId, fig);
     if (it && it.isAdded && it.addType === "raw_svg") {
-      const tw = it.w || bw, th = it.h || bh;
-      it.svgMarkup = `<g transform="translate(${Math.round(it.origX || it.x)},${Math.round(it.origY || it.y)})">${buildBioiconInnerGroup(asset, uid, tw, th)}</g>`;
+      it.rawViewBox = asset.vb || "0 0 100 100";
+      it.svgMarkup = scopedBody;
       it.bioId = asset.id; it.bioCat = asset.c; it.label = asset.n;
       closeIconModal(); commitChange(); showToast(`已互换为科研插图“${asset.n}”`); return;
     }
   }
   const item = {
     id: `add_${uid}`, isAdded: true, addType: "raw_svg", kind: isSpatial ? "plate" : "asset",
-    bioId: asset.id, bioCat: asset.c, label: asset.n, svgMarkup: wrapped,
-    origX: gx, origY: gy, x: gx, y: gy, w: bw, h: bh, scale: 1, zOffset: isSpatial ? -8 : 12, locked: false,
+    bioId: asset.id, bioCat: asset.c, label: asset.n,
+    rawViewBox: asset.vb || "0 0 100 100", svgMarkup: scopedBody,
+    origX: gx, origY: gy, origW: bw, origH: bh, x: gx, y: gy, w: bw, h: bh,
+    scale: 1, rotate: 0, zOffset: isSpatial ? -8 : 12, locked: false,
   };
   sc.addedItems.push(item);
   APP.selectedIds = [item.id];
-  closeIconModal(); commitChange(); showToast(`已插入“${asset.n}”（纯矢量 600 DPI 清晰）`);
+  closeIconModal(); commitChange(); showToast(`已插入“${asset.n}”（纯矢量 600 DPI 清晰，可任意拉伸与旋转）`);
 }
 
 async function runOnlineAssetSearch() {

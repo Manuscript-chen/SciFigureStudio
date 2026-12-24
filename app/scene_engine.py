@@ -408,6 +408,8 @@ class SceneStore:
                     it["w"] = float(op["w"])
                 if "h" in op:
                     it["h"] = float(op["h"])
+                if "rotate" in op:
+                    it["rotate"] = float(op["rotate"])
                 if "scale" in op and it.get("addType") == "text":
                     it["fontSize"] = max(8, round(it.get("fontSize", 13) * float(op["scale"])))
                 return {"ok": True, "id": tid}
@@ -415,6 +417,10 @@ class SceneStore:
                 bc = self._ensure_bc(sc, tid)
                 if "scale" in op:
                     bc["scale"] = round(float(op["scale"]), 3)
+                if "scale_x" in op:
+                    bc["scaleX"] = round(float(op["scale_x"]), 3)
+                if "scale_y" in op:
+                    bc["scaleY"] = round(float(op["scale_y"]), 3)
                 if "rotate" in op:
                     bc["rotate"] = float(op["rotate"])
                 return {"ok": True, "id": tid, "scale": bc["scale"]}

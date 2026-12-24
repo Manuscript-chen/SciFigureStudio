@@ -148,11 +148,12 @@ export function renderSciSpecialMarkup(shapeType, x, y, w, h, f, op, st, sw, cus
   const height = Math.max(h || 48, 16);
 
   if (ICON_PATHS[shapeType]) {
-    const s = Math.min(width, height) / 48;
-    const ox = x + (width - 48 * s) / 2;
-    const oy = y + (height - 48 * s) / 2;
-    const adjSw = Math.max(1.2, (sw || 1.7) / Math.max(s, 0.45));
-    return `<g transform="translate(${ox.toFixed(1)},${oy.toFixed(1)}) scale(${s.toFixed(4)})">${ICON_PATHS[shapeType](fill, stroke, adjSw)}</g>`;
+    const sx = width / 48, sy = height / 48;
+    const adjSw = Math.max(1.2, sw || 1.7);
+    const body = ICON_PATHS[shapeType](fill, stroke, adjSw)
+      .replace(/<(path|circle|rect|line|polyline|polygon|ellipse)\b/g, '<$1 vector-effect="non-scaling-stroke"');
+    return `<rect data-hit-pad="1" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${width.toFixed(1)}" height="${height.toFixed(1)}" fill="transparent"/>`
+      + `<g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})">${body}</g>`;
   }
 
   if (shapeType === "table3") {

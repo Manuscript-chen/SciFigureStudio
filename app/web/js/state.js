@@ -240,7 +240,7 @@ export function pushHistory(isAiBatch = false) {
   const fig = getCurFig();
   if (!fig) return;
   const h = getHist(fig.id);
-  h.past.push({ scene: JSON.parse(JSON.stringify(getScene(fig.id))), isAi: isAiBatch });
+  h.past.push({ scene: JSON.parse(JSON.stringify(getScene(fig.id))), selectedIds: [...APP.selectedIds], isAi: isAiBatch });
   if (h.past.length > 50) h.past.shift();
   h.future = [];
   updateHistoryButtons();
@@ -293,8 +293,9 @@ export function undo() {
   const h = getHist(fig.id);
   if (!h.past.length) return;
   const prev = h.past.pop();
-  h.future.push({ scene: JSON.parse(JSON.stringify(getScene(fig.id))), isAi: false });
+  h.future.push({ scene: JSON.parse(JSON.stringify(getScene(fig.id))), selectedIds: [...APP.selectedIds], isAi: false });
   APP.scenes[fig.id] = prev.scene;
+  if (Array.isArray(prev.selectedIds)) APP.selectedIds = prev.selectedIds.filter((id) => Boolean(findItem(id, fig)));
   if (prev.isAi) {
     APP.scenes[fig.id].aiUndoCount = (APP.scenes[fig.id].aiUndoCount || 0) + 1;
     showToast("已撤回刚才的 AI 修改（已记入协作反馈）");
@@ -310,8 +311,9 @@ export function redo() {
   const h = getHist(fig.id);
   if (!h.future.length) return;
   const nxt = h.future.pop();
-  h.past.push({ scene: JSON.parse(JSON.stringify(getScene(fig.id))), isAi: false });
+  h.past.push({ scene: JSON.parse(JSON.stringify(getScene(fig.id))), selectedIds: [...APP.selectedIds], isAi: false });
   APP.scenes[fig.id] = nxt.scene;
+  if (Array.isArray(nxt.selectedIds)) APP.selectedIds = nxt.selectedIds.filter((id) => Boolean(findItem(id, fig)));
   commitChange();
   showToast("已重做");
 }

@@ -104,6 +104,7 @@ export function renderImageCraftSection(it) {
       <label class="num-field"><span>宽</span><input type="number" class="in-num" id="imgWInp" value="${Math.round(it.w || 180)}"/></label>
       <label class="num-field"><span>高</span><input type="number" class="in-num" id="imgHInp" value="${Math.round(it.h || 120)}"/></label>
     </div>
+    <div class="slider-row" style="margin-top:4px;"><label>旋转</label><input type="range" id="slImgRot" min="-180" max="180" value="${Math.round(it.rotate || 0)}"/><span class="val">${Math.round(it.rotate || 0)}°</span></div>
     <button type="button" class="btn-sm ai btn-full" id="btnImgRoiZoom">生成真像素 ROI 局部放大镜</button>
   </div>`;
 }
@@ -137,6 +138,12 @@ export function bindImageCraftSection(body, it) {
   });
   document.getElementById("imgWInp")?.addEventListener("change", (e) => { pushHistory(); it.w = Math.max(20, Number(e.target.value) || 180); commitChange(); });
   document.getElementById("imgHInp")?.addEventListener("change", (e) => { pushHistory(); it.h = Math.max(20, Number(e.target.value) || 120); commitChange(); });
+  document.getElementById("slImgRot")?.addEventListener("input", (e) => {
+    it.rotate = Number(e.target.value);
+    const v = e.target.parentElement?.querySelector(".val");
+    if (v) v.textContent = `${it.rotate}°`;
+    commitChange(true);
+  });
 }
 
 export function renderGeometrySection(it, fig = null) {
@@ -203,11 +210,19 @@ export function bindGeometrySection(it, fig = null) {
   document.getElementById("geoY")?.addEventListener("change", (e) => { pushHistory(); bc.dy = Math.round((Number(e.target.value) || 0) - (rawBb?.y || 0)); commitChange(); });
   document.getElementById("geoW")?.addEventListener("change", (e) => {
     const rw = Math.max(rawBb?.width || 1, 1);
-    pushHistory(); bc.scale = Math.max(0.25, Math.min(3.5, (Number(e.target.value) || rw) / rw)); commitChange();
+    pushHistory();
+    bc.scaleX = Math.max(0.2, Math.min(6, (Number(e.target.value) || rw) / rw));
+    if (bc.scaleY == null) bc.scaleY = bc.scale || 1;
+    bc.scale = Math.round(((bc.scaleX + bc.scaleY) / 2) * 1000) / 1000;
+    commitChange();
   });
   document.getElementById("geoH")?.addEventListener("change", (e) => {
     const rh = Math.max(rawBb?.height || 1, 1);
-    pushHistory(); bc.scale = Math.max(0.25, Math.min(3.5, (Number(e.target.value) || rh) / rh)); commitChange();
+    pushHistory();
+    bc.scaleY = Math.max(0.2, Math.min(6, (Number(e.target.value) || rh) / rh));
+    if (bc.scaleX == null) bc.scaleX = bc.scale || 1;
+    bc.scale = Math.round(((bc.scaleX + bc.scaleY) / 2) * 1000) / 1000;
+    commitChange();
   });
   document.getElementById("slGeoRot")?.addEventListener("input", (e) => {
     bc.rotate = Number(e.target.value);

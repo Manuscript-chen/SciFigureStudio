@@ -21,7 +21,7 @@ import { registerInspectorCallbacks, renderSidebar } from "/js/inspector.js";
 import {
   applyCanvasTransform, bindElementEvents, cancelActiveMoveDrag, clientToSvg,
   closeInlineTextEditor, fitViewport, initStageEvents, isInlineEditorOpen,
-  openInlineTextEditor, registerInteractionCallbacks, startConnectorHandleDrag, startCornerResize,
+  openInlineTextEditor, registerInteractionCallbacks, startConnectorHandleDrag,
 } from "/js/interactions.js";
 import { closeMathModal, initMathModal, isMathModalOpen, openMathModal } from "/js/math-modal.js";
 import {
@@ -29,6 +29,7 @@ import {
   registerMobileUiCallbacks, setMobileSheetOpen, updateMobilePairBanner, updateMobileSelectionBar,
 } from "/js/mobile-ui.js";
 import { FULL_SHAPE_SECTIONS, SMARTART_PRESETS, insertSmartArt } from "/js/shapes-extended.js";
+import { initGlobalShortcuts, registerShortcutCallbacks } from "/js/shortcuts.js";
 import {
   APP, apiGet, apiPost, bindImeGuard, commitChange, escAttr, findItem, flushSyncScene,
   getBc, getCurFig, getScene, humanError, initMotionScale, isImeEvent, isLatestSeq,
@@ -41,7 +42,7 @@ import { initTouchGestures, registerTouchCallbacks } from "/js/touch-gestures.js
 import { closeCustomDropdowns, isCustomDropdownOpen, mountCustomDropdown } from "/js/ui-dropdown.js";
 import {
   activateFormatPainter, alignDistributeSelected, deleteSelected,
-  duplicateSelected, exitFormatPainter, groupSelected, setTool, ungroupSelected,
+  exitFormatPainter, setTool,
 } from "/js/wps-commands.js";
 import {
   closeSettingsModal, initWpsChrome, isSettingsModalOpen, registerWpsChromeCallbacks,
@@ -97,7 +98,7 @@ async function createBlankFigure(name = "新建科研画布", width = 900, heigh
 }
 
 registerHooks({ renderCanvas, renderSidebar: renderSidebarAll, renderAiDrawerMeta });
-registerRenderCallbacks({ bindElementEvents, startCornerResize, startConnectorHandleDrag, applyCanvasTransform, updateFloatBar });
+registerRenderCallbacks({ bindElementEvents, startConnectorHandleDrag, applyCanvasTransform, updateFloatBar });
 registerInteractionCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer });
 registerInspectorCallbacks({ toggleAiDrawer });
 registerSwapCallbacks({ onAskAiSwap: openAiChatWithPrompt });
@@ -408,7 +409,11 @@ function initUI() {
     renderCanvas();
   });
   document.getElementById("btnViewPair")?.addEventListener("click", () => { closeSettingsModal(); openPairModal(); });
-  document.querySelectorAll("[data-tool]").forEach((b) => b.onclick = () => { closeAllPopovers(); setTool(b.dataset.tool); });
+  document.querySelectorAll("[data-tool]").forEach((b) => b.onclick = () => {
+    closeAllPopovers();
+    const target = b.dataset.tool;
+    setTool(target === "pan" && APP.tool === "pan" ? "select" : target);
+  });
 
   const fpBtn = document.getElementById("btnFormatPainter");
   fpBtn.onclick = () => { if (APP.brushMode > 0) exitFormatPainter(); else activateFormatPainter(1); };
@@ -431,7 +436,7 @@ function initUI() {
   window.addEventListener("pointerup", () => { if (APP.compareOrig) { APP.compareOrig = false; renderCanvas(); } });
 
   document.getElementById("btnZoomOut").onclick = () => { APP.zoom = Math.max(0.25, APP.zoom - 0.12); applyCanvasTransform(); updateFloatBar(); };
-  document.getElementById("btnZoomIn").onclick = () => { APP.zoom = Math.min(3.5, APP.zoom + 0.12); applyCanvasTransform(); updateFloatBar(); };
+  document.getElementById("btnZoomIn").onclick = () => { APP.zoom = Math.min(4.0, APP.zoom + 0.12); applyCanvasTransform(); updateFloatBar(); };
   document.getElementById("zoomVal").onclick = () => { APP.zoom = 1.0; APP.panX = 0; APP.panY = 0; applyCanvasTransform(); updateFloatBar(); };
   document.getElementById("btnZoomFit").onclick = fitViewport;
   document.getElementById("btnMobileFit").onclick = fitViewport;
@@ -512,70 +517,32 @@ function initUI() {
     } else showToast(humanError(r));
   };
 
-  window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      if (isInlineEditorOpen()) { closeInlineTextEditor(false); return; }
-      if (isCustomDropdownOpen()) { closeCustomDropdowns(); return; }
-      if (isQuickDropOpen()) { closeQuickDropdown(); return; }
-      if (isColorStudioOpen()) { closeColorStudio(); return; }
-      if (isIconModalOpen()) { closeIconModal(); return; }
-      if (isTemplateModalOpen()) { closeTemplateModal(); return; }
-      if (isSettingsModalOpen()) { closeSettingsModal(); return; }
-      if (isMathModalOpen()) { closeMathModal(); return; }
-      if (isChartModalOpen()) { closeChartModal(); return; }
-      if (isPairModalOpen()) { closePairModal(); return; }
-      if (isReviewModalOpen()) { closeLearningReviewModal(); return; }
-      if (isContextMenuOpen()) { closeContextMenu(); return; }
-      if (closeAllPopovers()) return;
-      if (APP.brushMode > 0) { exitFormatPainter(); return; }
-      if (APP.tool !== "select") { setTool("select"); return; }
-      if (APP.aiDrawerOpen) { toggleAiDrawer(false); return; }
-      if (APP.selectedIds.length) { APP.selectedIds = []; renderCanvas(); renderSidebarAll(); }
-      return;
-    }
-
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
-    const mod = e.ctrlKey || e.metaKey;
-    const k = e.key.toLowerCase();
-    if (mod && k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
-    if (mod && k === "y") { e.preventDefault(); redo(); return; }
-    if (mod && k === "g") { e.preventDefault(); if (e.shiftKey) ungroupSelected(); else groupSelected(); return; }
-    if (mod && k === "d") { e.preventDefault(); duplicateSelected(true); return; }
-    if (mod && k === "c") { APP.clipboard = [...APP.selectedIds]; showToast("已复制"); return; }
-    if (mod && k === "v" && APP.clipboard.length) { e.preventDefault(); APP.selectedIds = [...APP.clipboard]; duplicateSelected(true); return; }
-    if (e.code === "Space") { APP.spaceDown = true; document.getElementById("canvasStage").classList.add("panning"); return; }
-    if (e.key === "Delete" || e.key === "Backspace") { if (APP.selectedIds.length) { e.preventDefault(); deleteSelected(); } return; }
-    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && APP.selectedIds.length) {
-      e.preventDefault();
-      const step = e.shiftKey ? 5 : 1;
-      const dx = e.key === "ArrowLeft" ? -step : (e.key === "ArrowRight" ? step : 0);
-      const dy = e.key === "ArrowUp" ? -step : (e.key === "ArrowDown" ? step : 0);
-      const fig = getCurFig();
-      if (!fig) return;
-      pushHistory();
-      for (const id of APP.selectedIds) {
-        if (isLocked(id, fig)) continue;
-        const it = findItem(id, fig);
-        if (!it) continue;
-        if (it.isAdded) { it.x += dx; it.y += dy; if (it.addType === "connector") { it.x2 += dx; it.y2 += dy; } }
-        else if (it.isAiRegion) { it.rect.x += dx; it.rect.y += dy; }
-        else { const bc = getBc(fig.id, id); bc.dx = (bc.dx || 0) + dx; bc.dy = (bc.dy || 0) + dy; }
-      }
-      commitChange(); return;
-    }
-    if (k === "v") setTool("select");
-    else if (k === "p") activateFormatPainter(1);
-    else if (k === "r") setTool("shape");
-    else if (k === "t") setTool("text");
-    else if (k === "f") openMathModal(null);
-    else if (k === "c") openChartModal(null);
-    else if (k === "a") setTool("connector");
-    else if (k === "m") setTool("ai_region");
+  registerShortcutCallbacks({
+    isAnyModalOpen: () => Boolean(
+      isInlineEditorOpen() || isColorStudioOpen() || isIconModalOpen() || isTemplateModalOpen()
+      || isSettingsModalOpen() || isMathModalOpen() || isChartModalOpen() || isPairModalOpen() || isReviewModalOpen()
+    ),
+    closeTopModalOrOverlay: () => {
+      if (isInlineEditorOpen()) { closeInlineTextEditor(false); return true; }
+      if (isCustomDropdownOpen()) { closeCustomDropdowns(); return true; }
+      if (isQuickDropOpen()) { closeQuickDropdown(); return true; }
+      if (isColorStudioOpen()) { closeColorStudio(); return true; }
+      if (isIconModalOpen()) { closeIconModal(); return true; }
+      if (isTemplateModalOpen()) { closeTemplateModal(); return true; }
+      if (isSettingsModalOpen()) { closeSettingsModal(); return true; }
+      if (isMathModalOpen()) { closeMathModal(); return true; }
+      if (isChartModalOpen()) { closeChartModal(); return true; }
+      if (isPairModalOpen()) { closePairModal(); return true; }
+      if (isReviewModalOpen()) { closeLearningReviewModal(); return true; }
+      if (isContextMenuOpen()) { closeContextMenu(); return true; }
+      if (closeAllPopovers()) return true;
+      return false;
+    },
+    closeAiDrawer: () => { if (APP.aiDrawerOpen) { toggleAiDrawer(false); return true; } return false; },
+    renderCanvas, renderSidebarAll, applyCanvasTransform, updateFloatBar, fitViewport, openMathModal, openChartModal,
   });
+  initGlobalShortcuts();
 
-  window.addEventListener("keyup", (e) => {
-    if (e.code === "Space") { APP.spaceDown = false; document.getElementById("canvasStage").classList.remove("panning"); }
-  });
   window.addEventListener("resize", () => { closeAllPopovers(); fitViewport(); });
   window.addEventListener("sfs:fit-viewport", fitViewport);
   window.addEventListener("beforeunload", () => {

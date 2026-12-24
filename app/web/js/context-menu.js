@@ -3,7 +3,7 @@
 import { cropSelectionToAiRef, searchSimilarForSelection } from "/js/ai-region-tools.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { openMathModal } from "/js/math-modal.js";
-import { APP, commitChange, escAttr, findGroupOf, findItem, getBc, getCurFig, isLocked, pushHistory } from "/js/state.js";
+import { APP, commitChange, escAttr, expandWithGroups, findGroupOf, findItem, getBc, getCurFig, isLocked, pushHistory } from "/js/state.js";
 import { renderCanvas } from "/js/svg-render.js";
 import {
   activateFormatPainter,
@@ -36,9 +36,15 @@ export function updateFloatBar() {
     fb?.classList.remove("show"); return;
   }
   const stR = document.getElementById("canvasStage").getBoundingClientRect();
-  const node = document.querySelector(`.svg-atom[data-bid="${APP.selectedIds[0]}"]`);
-  if (!node) { fb.classList.remove("show"); return; }
-  const nr = node.getBoundingClientRect();
+  const selNodes = APP.selectedIds.map((sid) => document.querySelector(`.svg-atom[data-bid="${sid}"]`)).filter(Boolean);
+  if (!selNodes.length) { fb.classList.remove("show"); return; }
+  let leftB = Infinity, topB = Infinity, rightB = -Infinity, bottomB = -Infinity;
+  for (const nd of selNodes) {
+    const r = nd.getBoundingClientRect();
+    leftB = Math.min(leftB, r.left); topB = Math.min(topB, r.top);
+    rightB = Math.max(rightB, r.right); bottomB = Math.max(bottomB, r.bottom);
+  }
+  const nr = { left: leftB, top: topB, right: rightB, bottom: bottomB, width: rightB - leftB, height: bottomB - topB };
   const it = findItem(APP.selectedIds[0], fig);
   if (!it) { fb.classList.remove("show"); return; }
   const locked = isLocked(it.id, fig);
@@ -78,8 +84,9 @@ export function updateFloatBar() {
   fb.classList.add("show");
   const fw = fb.offsetWidth || 230, fh = fb.offsetHeight || 34;
   const left = Math.max(8, Math.min(stR.width - fw - 8, (nr.left - stR.left) + nr.width / 2 - fw / 2));
-  let top = (nr.top - stR.top) - fh - 10;
-  if (top < 8) top = Math.min(stR.height - fh - 8, (nr.bottom - stR.top) + 10);
+  // Keep >= 38px clearance above selection box so top rotation lollipop handle is NEVER covered!
+  let top = (nr.top - stR.top) - fh - 38;
+  if (top < 8) top = Math.min(stR.height - fh - 8, (nr.bottom - stR.top) + 14);
   fb.style.left = `${left.toFixed(0)}px`;
   fb.style.top = `${top.toFixed(0)}px`;
 
@@ -138,7 +145,7 @@ export function openContextMenu(clientX, clientY, svgPt) {
 
   const hits = hitTestStackAtPoint(svgPt);
   if (hits.length && !APP.selectedIds.includes(hits[0])) {
-    APP.selectedIds = [hits[0]];
+    APP.selectedIds = expandWithGroups([hits[0]]);
     renderCanvas();
     _renderSidebar();
     document.getElementById("floatBar")?.classList.remove("show");
