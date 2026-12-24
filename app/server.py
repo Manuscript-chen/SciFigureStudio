@@ -216,7 +216,7 @@ class AppRuntime:
         ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref)
         run_id = self.jobs.start(fig_id, instruction, eff_ref)
         cmd, used_model, used_effort = self.agy_cfg.build_command(ctx["prompt"], APP_DIR, self.store.project_dir, fig_id, model_override=model, effort_override=effort)
-        cmd.extend(["--print-timeout", "660s"])
+        cmd.extend(["--print-timeout", "1500s"])
 
         def worker() -> None:
             t0 = time.monotonic()

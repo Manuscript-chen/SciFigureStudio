@@ -191,16 +191,20 @@ def render_live_figure(
                                     if (circles.length >= 28 && polys.length <= 2 && paths.length <= 3) {
                                         placeholderDotWarnings.push({ id: bid, circleCount: circles.length, hint: "High-count raw SVG circle spam; replace with real open-licensed photo via search --mode asset --kind photo." });
                                     }
-                                    // Detect stick-figure human (tiny head circle + >=3 bare stroke lines, zero filled torso polygon)
+                                    // Detect stick-figure human (tiny head circle + >=4 bare stroke lines, zero filled body polygons/paths)
                                     const smallHeads = circles.filter((c) => {
                                         const r = parseFloat(c.getAttribute("r") || c.getAttribute("rx") || "99");
                                         return r > 0.5 && r <= 7.5;
                                     });
-                                    const openLines = lines.length + paths.filter((p) => (p.getAttribute("fill") || "none").toLowerCase() === "none").length;
-                                    if (smallHeads.length >= 1 && smallHeads.length <= 4 && openLines >= 4 && openLines <= 18 && polys.length === 0) {
+                                    const filledPaths = paths.filter((p) => {
+                                        const f = (p.getAttribute("fill") || "none").toLowerCase();
+                                        return f && f !== "none" && f !== "transparent";
+                                    }).length;
+                                    const openLines = lines.length + (paths.length - filledPaths);
+                                    if (smallHeads.length >= 1 && smallHeads.length <= 4 && openLines >= 4 && openLines <= 18 && polys.length === 0 && filledPaths === 0) {
                                         try {
                                             const gb = g.getBBox();
-                                            if (gb && gb.width <= 90 && gb.height <= 90 && gb.height >= gb.width * 0.7) {
+                                            if (gb && gb.width <= 120 && gb.height <= 120 && gb.height >= gb.width * 0.7) {
                                                 stickFigureWarnings.push({ id: bid, heads: smallHeads.length, strokes: openLines, hint: "Stick-figure detected; replace with built-in specimen (sp_dc_elderly_cohort) or real photo." });
                                             }
                                         } catch (e) {}

@@ -18,6 +18,8 @@ import logging
 import math
 import pathlib
 import re
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,8 +27,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Tuple
 
 LOGGER = logging.getLogger("scifigure.asset_search")
-USER_AGENT = "SciFigureStudio/4.4 (https://github.com/scifigurestudio; research@example.org)"
+USER_AGENT = "SciFigureStudio/4.4 (Desktop Academic Diagram Workbench; https://github.com/scifigurestudio/scifigurestudio)"
 _PHOTO_JUNK_RE = re.compile(r"\b(?:flag_of|coat_of_arms|logo|emblem|seal_of|signature|pictogram|button|arrow_icon|commons-logo)\b", re.I)
+_WIKIMEDIA_LOCK = threading.Lock()
+_WIKIMEDIA_LAST_TS = 0.0
 
 TILE_PROVIDERS: Dict[str, Dict[str, Any]] = {
     "light_gray": {
@@ -83,9 +87,28 @@ TILE_PROVIDERS: Dict[str, Dict[str, Any]] = {
 
 
 def _http_get(url: str, timeout: int = 9) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+    global _WIKIMEDIA_LAST_TS
+    is_wm = "wikimedia.org" in url
+    attempts = 3 if is_wm else 1
+    for attempt in range(attempts):
+        if is_wm:
+            with _WIKIMEDIA_LOCK:
+                wait = 0.75 - (time.monotonic() - _WIKIMEDIA_LAST_TS)
+                if wait > 0:
+                    time.sleep(wait)
+                _WIKIMEDIA_LAST_TS = time.monotonic()
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 503) and attempt + 1 < attempts:
+                ra = exc.headers.get("Retry-After") if exc.headers else None
+                delay = min(6.0, float(ra)) if (ra and ra.isdigit()) else (1.8 * (attempt + 1))
+                time.sleep(delay)
+                continue
+            raise
+    raise urllib.error.URLError("HTTP retry exhausted")
 
 
 def _http_get_json(url: str, timeout: int = 9) -> Dict[str, Any]:
@@ -201,20 +224,29 @@ def _search_commons_assets(
     max_results: int = 4,
     download: bool = True,
 ) -> List[Dict[str, Any]]:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    q_cache_file = cache_dir / f"{_safe_stem(f'{kind}_{query}', 'wcq')}.json"
+    if q_cache_file.exists() and (time.time() - q_cache_file.stat().st_mtime) < 86400:
+        try:
+            cached = json.loads(q_cache_file.read_text(encoding="utf-8"))
+            if isinstance(cached, list) and cached and all(not download or (r.get("localPath") and pathlib.Path(r["localPath"]).exists()) for r in cached[:max_results]):
+                return cached[:max_results]
+        except (OSError, json.JSONDecodeError) as exc:
+            LOGGER.debug("Commons query cache read skipped: %s", exc)
     extra = " filetype:svg" if kind == "svg" else (" filetype:bitmap" if kind == "photo" else "")
     q_enc = urllib.parse.quote(f"{query}{extra}".strip())
+    # Use standard pre-cached Wikimedia thumbnail bucket (800px) to avoid dynamic-scaler HTTP 429s
     url = (
         f"https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6"
         f"&gsrsearch={q_enc}&gsrlimit={min(max_results * 2, 10)}"
-        f"&prop=imageinfo&iiprop=url|extmetadata|size|mime&iiurlwidth=1000&format=json"
+        f"&prop=imageinfo&iiprop=url|extmetadata|size|mime&iiurlwidth=800&format=json"
     )
     try:
-        data = _http_get_json(url, timeout=9)
+        data = _http_get_json(url, timeout=11)
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
         LOGGER.warning("Wikimedia Commons asset search failed (%s): %s", query, exc)
         return []
     pages = (data.get("query") or {}).get("pages") or {}
-    cache_dir.mkdir(parents=True, exist_ok=True)
     out: List[Dict[str, Any]] = []
     for p in sorted(pages.values(), key=lambda x: int(x.get("index", 999))):
         ii = (p.get("imageinfo") or [{}])[0]
@@ -236,27 +268,36 @@ def _search_commons_assets(
         lic = (meta.get("LicenseShortName") or {}).get("value", "CC/PD")
         local_path = ""
         if download:
-            try:
-                raw = _http_get(dl_url, timeout=8)
-                if len(raw) >= 256:
-                    if is_svg and b"<svg" in raw[:512]:
-                        if len(raw) > 220 * 1024:
-                            continue
-                        ext = ".svg"
-                    elif raw[:3] == b"\xff\xd8\xff":
-                        ext = ".jpg"
-                    elif raw[:8] == b"\x89PNG\r\n\x1a\n":
-                        ext = ".png"
-                    elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
-                        ext = ".webp"
-                    else:
-                        ext = ""
-                    if ext:
-                        target = cache_dir / f"{_safe_stem(title, 'wc')}{ext}"
-                        target.write_bytes(raw)
-                        local_path = str(target)
-            except (urllib.error.URLError, OSError) as exc:
-                LOGGER.debug("Commons download skipped (%s): %s", dl_url, exc)
+            stem = _safe_stem(title, "wc")
+            for existing_ext in (".svg", ".jpg", ".png", ".webp"):
+                cand = cache_dir / f"{stem}{existing_ext}"
+                if cand.exists() and cand.stat().st_size >= 256:
+                    local_path = str(cand)
+                    break
+            if not local_path:
+                for cand_url in ([dl_url] + ([ii.get("url")] if ii.get("url") and ii.get("url") != dl_url and int(ii.get("size") or 0) <= 3_500_000 else [])):
+                    try:
+                        raw = _http_get(cand_url, timeout=10)
+                        if len(raw) >= 256:
+                            if is_svg and b"<svg" in raw[:512]:
+                                if len(raw) > 220 * 1024:
+                                    continue
+                                ext = ".svg"
+                            elif raw[:3] == b"\xff\xd8\xff":
+                                ext = ".jpg"
+                            elif raw[:8] == b"\x89PNG\r\n\x1a\n":
+                                ext = ".png"
+                            elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+                                ext = ".webp"
+                            else:
+                                ext = ""
+                            if ext:
+                                target = cache_dir / f"{stem}{ext}"
+                                target.write_bytes(raw)
+                                local_path = str(target)
+                                break
+                    except (urllib.error.URLError, OSError) as exc:
+                        LOGGER.debug("Commons download skipped (%s): %s", cand_url, exc)
         out.append({
             "source": "Wikimedia Commons",
             "kind": "svg" if is_svg else "photo",
@@ -271,6 +312,11 @@ def _search_commons_assets(
         })
         if len(out) >= max_results:
             break
+    if out and any(r.get("localPath") for r in out):
+        try:
+            q_cache_file.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        except OSError as exc:
+            LOGGER.debug("Commons query cache write skipped: %s", exc)
     return out
 
 
@@ -306,7 +352,8 @@ def search_visual_assets(
                 return res if res else _search_openverse(cache_dir, sq, max_results=per_q, download=download)
             return _search_iconify_one(cache_dir, sq, max_results=per_q, download=download)
 
-        with ThreadPoolExecutor(max_workers=min(6, len(sub_queries))) as pool:
+        workers = 1 if k in ("photo", "illustration", "svg") else min(6, len(sub_queries))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             futs = [pool.submit(_run_one, sq) for sq in sub_queries]
             for fut in as_completed(futs):
                 try:
