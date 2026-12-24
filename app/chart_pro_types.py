@@ -379,6 +379,30 @@ def _draw_grid_map(fig: Any, headers: List[str], rows: List[List[str]], colors: 
     _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": False, "showGrid": False}, opts)
 
 
+def _fbm_noise_2d(ny: int, nx: int, seed: int, octaves: int = 5) -> np.ndarray:
+    """Multi-octave bilinear value-noise fBm for organic terrain/bathymetry/turbulence fields."""
+    rng = np.random.default_rng(seed)
+    acc = np.zeros((ny, nx), dtype=float)
+    amp, total_amp = 1.0, 0.0
+    for oct_i in range(octaves):
+        gy, gx = max(3, 4 * (2 ** oct_i)), max(3, 5 * (2 ** oct_i))
+        grid = rng.normal(0.0, 1.0, (gy, gx))
+        ys = np.linspace(0, gy - 1.0001, ny)
+        xs = np.linspace(0, gx - 1.0001, nx)
+        y0, x0 = np.floor(ys).astype(int), np.floor(xs).astype(int)
+        fy, fx = (ys - y0)[:, None], (xs - x0)[None, :]
+        sy, sx = fy * fy * (3 - 2 * fy), fx * fx * (3 - 2 * fx)
+        v00 = grid[y0[:, None], x0[None, :]]
+        v01 = grid[y0[:, None], x0[None, :] + 1]
+        v10 = grid[y0[:, None] + 1, x0[None, :]]
+        v11 = grid[y0[:, None] + 1, x0[None, :] + 1]
+        interp = (v00 * (1 - sx) + v01 * sx) * (1 - sy) + (v10 * (1 - sx) + v11 * sx) * sy
+        acc += amp * interp
+        total_amp += amp
+        amp *= 0.52
+    return acc / max(total_amp, 1e-6)
+
+
 def _draw_field_panel(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap_name: str, spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
     from matplotlib.patches import Polygon, Rectangle
 
@@ -386,45 +410,66 @@ def _draw_field_panel(fig: Any, headers: List[str], rows: List[List[str]], color
     mode = str(spec.get("mode", "dem")).lower()
     seed = int(spec.get("seed", 17))
     rng = np.random.default_rng(seed)
-    nx, ny = 140, 110
+    nx, ny = 200, 160
     X, Y = np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny))
 
     if mode == "dem":
+        fbm = _fbm_noise_2d(ny, nx, seed, octaves=5)
         Z = (
-            -0.55 * np.exp(-((Y - 0.80 - 0.14 * np.sin(X * 2.8)) ** 2) / 0.015)
-            - 0.45 * np.exp(-((X - 0.72) ** 2 + (Y - 0.35) ** 2) / 0.12)
-            + 0.35 * np.exp(-((X - 0.12) ** 2 + (Y - 0.42) ** 2) / 0.10)
-            + 0.12 * np.sin(X * 9.0 + Y * 4.0) * np.cos(Y * 7.0)
-            + 0.06 * np.sin(X * 22.0 - Y * 18.0)
+            -0.78 * np.exp(-((Y - 0.80 - 0.14 * np.sin(X * 2.9 - 0.3)) ** 2) / 0.008)
+            - 0.52 * np.exp(-((X - 0.72) ** 2 / 0.14 + (Y - 0.36) ** 2 / 0.09))
+            + 0.42 * np.exp(-((X - 0.14) ** 2 / 0.08 + (Y - 0.42) ** 2 / 0.16))
+            + 0.34 * fbm
         )
+        # Subtle northwest hillshade relief mixed with bathymetric color
+        gy_z, gx_z = np.gradient(Z)
+        shade = np.clip(0.5 + 0.5 * (-gx_z * 2.2 + gy_z * 2.2), 0.15, 0.95)
         ax.imshow(Z, origin="lower", extent=[0, 1, 0, 1], cmap=str(spec.get("cmap", "Blues_r")), aspect="auto", zorder=1)
-        ax.contour(X, Y, Z, levels=8, colors="#1e3a8a", linewidths=0.25, alpha=0.22, zorder=2)
+        ax.imshow(shade, origin="lower", extent=[0, 1, 0, 1], cmap="gray", alpha=0.14, aspect="auto", zorder=1.5)
+        ax.contour(X, Y, Z, levels=12, colors="#1e3a8a", linewidths=0.22, alpha=0.18, zorder=2)
     elif mode == "streamlines":
-        ax.set_facecolor("#1e2b4d")
-        psi = (
-            0.35 * np.sin(2.8 * np.pi * X) * np.cos(2.4 * np.pi * Y)
-            + 0.25 * np.cos(4.2 * np.pi * X + 1.1) * np.sin(3.6 * np.pi * Y)
-            + 0.18 * np.sin(5.5 * np.pi * (X - Y))
-        )
+        ax.set_facecolor("#182542")
+        psi = np.zeros((ny, nx), dtype=float)
+        # Multi-vortex mesoscale eddy superposition (organic swirling turbulence, no periodic stripes)
+        for _ in range(16):
+            vx, vy = rng.uniform(0.05, 0.95), rng.uniform(0.05, 0.95)
+            vr = rng.uniform(0.08, 0.22)
+            strength = rng.choice([-1.0, 1.0]) * rng.uniform(0.35, 1.0)
+            psi += strength * np.exp(-((X - vx) ** 2 + (Y - vy) ** 2) / (2 * vr * vr))
+        psi += 0.32 * _fbm_noise_2d(ny, nx, seed + 5, octaves=4)
         U = -np.gradient(psi, axis=0)
         V = np.gradient(psi, axis=1)
         spd = np.hypot(U, V)
-        ax.imshow(spd, origin="lower", extent=[0, 1, 0, 1], cmap="turbo", alpha=0.45, aspect="auto", zorder=1)
-        ax.streamplot(np.linspace(0, 1, nx), np.linspace(0, 1, ny), U, V, color=spd, cmap="viridis", density=2.1, linewidth=0.9, arrowsize=0.55, zorder=2)
+        spd_n = spd / (np.percentile(spd, 96) + 1e-6)
+        ax.imshow(np.clip(spd_n, 0, 1.2), origin="lower", extent=[0, 1, 0, 1], cmap="turbo", alpha=0.38, aspect="auto", zorder=1)
+        ax.streamplot(
+            np.linspace(0, 1, nx), np.linspace(0, 1, ny), U, V,
+            color=np.clip(spd_n, 0, 1.2), cmap="turbo", density=2.8, linewidth=0.85,
+            arrowstyle="-", arrowsize=0.01, zorder=2,
+        )
     elif mode == "wind_field":
-        ax.set_facecolor("#33415c")
-        U = -1.0 - 0.25 * np.sin(Y * 4.5) - 0.18 * np.cos(X * 3.0)
-        V = -0.35 + 0.28 * np.cos(X * 4.0 + Y * 2.0)
+        ax.set_facecolor("#2c3852")
+        fbm = _fbm_noise_2d(ny, nx, seed + 11, octaves=3)
+        U = -1.0 - 0.22 * np.sin(Y * 3.2) + 0.28 * fbm
+        V = -0.32 + 0.30 * np.cos(X * 3.0 + Y * 1.8) + 0.22 * np.gradient(fbm, axis=1)
         spd = np.hypot(U, V)
-        ax.imshow(spd, origin="lower", extent=[0, 1, 0, 1], cmap="Blues_r", alpha=0.35, aspect="auto", zorder=1)
-        ax.streamplot(np.linspace(0, 1, nx), np.linspace(0, 1, ny), U, V, color="#cbd5e1", density=2.6, linewidth=0.65, arrowsize=0.45, zorder=2)
+        ax.imshow(spd, origin="lower", extent=[0, 1, 0, 1], cmap="Blues_r", alpha=0.28, aspect="auto", zorder=1)
+        ax.streamplot(
+            np.linspace(0, 1, nx), np.linspace(0, 1, ny), U, V,
+            color="#cbd5e1", density=3.2, linewidth=0.58, arrowstyle="-", arrowsize=0.01, zorder=2,
+        )
     else:  # wave_field
-        ax.set_facecolor("#2d3c59")
-        Z = 0.5 + 0.3 * np.sin(X * 14 + Y * 9) + 0.2 * rng.normal(0, 0.35, (ny, nx))
-        ax.imshow(Z, origin="lower", extent=[0, 1, 0, 1], cmap="PuBu_r", alpha=0.55, aspect="auto", zorder=1)
-        qx = rng.uniform(0.02, 0.98, 420)
-        qy = rng.uniform(0.02, 0.98, 420)
-        ax.scatter(qx, qy, s=rng.uniform(2, 11, 420), color="#bfdbfe", alpha=0.42, linewidths=0, zorder=2)
+        ax.set_facecolor("#293752")
+        fbm = _fbm_noise_2d(ny, nx, seed + 19, octaves=4)
+        ax.imshow(fbm, origin="lower", extent=[0, 1, 0, 1], cmap="PuBu_r", alpha=0.25, aspect="auto", zorder=1)
+        n_w = 560
+        qx = rng.uniform(0.01, 0.99, n_w)
+        qy = rng.uniform(0.01, 0.99, n_w)
+        wlen = rng.uniform(0.012, 0.026, n_w)
+        ang = -0.35 + rng.normal(0, 0.14, n_w)
+        for wx, wy, wl, wa in zip(qx, qy, wlen, ang):
+            ax.plot([wx, wx + wl * math.cos(wa)], [wy, wy + wl * math.sin(wa)], color="#93c5fd", lw=0.75, alpha=0.38, zorder=2)
+        ax.scatter(qx[::2], qy[::2], s=rng.uniform(1.8, 5.5, len(qx[::2])), color="#bfdbfe", alpha=0.35, linewidths=0, zorder=2.2)
 
     # Optional coastline / landmass polygons
     for poly in spec.get("landPolys") or []:

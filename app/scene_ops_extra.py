@@ -30,40 +30,48 @@ EXPORTERS_DIR = APP_DIR / "exporters"
 ALLOWED_ASSET_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"}
 
 _SPECIMENS_CACHE: Optional[List[Dict[str, Any]]] = None
+_BIOICONS_CACHE: Optional[List[Dict[str, Any]]] = None
+_LUCIDE_CACHE: Optional[List[Dict[str, Any]]] = None
 _PHOTOS_CACHE: Optional[List[Dict[str, Any]]] = None
+
+
+def _load_json_pack(fname: str) -> List[Dict[str, Any]]:
+    p = ASSETS_DIR / fname
+    if not p.exists():
+        return []
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, list) else raw.get("items", [])
+    except (OSError, json.JSONDecodeError) as exc:
+        LOGGER.warning("Failed to load %s: %s", fname, exc)
+        return []
 
 
 def _load_specimens() -> List[Dict[str, Any]]:
     global _SPECIMENS_CACHE
-    if _SPECIMENS_CACHE is not None:
-        return _SPECIMENS_CACHE
-    p = ASSETS_DIR / "specimens_pro.json"
-    if not p.exists():
-        _SPECIMENS_CACHE = []
-        return _SPECIMENS_CACHE
-    try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
-        _SPECIMENS_CACHE = raw if isinstance(raw, list) else raw.get("items", [])
-    except (OSError, json.JSONDecodeError) as exc:
-        LOGGER.warning("Failed to load specimens_pro.json: %s", exc)
-        _SPECIMENS_CACHE = []
+    if _SPECIMENS_CACHE is None:
+        _SPECIMENS_CACHE = _load_json_pack("specimens_pro.json")
     return _SPECIMENS_CACHE
+
+
+def _load_bioicons() -> List[Dict[str, Any]]:
+    global _BIOICONS_CACHE
+    if _BIOICONS_CACHE is None:
+        _BIOICONS_CACHE = _load_json_pack("bioicons_pro.json")
+    return _BIOICONS_CACHE
+
+
+def _load_lucide() -> List[Dict[str, Any]]:
+    global _LUCIDE_CACHE
+    if _LUCIDE_CACHE is None:
+        _LUCIDE_CACHE = _load_json_pack("lucide_pro.json")
+    return _LUCIDE_CACHE
 
 
 def _load_photos() -> List[Dict[str, Any]]:
     global _PHOTOS_CACHE
-    if _PHOTOS_CACHE is not None:
-        return _PHOTOS_CACHE
-    p = ASSETS_DIR / "photos_cc0.json"
-    if not p.exists():
-        _PHOTOS_CACHE = []
-        return _PHOTOS_CACHE
-    try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
-        _PHOTOS_CACHE = raw if isinstance(raw, list) else raw.get("items", [])
-    except (OSError, json.JSONDecodeError) as exc:
-        LOGGER.warning("Failed to load photos_cc0.json: %s", exc)
-        _PHOTOS_CACHE = []
+    if _PHOTOS_CACHE is None:
+        _PHOTOS_CACHE = _load_json_pack("photos_cc0.json")
     return _PHOTOS_CACHE
 
 
@@ -248,6 +256,48 @@ def exec_extra_op(
                 item["colorHex"] = str(op["color"])
             sc.setdefault("addedItems", []).append(item)
             return {"ok": True, "id": nid, "specimenId": hit.get("id"), "name": hit.get("name")}
+        # Check Bioicons (40 multi-color scientific vectors)
+        tokens = [t for t in re.split(r"[\s,/_-]+", query) if t]
+        bio_hit = next((b for b in _load_bioicons() if str(b.get("id", "")).lower() == query), None)
+        if bio_hit is None and tokens:
+            bio_hit = max(
+                ((sum(2 for t in tokens if t in f"{b.get('id','')} {b.get('n','')} {b.get('k','')} {b.get('c','')}".lower()), b) for b in _load_bioicons()),
+                key=lambda pair: pair[0], default=(0, None),
+            )
+            bio_hit = bio_hit[1] if bio_hit[0] > 0 else None
+        if bio_hit and bio_hit.get("b"):
+            nid = f"add_bio_{uuid.uuid4().hex[:7]}"
+            item = {
+                "id": nid, "isAdded": True, "addType": "raw_svg", "kind": "module",
+                "label": str(op.get("label") or bio_hit.get("n") or "科学图标")[:28],
+                "x": x, "y": y, "origX": x, "origY": y, "w": w, "h": h,
+                "rawViewBox": str(bio_hit.get("vb") or "0 0 100 100"),
+                "svgMarkup": str(bio_hit["b"]), "scale": 1.0,
+                "zOffset": int(op.get("z_offset", 20)), "locked": False,
+            }
+            sc.setdefault("addedItems", []).append(item)
+            return {"ok": True, "id": nid, "bioiconId": bio_hit.get("id"), "name": bio_hit.get("n")}
+        # Check Lucide (211 crisp clean vector icons)
+        luc_hit = next((b for b in _load_lucide() if str(b.get("id", "")).lower() == query), None)
+        if luc_hit is None and tokens:
+            luc_hit = max(
+                ((sum(2 for t in tokens if t in f"{b.get('id','')} {b.get('n','')} {b.get('k','')} {b.get('c','')}".lower()), b) for b in _load_lucide()),
+                key=lambda pair: pair[0], default=(0, None),
+            )
+            luc_hit = luc_hit[1] if luc_hit[0] > 0 else None
+        if luc_hit and luc_hit.get("p"):
+            nid = f"add_ico_{uuid.uuid4().hex[:7]}"
+            col_l = str(op.get("color") or "#1e3a5f")
+            inner_l = f'<g fill="none" stroke="{col_l}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{luc_hit["p"]}</g>'
+            item = {
+                "id": nid, "isAdded": True, "addType": "raw_svg", "kind": "module",
+                "label": str(op.get("label") or luc_hit.get("n") or "图标")[:28],
+                "x": x, "y": y, "origX": x, "origY": y, "w": w, "h": h,
+                "rawViewBox": "0 0 24 24", "svgMarkup": inner_l, "scale": 1.0,
+                "zOffset": int(op.get("z_offset", 20)), "locked": False,
+            }
+            sc.setdefault("addedItems", []).append(item)
+            return {"ok": True, "id": nid, "lucideId": luc_hit.get("id"), "name": luc_hit.get("n")}
         # Fallback check built-in CC0 photo library
         photos = _load_photos()
         ph = next((p for p in photos if query and query in f"{p.get('id','')} {p.get('name','')} {p.get('tags','')}".lower()), None)

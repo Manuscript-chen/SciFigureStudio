@@ -9,12 +9,14 @@ import io
 import logging
 import pathlib
 import sys
+import threading
 import urllib.parse
 from typing import Any, Dict, Optional
 
 from PIL import Image, ImageDraw, ImageFont
 
 LOGGER = logging.getLogger("scifigure.renderer")
+_RENDER_LOCK = threading.Lock()
 APP_DIR = pathlib.Path(__file__).resolve().parent
 EXPORTERS_DIR = APP_DIR / "exporters"
 
@@ -104,48 +106,104 @@ def render_live_figure(
     dpr = max(1.0, min(3.5, float(scale or 2.0)))
 
     try:
-        with sync_playwright() as p:
-            browser = launch_headless_chromium(p)
-            try:
-                vp_w = max(1280, vw + 80)
-                vp_h = max(840, vh + 80)
-                page = browser.new_page(viewport={"width": vp_w, "height": vp_h}, device_scale_factor=dpr)
-                page.goto(url, wait_until="networkidle", timeout=30000)
-                page.wait_for_function("() => Boolean(window.__sfsRenderApi && window.__sfsRenderApi.ready)", timeout=15000)
-                page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
-                page.wait_for_timeout(140)
+        with _RENDER_LOCK:
+            with sync_playwright() as p:
+                browser = launch_headless_chromium(p)
+                try:
+                    vp_w = max(1280, vw + 80)
+                    vp_h = max(840, vh + 80)
+                    page = browser.new_page(viewport={"width": vp_w, "height": vp_h}, device_scale_factor=dpr)
+                    page.goto(url, wait_until="networkidle", timeout=30000)
+                    page.wait_for_function("() => Boolean(window.__sfsRenderApi && window.__sfsRenderApi.ready)", timeout=15000)
+                    page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
+                    page.wait_for_timeout(140)
 
-                meta = page.evaluate(
-                    """() => {
-                        const api = window.__sfsRenderApi;
-                        const svgText = api.serializeCleanSvg();
-                        const geo = api.getGeometry();
-                        return { svgText, geo };
-                    }"""
-                )
-                svg_text = str(meta.get("svgText") or "")
-                geo = meta.get("geo") or {}
+                    meta = page.evaluate(
+                        """() => {
+                            const api = window.__sfsRenderApi;
+                            const svgText = api.serializeCleanSvg();
+                            const geo = api.getGeometry();
+                            const textLineHits = [];
+                            const textBorderHits = [];
+                            const svgEl = document.getElementById("mainSvg");
+                            if (svgEl) {
+                                const textEls = Array.from(svgEl.querySelectorAll("#addedLayer g.kind-text, #addedLayer g.kind-formula"));
+                                const texts = [];
+                                for (const g of textEls) {
+                                    const bid = g.getAttribute("data-bid") || "";
+                                    const hasBg = Boolean(g.querySelector("rect:not([data-hit-pad='1'])") || g.querySelector("text[data-halo='true']"));
+                                    const tNode = g.querySelector("text") || g;
+                                    try {
+                                        const b = tNode.getBBox();
+                                        if (b && b.width > 2 && b.height > 2) texts.push({ bid, hasBg, b, txt: (tNode.textContent || "").trim().slice(0, 20) });
+                                    } catch (e) {}
+                                }
+                                const connPaths = Array.from(svgEl.querySelectorAll("#addedLayer g.kind-connector path:not([data-hit-pad='1']), #addedLayer g.kind-connector line:not([data-hit-pad='1'])"));
+                                for (const p of connPaths) {
+                                    const cid = p.closest("[data-bid]")?.getAttribute("data-bid") || "";
+                                    let len = 0;
+                                    try { len = p.getTotalLength(); } catch (e) { len = 0; }
+                                    if (len < 8) continue;
+                                    for (const t of texts) {
+                                        if (t.hasBg) continue;
+                                        for (let k = 2; k <= 12; k++) {
+                                            const pt = p.getPointAtLength((len * k) / 14);
+                                            if (pt.x > t.b.x + 1 && pt.x < t.b.x + t.b.width - 1 && pt.y > t.b.y + 1 && pt.y < t.b.y + t.b.height - 1) {
+                                                textLineHits.push({ textId: t.bid, text: t.txt, connId: cid });
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                const rects = Array.from(svgEl.querySelectorAll("#addedLayer g.kind-plate rect, #addedLayer g.kind-module rect"));
+                                for (const r of rects) {
+                                    const st = (r.getAttribute("stroke") || "").toLowerCase();
+                                    if (!st || st === "none" || st === "transparent") continue;
+                                    const sid = r.closest("[data-bid]")?.getAttribute("data-bid") || "";
+                                    let rb = null;
+                                    try { rb = r.getBBox(); } catch (e) {}
+                                    if (!rb || rb.width < 12 || rb.height < 12) continue;
+                                    for (const t of texts) {
+                                        const tb = t.b;
+                                        const inside = tb.x >= rb.x + 2 && tb.x + tb.width <= rb.x + rb.width - 2 && tb.y >= rb.y + 2 && tb.y + tb.height <= rb.y + rb.height - 2;
+                                        const outside = tb.x + tb.width <= rb.x - 1 || tb.x >= rb.x + rb.width + 1 || tb.y + tb.height <= rb.y - 1 || tb.y >= rb.y + rb.height + 1;
+                                        if (!inside && !outside && !t.hasBg) {
+                                            const ox = Math.min(tb.x + tb.width, rb.x + rb.width) - Math.max(tb.x, rb.x);
+                                            const oy = Math.min(tb.y + tb.height, rb.y + rb.height) - Math.max(tb.y, rb.y);
+                                            if (ox > 3 && oy > 3 && (tb.x < rb.x - 1 || tb.x + tb.width > rb.x + rb.width + 1 || tb.y < rb.y - 1 || tb.y + tb.height > rb.y + rb.height + 1)) {
+                                                textBorderHits.push({ textId: t.bid, text: t.txt, shapeId: sid });
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            return { svgText, geo, textLineHits, textBorderHits };
+                        }"""
+                    )
+                    svg_text = str(meta.get("svgText") or "")
+                    geo = meta.get("geo") or {}
+                    text_line_hits = meta.get("textLineHits") or []
+                    text_border_hits = meta.get("textBorderHits") or []
 
-                # Render clean serialized SVG at exact 1:1 viewport for crisp zero-chrome PNG
-                shot_page = browser.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=dpr)
-                shot_page.set_content(
-                    f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
-                    f'html,body{{margin:0;padding:0;background:#fff;overflow:hidden;}}'
-                    f'svg{{display:block;width:{vw}px;height:{vh}px;}}</style></head><body>{svg_text}</body></html>',
-                    wait_until="load",
-                )
-                shot_page.evaluate(
-                    """async () => {
-                        if (document.fonts) await document.fonts.ready;
-                        const imgs = Array.from(document.querySelectorAll('image'));
-                        await Promise.all(imgs.map(im => new Promise(r => setTimeout(r, 30))));
-                    }"""
-                )
-                shot_page.wait_for_timeout(90)
-                png_bytes = shot_page.locator("svg").first.screenshot(type="png")
-                shot_page.close()
-            finally:
-                browser.close()
+                    shot_page = browser.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=dpr)
+                    shot_page.set_content(
+                        f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+                        f'html,body{{margin:0;padding:0;background:#fff;overflow:hidden;}}'
+                        f'svg{{display:block;width:{vw}px;height:{vh}px;}}</style></head><body>{svg_text}</body></html>',
+                        wait_until="load",
+                    )
+                    shot_page.evaluate(
+                        """async () => {
+                            if (document.fonts) await document.fonts.ready;
+                            const imgs = Array.from(document.querySelectorAll('image'));
+                            await Promise.all(imgs.map(im => new Promise(r => setTimeout(r, 30))));
+                        }"""
+                    )
+                    shot_page.wait_for_timeout(90)
+                    png_bytes = shot_page.locator("svg").first.screenshot(type="png")
+                    shot_page.close()
+                finally:
+                    browser.close()
 
         png_path.parent.mkdir(parents=True, exist_ok=True)
         png_path.write_bytes(png_bytes)
@@ -194,8 +252,12 @@ def render_live_figure(
             "elementCount": len(bbox_map),
             "overlapCount": len(overlaps),
             "overlaps": overlaps[:12],
+            "textLineHitCount": len(text_line_hits),
+            "textLineHits": text_line_hits[:10],
+            "textBorderHitCount": len(text_border_hits),
+            "textBorderHits": text_border_hits[:10],
             "oobCount": oob_count,
         }
-    except (OSError, RuntimeError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 - catches Playwright TimeoutError and OS/render faults cleanly
         LOGGER.error("Live canvas render failed (%s): %s", fig_id, exc)
         return {"ok": False, "code": "ERR_RENDER_FAILED", "error": str(exc)}

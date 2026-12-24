@@ -41,9 +41,10 @@ export function buildConnectorItem(id, x1, y1, x2, y2) {
   };
 }
 
-export function ensureMarker(svgRoot, type, color, isStart) {
+export function ensureMarker(svgRoot, type, color, isStart, sizePx = 0) {
   if (!type || type === "none" || type === "keep") return "";
-  const safe = `${type}_${(color || "#2563eb").replace(/[^a-zA-Z0-9]/g, "")}_${isStart ? "s" : "e"}`;
+  const sz = Math.round(Math.max(6, Math.min(15, sizePx || 9.5)) * 10) / 10;
+  const safe = `${type}_${(color || "#2563eb").replace(/[^a-zA-Z0-9]/g, "")}_${String(sz).replace(".", "p")}_${isStart ? "s" : "e"}`;
   const mid = `m_${safe}`;
   let defs = svgRoot.querySelector("defs");
   if (!defs) {
@@ -57,8 +58,8 @@ export function ensureMarker(svgRoot, type, color, isStart) {
     mk.setAttribute("refX", isStart ? "2" : "10");
     mk.setAttribute("refY", "6");
     mk.setAttribute("markerUnits", "userSpaceOnUse");
-    mk.setAttribute("markerWidth", "11");
-    mk.setAttribute("markerHeight", "11");
+    mk.setAttribute("markerWidth", String(sz));
+    mk.setAttribute("markerHeight", String(sz));
     mk.setAttribute("orient", "auto");
     let inner = "";
     if (type === "arrow") inner = `<path d="${isStart ? "M10,1.5 L1.5,6 L10,10.5 z" : "M1.5,1.5 L10.5,6 L1.5,10.5 z"}" fill="${color}"/>`;
@@ -311,8 +312,9 @@ export function renderConnectorMarkup(svgRoot, item) {
   const dash = effDash ? `stroke-dasharray="${effDash}"` : "";
   const effStart = item.startMarker ?? (connStyle === "bi_arrow" ? "arrow" : "none");
   const effEnd = item.endMarker ?? "arrow";
-  const mS = ensureMarker(svgRoot, effStart, col, true);
-  const mE = ensureMarker(svgRoot, effEnd, col, false);
+  const mkSz = Number(item.markerSize) || Math.max(6.8, Math.min(13.5, 5.0 + sw * 2.5));
+  const mS = ensureMarker(svgRoot, effStart, col, true, mkSz);
+  const mE = ensureMarker(svgRoot, effEnd, col, false, mkSz);
   const msAttr = mS ? `marker-start="${mS}"` : "";
   const meAttr = mE ? `marker-end="${mE}"` : "";
 
@@ -356,14 +358,40 @@ export function renderConnectorMarkup(svgRoot, item) {
     return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linecap="round" ${dash} ${msAttr} ${meAttr}/>
       <path data-hit-pad="1" d="${d}" fill="none" stroke="transparent" stroke-width="16"/>`;
   }
-  if (connStyle === "block_arrow" || connStyle === "double_chevron") {
-    const len = Math.max(Math.hypot(x2 - x1, y2 - y1), 20);
+  if (connStyle === "curved_block") {
+    const off = item.curveOffset ?? 38;
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    const len = Math.max(Math.hypot(x2 - x1, y2 - y1), 16);
+    const nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
+    const cx = mx + nx * off, cy = my + ny * off;
+    const w0 = Math.max(2.5, sw * 0.55), w1 = Math.max(4.5, sw * 1.15);
+    const hdLen = Math.min(len * 0.34, Math.max(11, sw * 2.8));
+    const hdHalf = Math.max(w1 * 1.85, 8);
+    // Tangent near endpoint t = 0.85 -> 1.0
+    const tx0 = x2 - cx, ty0 = y2 - cy;
+    const tlen = Math.max(Math.hypot(tx0, ty0), 1);
+    const ux = tx0 / tlen, uy = ty0 / tlen;
+    const pnx = -uy, pny = ux;
+    const bx = x2 - ux * hdLen, by = y2 - uy * hdLen;
+    const sdx = cx - x1, sdy = cy - y1, slen = Math.max(Math.hypot(sdx, sdy), 1);
+    const snx = -sdy / slen, sny = sdx / slen;
+    const d = `M${(x1 + snx * w0).toFixed(1)},${(y1 + sny * w0).toFixed(1)} `
+      + `Q${(cx + nx * (w0 + w1) * 0.55).toFixed(1)},${(cy + ny * (w0 + w1) * 0.55).toFixed(1)} ${(bx + pnx * w1).toFixed(1)},${(by + pny * w1).toFixed(1)} `
+      + `L${(bx + pnx * hdHalf).toFixed(1)},${(by + pny * hdHalf).toFixed(1)} L${x2.toFixed(1)},${y2.toFixed(1)} `
+      + `L${(bx - pnx * hdHalf).toFixed(1)},${(by - pny * hdHalf).toFixed(1)} L${(bx - pnx * w1).toFixed(1)},${(by - pny * w1).toFixed(1)} `
+      + `Q${(cx - nx * (w0 + w1) * 0.55).toFixed(1)},${(cy - ny * (w0 + w1) * 0.55).toFixed(1)} ${(x1 - snx * w0).toFixed(1)},${(y1 - sny * w0).toFixed(1)} Z`;
+    return `<path d="${d}" fill="${col}" fill-opacity="${item.opacity ?? 0.92}" stroke="none"/>`;
+  }
+  if (connStyle === "block_arrow" || connStyle === "solid_block_arrow" || connStyle === "double_chevron") {
+    const len = Math.max(Math.hypot(x2 - x1, y2 - y1), 16);
     const ang = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
-    const th = Math.max(8, sw * 4.5);
-    if (connStyle === "block_arrow") {
-      const head = Math.min(18, len * 0.35);
+    const th = Math.max(8, sw * 4.2);
+    if (connStyle === "block_arrow" || connStyle === "solid_block_arrow") {
+      const head = Math.min(22, len * 0.42);
       const pts = `0,${-th / 2} ${len - head},${-th / 2} ${len - head},${-th} ${len},0 ${len - head},${th} ${len - head},${th / 2} 0,${th / 2}`;
-      return `<g transform="translate(${x1},${y1}) rotate(${ang.toFixed(2)})"><polygon points="${pts}" fill="${hexRgba(col, 0.22)}" stroke="${col}" stroke-width="1.5"/></g>`;
+      const fCol = connStyle === "solid_block_arrow" ? col : hexRgba(col, 0.22);
+      const sAttr = connStyle === "solid_block_arrow" ? `stroke="none"` : `stroke="${col}" stroke-width="1.5"`;
+      return `<g transform="translate(${x1},${y1}) rotate(${ang.toFixed(2)})"><polygon points="${pts}" fill="${fCol}" ${sAttr}/></g>`;
     }
     const cw = Math.min(16, len * 0.32);
     return `<g transform="translate(${x1},${y1}) rotate(${ang.toFixed(2)})">

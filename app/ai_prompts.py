@@ -10,7 +10,7 @@ from __future__ import annotations
 import pathlib
 from typing import Any, Dict, List
 
-PROMPT_VERSION = "v1.2"
+PROMPT_VERSION = "v1.3"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -18,12 +18,13 @@ _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部
 2. 基础形状与区域框：`{"op":"add_shape","shape":"roundrect|rect|dashed_frame|pill|circle|ellipse|diamond|hexagon|cylinder|parallelogram|slab25d|gossamer_diamond|fade_slab_25d|airspace_strata|brace_left|brace_right|header_card|chevron|...","x":...,"y":...,"w":...,"h":...,"fill":"#hex","fill_opacity":0.9,"fill_mode":"solid|gradient|none","fill_hex2":"#hex","grad_angle":90,"stroke":"#hex","stroke_mode":"solid|none","stroke_width":1.4,"dash":"none|6,4","rx":6,"z_offset":0}`
 3. 文本与标题：`{"op":"add_text","text":"单行或多行\\n文本","x":...,"y":...,"w":...,"h":...,"font_family":"Times New Roman|Arial|Georgia|Noto Sans SC|STSong|STZhongsong","font_size":13,"bold":false,"italic":false,"align":"middle|start|end","color":"#1e293b","white_halo":false,"box_fill":"","box_stroke":"","border_width":1.0,"border_dash":"none","rx":4,"rotate":0,"line_height":1.28,"z_offset":30}`
 4. 原生矢量公式：`{"op":"add_formula","latex":"\\\\varphi_i = \\\\omega_1 x_i + \\\\omega_2 y_i","x":...,"y":...,"color":"#111827","font_size":14,"white_bg":false,"z_offset":32}`
-5. 连线与多拐点箭头：`{"op":"add_connector","x1":...,"y1":...,"x2":...,"y2":...,"style":"straight|elbow|curved|block_arrow|double_chevron","waypoints":[[x0,y0],[x1,y1],...],"corner_radius":6,"curve_offset":28,"color":"#334155","width":1.6,"dash":"none|5,3","start_marker":"none|arrow|dot|open_arrow|stealth|diamond|tbar","end_marker":"arrow|stealth|open_arrow|dot|none","z_offset":18}`
+5. 连线与多拐点箭头：`{"op":"add_connector","x1":...,"y1":...,"x2":...,"y2":...,"style":"straight|elbow|curved|curved_block|block_arrow|solid_block_arrow|double_chevron","waypoints":[[x0,y0],[x1,y1],...],"corner_radius":6,"curve_offset":28,"color":"#334155","width":1.3,"dash":"none|5,3","start_marker":"none|arrow|dot|open_arrow|stealth|diamond|tbar","end_marker":"arrow|stealth|open_arrow|dot|none","z_offset":18}`
+   - 细学术连线用 `width: 1.0~1.4`（箭尖自动按线宽比例缩小更精致）；宽带弧形箭用 `style:"curved_block"` 配 `width: 6~10`；实心粗过渡箭用 `style:"solid_block_arrow"`。
 6. 可编程声明式科研数据图（可双击编辑参数与 CSV）：`{"op":"add_chart","chart_type":"...","x":...,"y":...,"w":...,"h":...,"title":"...","xlabel":"...","ylabel":"...","palette":"npg|ieee|science|viridis|okabe_ito|...","custom_colors":["#hex1","#hex2"],"csv_data":"col1,col2\\n...","borderless":false,"card_border":false,"transparent":false,"font_family":"Times New Roman|Arial|Noto Sans SC","font_size":10,"style_spec":{...},"z_offset":12}`
    - 内置专业图表类型含：`bar3d`（三维分组柱图）、`area3d_stacked`（三维挤出堆叠面积）、`dual_axis_line`（双 Y 轴多系列折线/阶梯图）、`line_gradient`（线性梯度填充折线+数值标签）、`bar_split`（阈值虚线分隔排名柱状图）、`area_layered`（前后叠层面积对比+标注箭头）、`grid_map`（城市/空间网格热力+路网底图+线路折线+单元格数值）、`field_panel`（地形 DEM/洋流流线/风场/波浪场+岸线+研究区框）、`step_timeseries`（高密脉冲/阶梯时序曲线）、`multi_series_custom`（通用组合线/散点/柱/阴影/参考线/标注），以及 `scatter|bar_err|line_band|box_jitter|violin|heatmap|radar|roc|hist_kde|waveform|pie|hbar|area|bubble|waterfall|funnel|sankey_flow|chord_ring` 等 130 种纯离线矢量图。
-7. 内置矢量标本与图标：`{"op":"add_specimen","query":"图标或标本关键词或ID","x":...,"y":...,"w":...,"h":...,"color":"","z_offset":20}`
+7. 内置矢量标本与图标（365 项全库）：`{"op":"add_specimen","query":"英文或中文关键词或ID（覆盖98专业标本+40 Bioicons+211 Lucide+16 CC0实拍）","x":...,"y":...,"w":...,"h":...,"color":"","z_offset":20}`
 8. 自定义可编辑矢量微插画/徽章/花括号/手绘轮廓：`{"op":"add_raw_svg","label":"名称","raw_viewbox":"0 0 100 100","svg_markup":"<path .../>","x":...,"y":...,"w":...,"h":...,"z_offset":20}`
-   - 严禁在 `add_raw_svg` 内嵌 `<image>` 粘贴参考原图；仅用于真正可拆改的纯矢量几何图形、曲线轮廓、括号、徽标、自定义符号与矢量插图组件。
+   - 严禁在 `add_raw_svg` 内嵌 `<image>` 粘贴参考原图；画徽章、奖牌、人物剪影、地球/生态图标等小插画时务必精致刻画完整轮廓、多色层次与细节比例，禁止用两三个粗糙几何圆/三角敷衍。
 9. 局部微调：`update_item`（按 `id` 更新任意属性）、`move`、`resize`、`edit_text`、`restyle`、`align_distribute`、`z_order`、`delete`、`clear_added`。"""
 
 
@@ -75,7 +76,7 @@ def build_canvas_ai_prompt(
             "  立刻用读图工具打开返回的 `comparePath`（左：目标参考图，右：SciFigureStudio 实渲图），逐块做像素级目视比对：\n"
             "  检查清单：① 构图与各区宽高比例是否 1:1 对齐；② 配色色相与明度是否一致；③ 字体气质、字号、加粗/斜体与换行是否精准；④ 文字有无重叠、溢出框外或压住线条；⑤ 所有箭头起止点、弧度、虚实与颜色是否吻合；⑥ 图表坐标轴、刻度、数值分布、图例和标注是否贴合原图；⑦ 细节图标/符号/公式/底纹是否齐全。\n"
             "步骤 4（高效迭代精修与收敛预算）：\n"
-            "  - 把步骤 3 发现的全部偏差整理成**一次性批量 ops** 提交修正，随后执行第 2 次 `render --compare` 并目视确认零重叠（`overlapCount=0`）、零越界（`oobCount=0`）且高度还原；\n"
+            "  - 把步骤 3 发现的全部偏差整理成**一次性批量 ops** 提交修正（重点核查 `render` 返回的 `overlapCount`、`textLineHitCount`、`textBorderHitCount` 与 `oobCount`，以及图表内部数据标签有无压住曲线或相互挤压，全部清零！），随后执行第 2 次 `render --compare` 并目视确认零重叠、零字压线、零字压框且高度还原；\n"
             "  - **严格收敛预算**：全流程控制在 **2 轮视觉自查精修以内**（最多调用 3 次 `render`），一旦达到高保真且零重叠零越界立刻停止微调、用 3~5 句简洁中文汇报完成情况与可编辑层数，严禁陷入无休止单像素循环导致超时。\n\n"
             f"{_CANVAS_OPS_CHEATSHEET}\n\n"
             "命令示例：\n"
