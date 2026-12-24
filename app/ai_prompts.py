@@ -10,7 +10,7 @@ from __future__ import annotations
 import pathlib
 from typing import Any, Dict, List
 
-PROMPT_VERSION = "v1.1"
+PROMPT_VERSION = "v1.2"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -68,12 +68,15 @@ def build_canvas_ai_prompt(
             f"步骤 2（画布初始化与分层构建）：先调用 inspect 了解画布状态，再把本次完整操作列表用 `write_to_file` 写入 `drafts/tmp_ops_{fig_id}.json` 并通过 `studio_tools.py apply --ops-file` 一次原子提交（避免命令行转义问题）。先用 `set_canvas` 匹配参考图宽高比，并按【底层底色/分区框 → 科研图表 `add_chart` → 节点形状 `add_shape` → 图标/矢量插图 `add_specimen`/`add_raw_svg` → 连线箭头 `add_connector` → 顶层文字 `add_text` 与公式 `add_formula`】顺序分层搭建。\n"
             "  - 严格模拟真人在软件内拼装：把每个独立方框、标题、标注、连线、子图表、独立小图标拆分成各自独立可点击编辑的画布元素（禁止把整张图或整个大区块打包成单一巨型 `add_raw_svg`）；`add_raw_svg` 仅用于单个局部小图标/徽章/花括号/手绘特殊轮廓等非标准几何装饰。\n"
             "  - 对定量数据图/统计图/三维图/场图/热力地图：优先使用软件内置 `add_chart` 的可编程声明式参数精确还原坐标轴、刻度、颜色、图例与数据趋势，切忌用几个粗糙矩形敷衍代替数据图。\n"
+            "  - 对嵌入框架内部的紧凑微图（`w < 240` 或 `h < 120`）：务必传 `card_border:false`，视原图情况传 `borderless:true`（纯缩略热图/柱图）或 `font_size:6.0~7.2` + 稀疏 `xticks`（最多 4~5 个），并严格保证 `y + h` 留足内边距绝不冲出父框。\n"
             "  - 对流程框架/架构图/卡片/概念图/手绘决策树：逐一还原每一个节点文字、子图微件、连接方向、特殊图形与排版对齐，确保文字绝不截断、绝不重叠、绝不压线。\n"
             f"步骤 3（软件内实景渲染与并排视觉自查——强制执行）：执行渲染与并排对比命令：\n"
             f"  python \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n"
             "  立刻用读图工具打开返回的 `comparePath`（左：目标参考图，右：SciFigureStudio 实渲图），逐块做像素级目视比对：\n"
             "  检查清单：① 构图与各区宽高比例是否 1:1 对齐；② 配色色相与明度是否一致；③ 字体气质、字号、加粗/斜体与换行是否精准；④ 文字有无重叠、溢出框外或压住线条；⑤ 所有箭头起止点、弧度、虚实与颜色是否吻合；⑥ 图表坐标轴、刻度、数值分布、图例和标注是否贴合原图；⑦ 细节图标/符号/公式/底纹是否齐全。\n"
-            "步骤 4（迭代精修直至高保真）：若发现任何视觉偏差、文字截断、重叠或细节缺失，立刻用 `apply`（`update_item`/`move`/`resize`/`edit_text`/补增元件）修正，然后再次运行 `render --compare` 并目视确认，至少完成 1 轮实质视觉精修直到高度还原，最后用简洁中文汇报完成情况与关键可编辑层数。\n\n"
+            "步骤 4（高效迭代精修与收敛预算）：\n"
+            "  - 把步骤 3 发现的全部偏差整理成**一次性批量 ops** 提交修正，随后执行第 2 次 `render --compare` 并目视确认零重叠（`overlapCount=0`）、零越界（`oobCount=0`）且高度还原；\n"
+            "  - **严格收敛预算**：全流程控制在 **2 轮视觉自查精修以内**（最多调用 3 次 `render`），一旦达到高保真且零重叠零越界立刻停止微调、用 3~5 句简洁中文汇报完成情况与可编辑层数，严禁陷入无休止单像素循环导致超时。\n\n"
             f"{_CANVAS_OPS_CHEATSHEET}\n\n"
             "命令示例：\n"
             f"  python \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"

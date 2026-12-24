@@ -58,9 +58,27 @@ def _apply_common_axes(ax: Any, title: str, xlabel: str, ylabel: str, spec: Dict
     if spec.get("ylim") and len(spec["ylim"]) == 2:
         ax.set_ylim(float(spec["ylim"][0]), float(spec["ylim"][1]))
     if spec.get("xticks"):
-        ax.set_xticks(spec["xticks"])
-    if spec.get("xticklabels"):
-        ax.set_xticklabels(spec["xticklabels"], rotation=float(spec.get("xtickRotation", 0)), ha=spec.get("xtickHa", "center"), fontsize=max(6.5, fs - 1.0), **kw_f)
+        xts = list(spec["xticks"])
+        if spec.get("xticklabels"):
+            xtls = list(spec["xticklabels"])
+        else:
+            xtls = [str(x) for x in xts]
+        rot = float(spec.get("xtickRotation", 0))
+        if len(xts) > 7 and rot < 25 and ax.figure.get_figwidth() < 2.8:
+            step = max(2, math.ceil(len(xts) / 5))
+            xts = xts[::step]
+            xtls = xtls[::step]
+        ax.set_xticks(xts)
+        if spec.get("xticklabels") or len(xts) != len(spec["xticks"]):
+            ax.set_xticklabels(xtls, rotation=rot, ha=spec.get("xtickHa", "center"), fontsize=max(5.5, fs - 1.0), **kw_f)
+    elif spec.get("xticklabels"):
+        ax.set_xticklabels(spec["xticklabels"], rotation=float(spec.get("xtickRotation", 0)), ha=spec.get("xtickHa", "center"), fontsize=max(5.5, fs - 1.0), **kw_f)
+    if opts.get("borderless"):
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+        return
     if spec.get("yticks"):
         ax.set_yticks(spec["yticks"])
     if spec.get("yticklabels"):
@@ -132,12 +150,12 @@ def _draw_bar3d(fig: Any, headers: List[str], rows: List[List[str]], colors: Lis
     if spec.get("zlim") and len(spec["zlim"]) == 2:
         ax.set_zlim(float(spec["zlim"][0]), float(spec["zlim"][1]))
     ax.view_init(elev=float(spec.get("elev", 24)), azim=float(spec.get("azim", -56)))
-    ax.xaxis.pane.fill = False
-    ax.yaxis.pane.fill = False
-    ax.zaxis.pane.fill = False
-    ax.xaxis.pane.set_edgecolor("#e2e8f0")
-    ax.yaxis.pane.set_edgecolor("#e2e8f0")
-    ax.zaxis.pane.set_edgecolor("#e2e8f0")
+    pane_col = spec.get("paneColor", "#f8fafc")
+    for axis_obj in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis_obj.pane.fill = bool(pane_col)
+        if pane_col:
+            axis_obj.pane.set_facecolor(pane_col)
+        axis_obj.pane.set_edgecolor("#e2e8f0")
     if opts.get("title") and not opts.get("borderless"):
         ax.set_title(opts["title"], fontsize=fs + 2.0, fontweight=spec.get("titleWeight", "normal"), pad=10, color="#1f2937")
 

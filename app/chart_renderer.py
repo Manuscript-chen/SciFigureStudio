@@ -720,9 +720,9 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
     title = str(spec.get("title") or "").strip()[:120]
     xlabel = str(spec.get("xlabel") or "").strip()[:64]
     ylabel = str(spec.get("ylabel") or "").strip()[:64]
-    width_px = max(140.0, min(1200.0, float(spec.get("width") or 300.0)))
-    height_px = max(110.0, min(900.0, float(spec.get("height") or 210.0)))
-    font_size = max(6.5, min(16.0, float(spec.get("fontSize") or 9.5)))
+    width_px = max(64.0, min(1200.0, float(spec.get("width") or 300.0)))
+    height_px = max(42.0, min(900.0, float(spec.get("height") or 210.0)))
+    font_size = max(5.5, min(16.0, float(spec.get("fontSize") or 9.5)))
     clean_spines, show_grid = bool(spec.get("cleanSpines", True)), bool(spec.get("showGrid", True))
     show_legend, show_sig, transparent = bool(spec.get("showLegend", True)), bool(spec.get("showSig", True)), bool(spec.get("transparent", False))
     try:
@@ -800,7 +800,14 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
                         )
                         if chart_type == "bubble" and eff_title:
                             ax.set_title(eff_title, fontsize=font_size + 1.4, fontweight="bold", color="#111827", pad=22)
-                    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.08, top=0.96) if opts["borderless"] else fig.tight_layout(pad=0.65)
+                    if opts["borderless"]:
+                        ax.set_xticks([])
+                        ax.set_yticks([])
+                        for sp in ax.spines.values():
+                            sp.set_visible(False)
+                        fig.subplots_adjust(left=0.02, right=0.98, bottom=0.03, top=0.97)
+                    else:
+                        fig.tight_layout(pad=0.65)
                 buf = io.BytesIO()
                 fig.savefig(buf, format="svg", transparent=transparent)
                 raw = buf.getvalue().decode("utf-8")
