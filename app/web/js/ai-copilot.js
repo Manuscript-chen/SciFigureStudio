@@ -1,30 +1,49 @@
 /* Dedicated Push-Aside Split & Wide AI Co-Working Workspace with Local Persistent Multi-Session History */
 
 import {
-  APP, apiGet, apiPost, escAttr, flushSyncScene, getCurFig, getScene,
-  humanError, pushHistory, showToast,
+  APP, apiGet, apiPost, escAttr, findItem, flushSyncScene, getCurFig, getScene,
+  humanError, pushHistory, showToast, updateHistoryButtons,
 } from "/js/state.js";
 import { applyAiConfigSnapshot, getActiveStyleProfile, updateBoundSessionId } from "/js/ai-config-ui.js";
-import { getRemoteHost, isOfflineApp, renderSvgToPngBlobOffline } from "/js/offline-runtime.js";
-import { serializeCleanSvg } from "/js/svg-render.js";
+import { getRemoteCookie, getRemoteHost, isOfflineApp } from "/js/offline-runtime.js";
+import { renderAiSplitPropertyDock } from "/js/studio-collab-ui.js";
+import { renderCanvas, serializeCleanSvg } from "/js/svg-render.js";
+export { dlBlob, doExportFastPng, doExportPublication, doExportSvg } from "/js/export-flow.js";
 
 const CHAT_STORE_PREFIX = "sfs_ai_sessions_v4:";
 
 let _bootApp = async () => {};
 let _onFitViewport = () => {};
+let _renderSidebar = () => {};
 let _sseSource = null;
 let _aiTimer = null;
 let _aiStartMs = 0;
 let _wideThumbUrl = "";
-let _streamState = null; // { runId, modelLabel, stage, text }
+let _streamState = null; // { runId, figId, modelLabel, stage, text }
 let _onCropRegion = () => {};
 let _onSearchSimilar = () => {};
 
 export function registerCopilotCallbacks(cbs) {
   if (cbs.bootApp) _bootApp = cbs.bootApp;
   if (cbs.onFitViewport) _onFitViewport = cbs.onFitViewport;
+  if (cbs.renderSidebar) _renderSidebar = cbs.renderSidebar;
   if (cbs.onCropRegion) _onCropRegion = cbs.onCropRegion;
   if (cbs.onSearchSimilar) _onSearchSimilar = cbs.onSearchSimilar;
+}
+
+function applyLiveRemoteScene(figId, nextScene) {
+  if (!figId || !nextScene) return;
+  APP.scenes[figId] = nextScene;
+  if (figId === APP.figId) {
+    const fig = getCurFig();
+    if (fig && Array.isArray(APP.selectedIds)) {
+      APP.selectedIds = APP.selectedIds.filter((id) => Boolean(findItem(id, fig)));
+    }
+    renderCanvas();
+    _renderSidebar();
+    renderAiDrawerMeta();
+    updateHistoryButtons();
+  }
 }
 
 function storeKey(figId = APP.figId) {
@@ -89,10 +108,11 @@ export function toggleAiDrawer(force) {
   if (APP.aiDrawerOpen) {
     renderAiChatFeed();
     renderAiDrawerMeta();
+    renderAiSplitPropertyDock();
     document.getElementById("aiPromptInput")?.focus();
     if (APP.figId) apiGet(`/api/ai/config?fig=${encodeURIComponent(APP.figId)}&warmup=1`).catch((err) => { void err; });
   }
-  requestAnimationFrame(() => _onFitViewport());
+  if (!APP.userZoomed) requestAnimationFrame(() => _onFitViewport());
 }
 
 export function openAiChatWithPrompt(presetText) {
@@ -122,16 +142,17 @@ export function toggleAiChatWide(force) {
   else requestAnimationFrame(() => _onFitViewport());
 }
 
-function appendChatMsg(role, text, meta = {}) {
-  const store = loadStore();
+function appendChatMsg(role, text, meta = {}, targetFigId = APP.figId) {
+  const fid = targetFigId || APP.figId;
+  const store = loadStore(fid);
   const sess = getActiveSession(store);
   sess.msgs.push({ id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role, text, ...meta });
   if (sess.msgs.length > 50) sess.msgs.shift();
   if (role === "user" && sess.title.startsWith("会话 ") && text.trim()) {
     sess.title = text.trim().slice(0, 10);
   }
-  saveStore(store);
-  renderAiChatFeed();
+  saveStore(store, fid);
+  if (fid === APP.figId) renderAiChatFeed();
 }
 
 export function createNewLocalAiSession() {
@@ -223,7 +244,9 @@ export function renderAiChatFeed() {
     }
     const bullets = Array.isArray(m.bullets) && m.bullets.length
       ? `<ul class="chat-bullets">${m.bullets.map((x) => `<li>${escAttr(x)}</li>`).join("")}</ul>` : "";
-    const rb = m.canRollback ? `<div class="chat-msg-acts"><button type="button" class="btn-sm btn-xs" data-chat-rb="1">撤回此轮改动</button></div>` : "";
+    const rb = m.canRollback
+      ? `<div class="chat-msg-acts"><button type="button" class="btn-sm btn-xs" data-chat-rb="${escAttr(m.runId || "1")}" data-rb-ver="${Number(m.sceneVer || 0)}">撤回此轮改动</button></div>`
+      : "";
     const metaTag = [m.modelLabel, m.durationSec ? `${m.durationSec}s` : ""].filter(Boolean).join(" · ");
     return `<div class="chat-msg is-ai ${m.isErr ? "is-err" : ""}">
       <div class="chat-bubble">
@@ -238,9 +261,19 @@ export function renderAiChatFeed() {
   }).join("") + streamHtml;
   host.querySelectorAll("[data-chat-rb]").forEach((b) => {
     b.onclick = async () => {
-      const r = await apiPost("/api/ops", { figId: APP.figId, actor: "human", note: "撤回 AI 改动", ops: [{ op: "rollback" }] });
-      if (r.ok) { await _bootApp(); appendChatMsg("ai", "已撤回上一轮 AI 画布改动。", { title: "已撤回" }); }
-      else showToast("没有可撤回的 AI 改动");
+      const rbRunId = b.dataset.chatRb && b.dataset.chatRb !== "1" ? b.dataset.chatRb : "";
+      const rbVer = Number(b.dataset.rbVer || 0);
+      const curVer = Number(getScene(APP.figId)?.version || 1);
+      if (rbVer > 0 && curVer > rbVer + 1) {
+        if (!window.confirm("此轮 AI 之后画布又有新的修改，确认恢复到该轮 AI 之前的完整状态吗？（恢复后仍可按 Ctrl+Z 撤销）")) return;
+      }
+      pushHistory(false);
+      const r = await apiPost("/api/ops", { figId: APP.figId, actor: "human", note: "撤回整轮 AI 改动", ops: [{ op: "rollback", run_id: rbRunId }] });
+      if (r.ok) {
+        const boot = await apiGet("/api/bootstrap");
+        if (boot.ok && boot.scenes?.[APP.figId]) applyLiveRemoteScene(APP.figId, boot.scenes[APP.figId]);
+        appendChatMsg("ai", "已整轮撤回该次 AI 画布改动（如需恢复可按 Ctrl+Z）。", { title: "已撤回" });
+      } else showToast("没有可撤回的 AI 改动");
     };
   });
   host.scrollTop = host.scrollHeight;
@@ -284,6 +317,7 @@ export function renderAiDrawerMeta() {
   if (memEl) memEl.textContent = `${memCount} 条`;
   if (APP.aiDrawerOpen) {
     renderAiChatFeed();
+    renderAiSplitPropertyDock();
     if (document.getElementById("aiDrawer")?.classList.contains("is-wide")) refreshWideFigureThumb();
   }
 }
@@ -375,8 +409,8 @@ export async function runInAppAi() {
 }
 
 export async function cancelInAppAi() {
-  const r = await apiPost("/api/ai/cancel", {});
-  if (r.ok) showToast("正在停止本次 AI 操作...");
+  const r = await apiPost("/api/ai/cancel", { figId: APP.figId, runId: _streamState?.runId || "" });
+  if (r.ok) showToast("正在停止当前画布的 AI 操作...");
 }
 
 export function connectLiveEvents() {
@@ -386,18 +420,27 @@ export function connectLiveEvents() {
     if (live) { live.textContent = "离线模式"; live.classList.remove("is-hidden"); }
     return;
   }
-  _sseSource = new EventSource(`${getRemoteHost()}/api/events`);
+  const host = getRemoteHost();
+  const rawCk = getRemoteCookie();
+  const sidMatch = rawCk.match(/sfs_pair=([^;\s]+)/);
+  const sseQs = (host && sidMatch) ? `?pair_session=${encodeURIComponent(sidMatch[1])}` : "";
+  _sseSource = new EventSource(`${host}/api/events${sseQs}`);
   const live = document.getElementById("sbLiveStatus");
   _sseSource.onopen = () => { if (live) live.classList.add("is-hidden"); };
   _sseSource.onerror = () => { if (live) { live.textContent = "连接中断"; live.classList.remove("is-hidden"); } };
+  _sseSource.addEventListener("project_changed", () => {
+    _bootApp();
+  });
   _sseSource.addEventListener("scene_update", (ev) => {
     try {
       const d = JSON.parse(ev.data);
-      if (d.actor === "ai" && d.figId === APP.figId && d.scene) {
-        pushHistory(true);
-        APP.scenes[d.figId] = d.scene;
-        _bootApp();
-        showToast(`AI 已更新：${d.note || "画布修改"}`);
+      if (!d.scene || !d.figId) return;
+      if (d.actor === "ai") {
+        if (d.figId === APP.figId) pushHistory(true);
+        applyLiveRemoteScene(d.figId, d.scene);
+        if (d.figId === APP.figId) showToast(`AI 已更新：${d.note || "画布修改"}`);
+      } else if (d.actor === "human" && d.senderId && d.senderId !== APP.clientId) {
+        applyLiveRemoteScene(d.figId, d.scene);
       }
     } catch (err) { void err; }
   });
@@ -405,10 +448,12 @@ export function connectLiveEvents() {
     try {
       const d = JSON.parse(ev.data);
       if (d.sessionId) updateBoundSessionId(d.figId, d.sessionId);
+      if (d.figId && d.figId !== APP.figId) return;
       setAiBusyUi(Boolean(d.running), d.stage || "");
       if (d.running) {
         _streamState = {
           runId: d.runId || _streamState?.runId || "",
+          figId: d.figId || APP.figId,
           modelLabel: d.modelLabel || _streamState?.modelLabel || "",
           stage: d.stage || _streamState?.stage || "正在处理...",
           text: _streamState?.text || "",
@@ -420,10 +465,12 @@ export function connectLiveEvents() {
   _sseSource.addEventListener("ai_stream", (ev) => {
     try {
       const d = JSON.parse(ev.data);
+      if (d.figId && d.figId !== APP.figId) return;
       const prevTxt = _streamState?.text || "";
       const nextTxt = d.fullText || (d.delta ? prevTxt + d.delta : prevTxt);
       _streamState = {
         runId: d.runId || _streamState?.runId || "",
+        figId: d.figId || APP.figId,
         modelLabel: d.modelLabel || _streamState?.modelLabel || "",
         stage: "正在回复...",
         text: nextTxt,
@@ -434,9 +481,12 @@ export function connectLiveEvents() {
   _sseSource.addEventListener("ai_done", (ev) => {
     try {
       const d = JSON.parse(ev.data);
-      if (d.sessionId) updateBoundSessionId(d.figId, d.sessionId);
-      _streamState = null;
-      setAiBusyUi(false);
+      const targetFig = d.figId || APP.figId;
+      if (d.sessionId) updateBoundSessionId(targetFig, d.sessionId);
+      if (targetFig === APP.figId) {
+        _streamState = null;
+        setAiBusyUi(false);
+      }
       const reply = (d.reply || "").trim() || (d.ok ? "已完成画布修改。" : "本次修改未完成。");
       appendChatMsg("ai", reply, {
         title: d.cancelled ? "已停止" : (d.ok ? "AI 回复" : "执行遇到问题"),
@@ -444,82 +494,15 @@ export function connectLiveEvents() {
         durationSec: d.durationSec || 0,
         isErr: !d.ok && !d.cancelled,
         canRollback: Boolean(d.ok),
-      });
-      if (d.ok) _bootApp();
+        runId: d.runId || "",
+        sceneVer: Number(getScene(targetFig)?.version || 1),
+      }, targetFig);
     } catch (err) { void err; }
   });
 }
 
 export function disconnectLiveEvents() {
   if (_sseSource) { _sseSource.close(); _sseSource = null; }
-}
-
-export function dlBlob(blob, filename) {
-  if (window.SciFigureAndroid && typeof window.SciFigureAndroid.saveFileBase64 === "function") {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const dataUrl = String(reader.result || "");
-      const b64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : "";
-      const saved = window.SciFigureAndroid.saveFileBase64(filename, blob.type || "application/octet-stream", b64);
-      if (saved) showToast(`已保存到手机下载目录：${saved}`);
-    };
-    reader.readAsDataURL(blob);
-    return;
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = filename; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
-export async function doExportFastPng() {
-  showToast("正在本地渲染高清 PNG...");
-  if (isOfflineApp() && !getRemoteHost()) {
-    try {
-      const blob = await renderSvgToPngBlobOffline(serializeCleanSvg(), 3);
-      if (!blob) { showToast("PNG 渲染失败"); return; }
-      dlBlob(blob, `${getCurFig()?.name || "fig"}_hd.png`);
-      showToast("高清 PNG 已生成");
-    } catch (err) {
-      void err;
-      showToast("离线 PNG 渲染失败");
-    }
-    return;
-  }
-  try {
-    const resp = await fetch(`${getRemoteHost()}/api/export/fast_png`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ svg: serializeCleanSvg(), scale: 3.0 }),
-    });
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      showToast(humanError(err, "PNG 导出失败")); return;
-    }
-    const blob = await resp.blob();
-    dlBlob(blob, `${getCurFig()?.name || "fig"}_hd.png`);
-    showToast("高清 PNG 已保存");
-  } catch (err) {
-    void err;
-    showToast("PNG 导出连接中断");
-  }
-}
-
-export async function doExportPublication(mode) {
-  await flushSyncScene(false);
-  showToast(mode === "pptx" ? "正在生成原生可拆改 PPTX..." : "正在渲染 600 DPI 彩稿与灰稿...");
-  const r = await apiPost(mode === "pptx" ? "/api/export/pptx" : "/api/export/png", { figId: APP.figId, svg: serializeCleanSvg() });
-  if (!r.ok) { showToast(humanError(r, "导出失败")); return; }
-  APP.lastExportDir = r.pptxPath || r.pngPath || r.svgPath || r.outDir || "";
-  APP.lastLessons = (r.trace && r.trace.lessons) || [];
-  const lines = [];
-  if (r.pngPath) lines.push(`600 DPI 彩稿：${r.pngPath}`);
-  if (r.grayPath) lines.push(`600 DPI 灰度稿：${r.grayPath}`);
-  if (r.pptxPath) lines.push(`原生可拆改 PPTX：${r.pptxPath}（校验错误：${(r.auditErrors || []).length}）`);
-  if (r.svgPath) lines.push(`矢量 SVG：${r.svgPath}`);
-  const summaryHtml = lines.length ? lines.map(escAttr).join("<br/>") : escAttr(APP.lastExportDir);
-  openLearningReviewModal(mode === "pptx" ? "原生 PPTX 导出完成" : "600 DPI 出版稿导出完成",
-    `<div class="export-result-box"><strong>已写入工程输出目录：</strong><br/>${summaryHtml}</div>`);
 }
 
 export function isReviewModalOpen() {
@@ -537,7 +520,10 @@ export function openLearningReviewModal(title, exportBannerHtml) {
   const m = document.getElementById("reviewModal");
   if (!m) return;
   document.getElementById("reviewTitle").textContent = title;
-  document.getElementById("btnOpenExportDir")?.classList.toggle("is-hidden", !APP.lastExportDir);
+  document.getElementById("btnOpenExportDir")?.classList.toggle("is-hidden", !exportBannerHtml || !APP.lastExportDir);
+  document.getElementById("btnSaveLearn")?.classList.remove("is-hidden");
+  const skipBtn = document.getElementById("btnSkipLearn");
+  if (skipBtn) skipBtn.textContent = "关闭";
   const lessons = APP.lastLessons || [];
   const listHtml = lessons.length
     ? lessons.map((ls, idx) => `
@@ -547,8 +533,8 @@ export function openLearningReviewModal(title, exportBannerHtml) {
         <div class="seg">
           <button type="button" data-tier="skip">忽略</button>
           <button type="button" class="active" data-tier="project">仅本项目</button>
-          <button type="button" data-tier="user_pref">个人默认</button>
-          <button type="button" data-tier="skill_proposal">写入 Skill</button>
+          <button type="button" data-tier="user_pref">我的默认习惯</button>
+          <button type="button" data-tier="skill_proposal">推荐给所有项目</button>
         </div>
       </div>`).join("")
     : `<div class="sec-sub">本次暂无新的可复用排版偏好。</div>`;

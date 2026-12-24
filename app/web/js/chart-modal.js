@@ -256,11 +256,14 @@ export function insertAutoSubfigBadge() {
   const existing = (sc.addedItems || []).filter((x) => x.shapeType === "subfig_badge").length;
   const letter = String.fromCharCode(97 + (existing % 26));
   const id = `add_sub_${Date.now().toString(36).slice(-5)}`;
+  // Anchor next to the selected panel's top-left corner when possible, otherwise the nearest free spot to the canvas top-left
+  const selB = APP.selectedIds.length ? APP.bboxMap[APP.selectedIds[0]] : null;
+  const slot = findOpenCanvasSlot(34, 24, fig, { near: selB ? { x: selB.x - 6, y: selB.y - 30 } : { x: 18, y: 14 } });
   pushHistory();
   sc.addedItems.push({
     id, isAdded: true, addType: "shape", kind: "module", shapeType: "subfig_badge",
     label: `子图标号 (${letter})`, subfigLabel: `(${letter})`,
-    x: 24 + existing * 42, y: 20, w: 34, h: 24,
+    x: slot.x, y: slot.y, w: 34, h: 24,
     fillHex: "#1e56c5", fillOpacity: 0.9, strokeHex: "#1e56c5", strokeWidth: 1.5, rx: 4,
   });
   APP.selectedIds = [id];

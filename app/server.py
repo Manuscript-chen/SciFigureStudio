@@ -4,9 +4,9 @@ for SciFigureStudio (科研配图人机协同工作台).
 
 Security defaults:
 - Binds 127.0.0.1 by default (use --lan only when explicitly pairing a phone on local Wi-Fi).
-- Validates Host and Origin headers on every request.
-- Permanently locks local AI execution, folder picker, directory opening, and shutdown to loopback.
-- Returns standardized ERR_* codes and structured JSON on /api/health.
+- Validates Host and Origin headers on every request + enforces strict Content-Security-Policy.
+- Default-deny LAN pairing guard: all non-loopback /api/* reads/writes require a verified pair session.
+- Permanently locks local OS folder pickers, directory opening, MCP registration, and shutdown to loopback.
 """
 from __future__ import annotations
 
@@ -22,9 +22,7 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional
 
@@ -43,8 +41,9 @@ from chart_recommender import generate_reproducible_python, import_tabular_file,
 from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
 from mobile_pairing import LanBridgeServer, MobilePairingManager, detect_lan_ip, render_qr_terminal
-from publisher import export_fast_png_bytes, export_native_pptx, export_publication_png
+from publisher import export_fast_png_bytes, export_native_pptx, export_publication_pdf, export_publication_png, save_quick_export
 from scene_engine import SceneStore
+from server_helpers import EventHub, launch_desktop_window, open_local_folder, pick_project_directory, replace_stale_server
 from storage_guard import (
     APP_VERSION,
     SAFE_ASSET_NAME_RE,
@@ -56,44 +55,20 @@ from storage_guard import (
     validate_safe_path,
 )
 from templates_store import TemplatesStore
-from workspace_defaults import find_local_agy_bin, resolve_default_project, resolve_profile_dir
+from workspace_defaults import find_local_agy_bin, resolve_default_project
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
 LOGGER = logging.getLogger("scifigure.server")
 
-STRICT_LOOPBACK_PATHS = {"/api/project/pick", "/api/project/open", "/api/open-folder", "/api/shutdown", "/api/mobile/pairing", "/api/mobile/revoke", "/api/mobile/lan", "/api/ai/mcp-register"}
-PAIRED_AI_PATHS = {"/api/ai/run", "/api/ai/cancel", "/api/ai/config", "/api/ai/preview", "/api/ai/quick", "/api/ai/attach-ref", "/api/ai/search", "/api/ai/prototypes", "/api/ai/ref-image", "/api/ai/status", "/api/render"}
-
-
-class EventHub:
-    """Thread-safe SSE pub/sub hub pushing live AI & human canvas updates to open windows."""
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._clients: List[queue.Queue] = []
-
-    def subscribe(self) -> queue.Queue:
-        q: queue.Queue = queue.Queue(maxsize=64)
-        with self._lock:
-            self._clients.append(q)
-        return q
-
-    def unsubscribe(self, q: queue.Queue) -> None:
-        with self._lock:
-            if q in self._clients:
-                self._clients.remove(q)
-
-    def broadcast(self, event: str, data: Dict[str, Any]) -> None:
-        msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
-        with self._lock:
-            dead = []
-            for q in self._clients:
-                try:
-                    q.put_nowait(msg)
-                except queue.Full:
-                    dead.append(q)
-            for q in dead:
-                self._clients.remove(q)
+STRICT_LOOPBACK_PATHS = {
+    "/api/project/pick", "/api/project/open", "/api/open-folder", "/api/shutdown",
+    "/api/mobile/pairing", "/api/mobile/revoke", "/api/mobile/lan", "/api/ai/mcp-register",
+}
+PUBLIC_UNPAIRED_API_PATHS = {"/api/health", "/api/mobile/claim"}
+HTML_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; connect-src 'self' http: https:; object-src 'none'; base-uri 'self'"
+)
 
 
 class AppRuntime:
@@ -108,8 +83,7 @@ class AppRuntime:
         self.lan_bridge = LanBridgeServer()
         self.ai_lock = threading.Lock()
         self.ai_running = False
-        self.ai_cancelled = False
-        self._ai_procs: Dict[str, subprocess.Popen] = {}
+        self._ai_procs: Dict[str, Optional[str]] = {}
         self.refs = ReferenceRegistry()
         self.jobs = AIJobTracker()
         self.httpd: Optional[ThreadingHTTPServer] = None
@@ -120,7 +94,7 @@ class AppRuntime:
     def switch_project(self, new_dir: pathlib.Path) -> Dict[str, Any]:
         self.store = SceneStore(new_dir)
         self.active_fig_id = self.store.payload["figures"][0]["id"]
-        self.hub.broadcast("project_changed", {"projectDir": str(self.store.project_dir)})
+        self.hub.broadcast("project_changed", {"projectDir": str(self.store.project_dir), "activeFigId": self.active_fig_id})
         return self.bootstrap_data()
 
     def health_data(self) -> Dict[str, Any]:
@@ -171,30 +145,34 @@ class AppRuntime:
                 self.lan_mode = True
                 return {"ok": True, "lanMode": True, "dynamicLan": True, **self.pairing.info(url_l)}
             return {"ok": True, "lanMode": True, "dynamicLan": self.lan_bridge.active, **self.pairing.info(self._lan_url())}
-        self.lan_bridge.disable(); self.pairing.rotate(clear_sessions=True); self.lan_mode = False
+        self.lan_bridge.disable()
+        self.pairing.rotate(clear_sessions=True)
+        self.lan_mode = False
         return {"ok": True, "lanMode": False, "dynamicLan": False, **self.pairing.info("")}
 
     def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", is_followup: bool = False, style_profile: str = "auto", blind_create: bool = False) -> Dict[str, Any]:
         eff_ref = ref_image_path or self.refs.get_ref(fig_id)
         return {"ok": True, **self.store.build_ai_prompt(fig_id, instruction, selected_ids, f"http://127.0.0.1:{self.port}", ref_image_path=eff_ref, is_followup=is_followup, style_profile=style_profile, blind_create=blind_create)}
 
-    def cancel_in_app_ai(self, fig_id: str = "") -> Dict[str, Any]:
-        with self.ai_lock:
-            self.ai_cancelled = True
+    def cancel_in_app_ai(self, fig_id: str = "", run_id: str = "") -> Dict[str, Any]:
+        self.jobs.mark_cancelled(fig_id=fig_id, run_id=run_id)
         stopped = self.agy_pool.cancel(fig_id)
         if stopped:
-            self.hub.broadcast("ai_status", {"running": False, "stage": "已停止本次 AI 操作"})
+            self.hub.broadcast("ai_status", {"running": False, "figId": fig_id, "runId": run_id, "stage": "已停止本次 AI 操作"})
         return {"ok": True, "cancelled": stopped}
 
     def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False, model: str = "", effort: str = "", client_bboxes: Optional[Dict[str, Any]] = None, client_overlaps: Optional[List[Any]] = None, style_profile: str = "auto", blind_create: bool = False) -> Dict[str, Any]:
         t_fast = time.monotonic()
+        run_id_pre = f"run_{os.urandom(4).hex()}"
+        self.store.create_turn_checkpoint(fig_id, run_id_pre, f"AI: {instruction[:24]}")
         fast = None if blind_create else try_instant_local_command(self.store, fig_id, instruction, selected_ids, ref_image_path=(ref_image_path or self.refs.get_ref(fig_id)), client_bboxes=client_bboxes, client_overlaps=client_overlaps)
         if fast is not None:
             run_id = self.jobs.start(fig_id, instruction, "")
+            self.store.create_turn_checkpoint(fig_id, run_id, f"AI: {instruction[:24]}")
             dur = round(max(0.01, time.monotonic() - t_fast), 2)
             self.jobs.finish(run_id, ok=bool(fast.get("ok")), cancelled=False, reply=str(fast.get("reply") or ""), exit_code=0)
             if fast.get("ok") and int(fast.get("changed") or 0) > 0:
-                self.hub.broadcast("scene_update", {"figId": fig_id, "actor": "ai", "note": fast.get("note", "极速修改"), "scene": self.store.get_scene(fig_id)})
+                self.hub.broadcast("scene_update", {"figId": fig_id, "actor": "ai", "runId": run_id, "note": fast.get("note", "极速修改"), "scene": self.store.get_scene(fig_id)})
             self.hub.broadcast("ai_done", {"ok": bool(fast.get("ok")), "cancelled": False, "runId": run_id, "figId": fig_id, "modelLabel": "本地极速引擎", "durationSec": dur, "reply": str(fast.get("reply") or "已完成。"), "exitCode": 0})
             return {"ok": True, "started": True, "instant": True, "runId": run_id, "figId": fig_id, "modelLabel": "本地极速引擎"}
 
@@ -210,16 +188,16 @@ class AppRuntime:
         with self.ai_lock:
             if fig_id in self._ai_procs or len(self._ai_procs) >= 4:
                 return {"ok": False, "code": "ERR_AI_BUSY", "error": "An AI task is already running on this figure."}
-            self._ai_procs[fig_id] = None  # type: ignore[assignment]
+            run_id = self.jobs.start(fig_id, instruction, eff_ref)
+            self._ai_procs[fig_id] = run_id
             self.ai_running = True
-            self.ai_cancelled = False
             if reset_session:
                 self.agy_cfg.clear_session(self.store.project_dir, fig_id)
                 self.agy_pool.cancel(fig_id)
 
+        self.store.create_turn_checkpoint(fig_id, run_id, f"AI: {instruction[:24]}")
         warm_worker, used_model, used_effort, is_followup = self.agy_pool.acquire(self.store.project_dir, fig_id, model_override=model, effort_override=effort)
         ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref, is_followup=(is_followup and not eff_ref and not blind_create), style_profile=style_profile, blind_create=blind_create)
-        run_id = self.jobs.start(fig_id, instruction, eff_ref)
         model_lbl = format_model_label(self.agy_cfg, used_model, used_effort)
 
         def worker() -> None:
@@ -251,20 +229,18 @@ class AppRuntime:
                     cur_cid = final_cid
                     self.agy_cfg.set_session(self.store.project_dir, fig_id, final_cid)
                 dur = round(time.monotonic() - t0, 1)
-                was_cancelled = self.ai_cancelled
+                was_cancelled = self.jobs.is_cancelled(run_id)
                 reply = "已按你的要求停止本次 AI 修改。" if was_cancelled else (reply_t or ("已完成画布修改。" if ok_t else "本次未收到回复，请重试。"))
                 self.jobs.finish(run_id, ok=(ok_t and not was_cancelled), cancelled=was_cancelled, reply=reply[:2400], exit_code=rc)
                 self.hub.broadcast("ai_done", {"ok": ok_t and not was_cancelled, "cancelled": was_cancelled, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "model": used_model, "modelLabel": model_lbl, "effort": used_effort, "durationSec": dur, "reply": reply[:2000], "exitCode": rc})
             except OSError as exc:
                 LOGGER.error("AI worker error: %s", exc)
                 self.jobs.finish(run_id, ok=False, cancelled=False, reply=str(exc), exit_code=-1)
-                self.hub.broadcast("ai_done", {"ok": False, "cancelled": False, "runId": run_id, "modelLabel": model_lbl, "code": "ERR_AI_UNAVAILABLE", "reply": str(exc), "exitCode": -1})
+                self.hub.broadcast("ai_done", {"ok": False, "cancelled": False, "runId": run_id, "figId": fig_id, "modelLabel": model_lbl, "code": "ERR_AI_UNAVAILABLE", "reply": str(exc), "exitCode": -1})
             finally:
                 with self.ai_lock:
                     self._ai_procs.pop(fig_id, None)
                     self.ai_running = bool(self._ai_procs)
-                    if not self.ai_running:
-                        self.ai_cancelled = False
                 self.hub.broadcast("ai_status", {"running": self.ai_running, "runId": run_id, "figId": fig_id, "stage": ""})
 
         threading.Thread(target=worker, daemon=True).start()
@@ -273,13 +249,19 @@ class AppRuntime:
 
 def make_handler(rt: AppRuntime):
     class Handler(BaseHTTPRequestHandler):
+        def _paired_cors(self) -> Dict[str, str]:
+            origin = self.headers.get("Origin", "").strip()
+            if rt.lan_mode and origin in ("null", "file://") and self._has_valid_pair_session():
+                return {"Access-Control-Allow-Origin": "null", "Access-Control-Allow-Headers": "Content-Type, X-Pair-Session"}
+            return {}
+
         def _send_json(self, obj: Any, status: int = 200, extra_headers: Optional[Dict[str, str]] = None) -> None:
             data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
-            for hk, hv in (extra_headers or {}).items():
+            for hk, hv in {**self._paired_cors(), **(extra_headers or {})}.items():
                 self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(data)
@@ -288,6 +270,10 @@ def make_handler(rt: AppRuntime):
             hdr_tok = self.headers.get("X-Pair-Session", "").strip()
             if hdr_tok:
                 return hdr_tok
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            q_tok = (qs.get("pair_session") or [""])[0].strip()
+            if q_tok:
+                return q_tok
             raw_cookie = self.headers.get("Cookie", "")
             if not raw_cookie:
                 return ""
@@ -336,17 +322,15 @@ def make_handler(rt: AppRuntime):
                 return self._reject({"ok": False, "code": "ERR_INVALID_HOST", "error": "Invalid Host header."}, is_post)
             if is_post:
                 origin = self.headers.get("Origin", "")
-                if not is_valid_origin_header(origin, host, rt.lan_mode):
+                if origin in ("null", "file://") and self._has_valid_pair_session():
+                    pass
+                elif not is_valid_origin_header(origin, host, rt.lan_mode):
                     return self._reject({"ok": False, "code": "ERR_INVALID_ORIGIN", "error": "Cross-origin POST blocked."}, is_post)
-            if path in STRICT_LOOPBACK_PATHS and not self._is_true_loopback():
-                return self._reject({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "Endpoint restricted to loopback client."}, is_post)
-            if path in PAIRED_AI_PATHS and not self._is_true_loopback():
-                if not rt.lan_mode:
+            if not self._is_true_loopback():
+                if path in STRICT_LOOPBACK_PATHS or not rt.lan_mode:
                     return self._reject({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "Endpoint restricted to loopback client."}, is_post)
-                if not self._has_valid_pair_session():
-                    return self._reject({"ok": False, "code": "ERR_PAIR_REQUIRED", "error": "Mobile pairing required for AI access."}, is_post)
-            if path == "/api/mobile/claim" and not rt.lan_mode and not self._is_true_loopback():
-                return self._reject({"ok": False, "code": "ERR_NON_LOOPBACK", "error": "LAN pairing mode is not enabled."}, is_post)
+                if path.startswith("/api/") and path not in PUBLIC_UNPAIRED_API_PATHS and not self._has_valid_pair_session():
+                    return self._reject({"ok": False, "code": "ERR_PAIR_REQUIRED", "error": "Mobile pairing required."}, is_post)
             return True
 
         def _read_json(self) -> Optional[Dict[str, Any]]:
@@ -380,6 +364,13 @@ def make_handler(rt: AppRuntime):
             self.end_headers()
             self.wfile.write(data)
 
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            for hk, hv in self._paired_cors().items():
+                self.send_header(hk, hv)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.end_headers()
+
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
@@ -390,24 +381,17 @@ def make_handler(rt: AppRuntime):
             if path in ("/", "/index.html"):
                 if rt.lan_mode and "pair" in qs:
                     tok = (qs.get("pair") or [""])[0]
-                    ok_p, _, sid = rt.pairing.claim(
-                        token=tok,
-                        client_ip=self.client_address[0],
-                        user_agent=self.headers.get("User-Agent", ""),
-                    )
+                    ok_p, _, sid = rt.pairing.claim(token=tok, client_ip=self.client_address[0], user_agent=self.headers.get("User-Agent", ""))
                     self.send_response(302)
                     if ok_p:
-                        self.send_header(
-                            "Set-Cookie",
-                            f"{MobilePairingManager.COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax",
-                        )
+                        self.send_header("Set-Cookie", f"{MobilePairingManager.COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax")
                         self.send_header("Location", "/?paired=1")
                     else:
                         self.send_header("Location", "/?pair_err=1")
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     return
-                return self._serve_file(WEB_DIR / "index.html", "text/html; charset=utf-8")
+                return self._serve_file(WEB_DIR / "index.html", "text/html; charset=utf-8", {"Content-Security-Policy": HTML_CSP})
             if path == "/styles.css":
                 return self._serve_file(WEB_DIR / "styles.css", "text/css; charset=utf-8")
             if path.startswith("/css/"):
@@ -438,20 +422,17 @@ def make_handler(rt: AppRuntime):
             if path == "/api/health":
                 return self._send_json(rt.health_data())
             if path == "/api/bootstrap":
-                return self._send_json(
-                    rt.bootstrap_data(
-                        is_loopback=self._is_true_loopback(),
-                        is_paired=self._has_valid_pair_session(),
-                    )
-                )
+                return self._send_json(rt.bootstrap_data(is_loopback=self._is_true_loopback(), is_paired=self._has_valid_pair_session()))
             if path == "/api/mobile/pairing":
                 lan_url = rt._lan_url() if rt.lan_mode else ""
                 return self._send_json({"ok": True, "lanMode": rt.lan_mode, "dynamicLan": rt.lan_bridge.active, **rt.pairing.info(lan_url)})
-
             if path == "/api/templates":
                 return self._send_json(rt.templates.list_all())
             if path == "/api/inspect":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
+                if (qs.get("versionOnly") or [""])[0] == "1":
+                    sc = rt.store.get_scene(fid)
+                    return self._send_json({"ok": True, "figId": fid, "version": sc.get("version", 1), "scene": sc if (qs.get("includeScene") or [""])[0] == "1" else None})
                 return self._send_json(rt.store.inspect_scene(fid))
             if path == "/api/trace":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
@@ -477,6 +458,8 @@ def make_handler(rt: AppRuntime):
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Connection", "keep-alive")
+                for hk, hv in self._paired_cors().items():
+                    self.send_header(hk, hv)
                 self.end_headers()
                 q = rt.hub.subscribe()
                 try:
@@ -510,9 +493,13 @@ def make_handler(rt: AppRuntime):
             if path == "/api/scene":
                 fid = body.get("figId") or rt.active_fig_id
                 rt.active_fig_id = fid
-                saved = rt.store.save_scene(fid, body.get("scene") or {}, bump_version=bool(body.get("bump", True)))
-                if body.get("broadcast"):
-                    rt.hub.broadcast("scene_update", {"figId": fid, "actor": "human", "scene": saved})
+                base_v = body.get("baseVersion")
+                exp_v = int(base_v) if isinstance(base_v, (int, float)) and not body.get("forceOverwrite") else None
+                saved = rt.store.save_scene(fid, body.get("scene") or {}, bump_version=bool(body.get("bump", True)), expected_version=exp_v)
+                if saved.get("_conflict"):
+                    return self._send_json({"ok": False, "code": "ERR_VERSION_CONFLICT", "version": saved["version"], "scene": saved["scene"]}, 409)
+                if body.get("broadcast", True):
+                    rt.hub.broadcast("scene_update", {"figId": fid, "actor": "human", "senderId": str(body.get("senderId") or ""), "scene": saved})
                 return self._send_json({"ok": True, "version": saved["version"]})
 
             if path == "/api/ops":
@@ -556,8 +543,10 @@ def make_handler(rt: AppRuntime):
                 if st_cfg == 200 and any(k in body for k in ("model", "effort", "resetSessionFigId")) and rt.agy_pool.has_warm(fid_cfg):
                     rt.agy_pool.warmup(rt.store.project_dir, fid_cfg)
                 return self._send_json(res_cfg, st_cfg)
+
             if path == "/api/ai/mcp-register":
-                st_m, res_m = rt.agy_cfg.register_mcp(APP_DIR); return self._send_json(res_m, st_m)
+                st_m, res_m = rt.agy_cfg.register_mcp(APP_DIR)
+                return self._send_json(res_m, st_m)
 
             if path == "/api/ai/run":
                 fid = body.get("figId") or rt.active_fig_id
@@ -568,7 +557,7 @@ def make_handler(rt: AppRuntime):
                 return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False)), model=str(body.get("model") or ""), effort=str(body.get("effort") or ""), client_bboxes=body.get("clientBboxes"), client_overlaps=body.get("clientOverlaps"), style_profile=str(body.get("styleProfile") or body.get("profile") or "auto"), blind_create=bool(body.get("blindCreate", False))))
 
             if path == "/api/ai/cancel":
-                return self._send_json(rt.cancel_in_app_ai())
+                return self._send_json(rt.cancel_in_app_ai(fig_id=str(body.get("figId") or ""), run_id=str(body.get("runId") or "")))
 
             if path == "/api/ai/quick":
                 fid = body.get("figId") or rt.active_fig_id
@@ -613,6 +602,11 @@ def make_handler(rt: AppRuntime):
                 rt.active_fig_id = fig["id"]
                 return self._send_json({"ok": True, "figure": fig, "scene": rt.store.get_scene(fig["id"])})
 
+            if path == "/api/figures/save-back":
+                fid = body.get("figId") or rt.active_fig_id
+                res = rt.store.save_back_original_svg(fid, str(body.get("svg", "")))
+                return self._send_json(res, 200 if res.get("ok") else 400)
+
             if path == "/api/templates":
                 res = rt.templates.save_template(body)
                 return self._send_json(res, 200 if res.get("ok") else 400)
@@ -626,6 +620,11 @@ def make_handler(rt: AppRuntime):
                 return self._send_json(res, 200 if res.get("ok") else 400)
 
             if path == "/api/export/fast_png":
+                fid_q = body.get("figId") or rt.active_fig_id
+                if body.get("saveToProject"):
+                    fig_q = rt.store.get_figure_meta(fid_q) or {}
+                    res = save_quick_export(str(body.get("svg", "")), rt.store.project_dir, fig_q.get("name") or "figure", str(body.get("format") or "png"), float(body.get("scale", 3.0) or 3.0), fig_id=fid_q)
+                    return self._send_json(res, 200 if res.get("ok") else 500)
                 res = export_fast_png_bytes(str(body.get("svg", "")), scale=float(body.get("scale", 3.0) or 3.0))
                 if not res.get("ok"):
                     return self._send_json({"ok": False, "code": res.get("code", "ERR_EXPORT_FAILED"), "error": res.get("error", "")}, 500)
@@ -641,32 +640,29 @@ def make_handler(rt: AppRuntime):
             if path == "/api/export/png":
                 fid = body.get("figId") or rt.active_fig_id
                 fig = rt.store.get_figure_meta(fid) or {"name": fid}
-                res = export_publication_png(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid))
+                res = export_publication_png(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid), fig_id=fid, venue_spec=str(body.get("venueSpec") or "nsfc_a4"))
                 res["trace"] = rt.store.extract_edit_trace(fid)
+                return self._send_json(res, 200 if res.get("ok") else 500)
+
+            if path == "/api/export/pdf":
+                fid = body.get("figId") or rt.active_fig_id
+                fig = rt.store.get_figure_meta(fid) or {"name": fid}
+                res = export_publication_pdf(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid), fig_id=fid)
                 return self._send_json(res, 200 if res.get("ok") else 500)
 
             if path == "/api/export/pptx":
                 fid = body.get("figId") or rt.active_fig_id
                 fig = rt.store.get_figure_meta(fid) or {"name": fid}
-                res = export_native_pptx(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid))
+                res = export_native_pptx(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid), fig_id=fid)
                 res["trace"] = rt.store.extract_edit_trace(fid)
                 return self._send_json(res, 200 if res.get("ok") else 500)
 
             if path == "/api/mobile/claim":
-                ok_c, code_c, sid = rt.pairing.claim(
-                    pin=str(body.get("pin", "")),
-                    token=str(body.get("token", "")),
-                    client_ip=self.client_address[0],
-                    user_agent=self.headers.get("User-Agent", ""),
-                )
+                ok_c, code_c, sid = rt.pairing.claim(pin=str(body.get("pin", "")), token=str(body.get("token", "")), client_ip=self.client_address[0], user_agent=self.headers.get("User-Agent", ""))
                 if not ok_c:
                     return self._send_json({"ok": False, "code": code_c, "error": "Pairing code invalid or locked."}, 403)
                 cookie_hdr = f"{MobilePairingManager.COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
-                return self._send_json(
-                    {"ok": True, "paired": True, "aiAuthorized": True},
-                    200,
-                    {"Set-Cookie": cookie_hdr},
-                )
+                return self._send_json({"ok": True, "paired": True, "aiAuthorized": True, "pairSession": sid}, 200, {"Set-Cookie": cookie_hdr})
 
             if path == "/api/mobile/revoke":
                 rt.pairing.rotate(clear_sessions=True)
@@ -683,23 +679,10 @@ def make_handler(rt: AppRuntime):
                 return self._send_json({"ok": True, "saved": counts, "memories": rt.store.get_relevant_memories()})
 
             if path == "/api/project/pick":
-                try:
-                    import tkinter as tk
-                    from tkinter import filedialog
-                    root = tk.Tk()
-                    root.withdraw()
-                    root.attributes("-topmost", True)
-                    chosen = filedialog.askdirectory(title="选择科研配图项目文件夹", initialdir=str(rt.store.project_dir.parent))
-                    root.destroy()
-                    if not chosen:
-                        return self._send_json({"ok": False, "cancelled": True})
-                    ok_p, code_p, resolved = validate_safe_path(chosen, must_exist=True, expect_dir=True)
-                    if not ok_p or resolved is None:
-                        return self._send_json({"ok": False, "code": code_p, "error": "Selected directory blocked."}, 400)
+                st_p, obj_p, resolved = pick_project_directory(rt.store.project_dir.parent)
+                if resolved is not None:
                     return self._send_json({"ok": True, **rt.switch_project(resolved)})
-                except (ImportError, OSError, RuntimeError) as exc:
-                    LOGGER.error("Folder picker failed: %s", exc)
-                    return self._send_json({"ok": False, "code": "ERR_PICKER_FAILED", "error": str(exc)}, 500)
+                return self._send_json(obj_p, st_p)
 
             if path == "/api/project/open":
                 raw_dir = str(body.get("dir", ""))
@@ -710,12 +693,8 @@ def make_handler(rt: AppRuntime):
 
             if path == "/api/open-folder":
                 raw_path = str(body.get("path") or (rt.store.project_dir / "editable" / "studio_exports"))
-                ok_p, code_p, resolved = validate_safe_path(raw_path, must_exist=True)
-                if not ok_p or resolved is None:
-                    return self._send_json({"ok": False, "code": code_p, "error": "Target folder blocked or missing."}, 400)
-                target = resolved.parent if resolved.is_file() else resolved
-                os.startfile(str(target))
-                return self._send_json({"ok": True})
+                st_o, obj_o = open_local_folder(raw_path)
+                return self._send_json(obj_o, st_o)
 
             if path == "/api/shutdown":
                 rt.cancel_in_app_ai()
@@ -734,74 +713,19 @@ def make_handler(rt: AppRuntime):
     return Handler
 
 
-def _launch_desktop_window(url: str) -> None:
-    """Open as a clean chromeless native Windows desktop application window via Edge/Chrome --app."""
-    candidates = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-    ]
-    browser = next((c for c in candidates if pathlib.Path(c).exists()), "")
-    profile = resolve_profile_dir(APP_DIR.parent)
-    if browser:
-        subprocess.Popen([browser, f"--app={url}", f"--user-data-dir={profile}", "--window-size=1480,920", "--disable-features=Translate"])
-    else:
-        import webbrowser
-        webbrowser.open(url)
-
-
-def _probe_existing_server(port: int) -> Optional[Dict[str, Any]]:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        with opener.open(f"http://127.0.0.1:{port}/api/health", timeout=1.2) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            if isinstance(data, dict) and data.get("app") == "SciFigureStudio":
-                return data
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
-        LOGGER.debug("No existing SciFigureStudio on port %s: %s", port, exc)
-    return None
-
-
-def _replace_stale_server(port: int, lan_mode: bool, no_window: bool) -> bool:
-    """Return True if an up-to-date instance already serves this port; shut down stale versions."""
-    existing = _probe_existing_server(port)
-    if not existing:
-        return False
-    old_ver = str(existing.get("version") or "unknown")
-    old_lan = bool(existing.get("lanMode"))
-    if old_ver == APP_VERSION and old_lan == lan_mode:
-        print(f"SciFigureStudio v{APP_VERSION} already running at http://127.0.0.1:{port}", flush=True)
-        if not no_window:
-            _launch_desktop_window(f"http://127.0.0.1:{port}")
-        return True
-    print(f"Replacing stale SciFigureStudio v{old_ver} (pid {existing.get('pid')}) on port {port} with v{APP_VERSION}...", flush=True)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with opener.open(req, timeout=2.5) as resp:
-            resp.read()
-    except (urllib.error.URLError, OSError) as exc:
-        LOGGER.debug("Shutdown signal returned: %s", exc)
-    for _ in range(25):
-        if _probe_existing_server(port) is None:
-            return False
-        time.sleep(0.16)
-    return False
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="SciFigureStudio Local Live-Canvas Desktop App Server")
     ap.add_argument("--project", default="")
     ap.add_argument("--port", type=int, default=8788)
     ap.add_argument("--host", default="", help="Override bind host (defaults to 127.0.0.1 unless --lan is set)")
-    ap.add_argument("--lan", action="store_true", help="Expose read/edit canvas on local Wi-Fi (sensitive endpoints stay loopback-only)")
+    ap.add_argument("--lan", action="store_true", help="Expose read/edit canvas on local Wi-Fi (paired devices only)")
     ap.add_argument("--no-window", action="store_true", help="Start server only without launching desktop window")
     args = ap.parse_args()
 
     lan_mode = bool(args.lan or args.host == "0.0.0.0")
     bind_host = args.host or ("0.0.0.0" if lan_mode else "127.0.0.1")
 
-    if args.port > 0 and _replace_stale_server(args.port, lan_mode=lan_mode, no_window=args.no_window):
+    if args.port > 0 and replace_stale_server(args.port, lan_mode=lan_mode, no_window=args.no_window, app_root=APP_DIR.parent):
         return 0
 
     proj_path = pathlib.Path(args.project) if args.project else resolve_default_project(APP_DIR.parent)
@@ -824,7 +748,7 @@ def main() -> int:
             LOGGER.debug("Skipping terminal QR print: %s", exc)
 
     if not args.no_window:
-        threading.Timer(0.4, lambda: _launch_desktop_window(local_url)).start()
+        threading.Timer(0.4, lambda: launch_desktop_window(local_url, APP_DIR.parent)).start()
 
     try:
         httpd.serve_forever()

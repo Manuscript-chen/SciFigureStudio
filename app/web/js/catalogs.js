@@ -292,5 +292,7 @@ export const ERROR_MESSAGES = {
   ERR_ANTI_CHEAT_REF_PASTE: "禁止直接粘贴目标参考图冒充复现，请使用可编辑矢量、图表与文本层构建。",
   ERR_PICKER_FAILED: "无法弹出目录选择器。",
   ERR_PC_REQUIRED: "当前为手机离线独立模式：模板、图库、形状、文本框与 SVG 和高清 PNG 导出均可离线使用；如需 Python 图表、公式、AI 共绘或 PPTX 导出，请在设置中连接同一 Wi-Fi 下的电脑端。",
+  ERR_VERSION_CONFLICT: "画布刚被另一端或 AI 更新过，已同步最新状态。",
+  ERR_STORAGE_FULL: "本地离线存储空间已满，请先导出 SVG 备份并清理部分旧图稿或模板。",
   ERR_NETWORK: "无法连接本地服务，请确认工作台仍在运行。",
 };

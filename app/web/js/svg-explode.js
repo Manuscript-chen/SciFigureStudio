@@ -49,6 +49,12 @@ function _resolveColor(el, rootG) {
 }
 
 function _resolveAttr(el, rootG, attr, cssProp) {
+  // Computed style already folds in CSS classes, inherited group paints and currentColor, so trust it first
+  const csVal = el.isConnected ? String(getComputedStyle(el)?.[cssProp] || "").trim() : "";
+  if (csVal && csVal !== "inherit") {
+    if (csVal.toLowerCase() === "currentcolor") return _resolveColor(el, rootG);
+    return _normUrl(csVal);
+  }
   for (let cur = el; cur; cur = cur.parentElement) {
     const raw = (cur.style?.[cssProp] || cur.getAttribute?.(attr) || "").trim();
     if (raw && raw.toLowerCase() !== "inherit") {
@@ -57,10 +63,7 @@ function _resolveAttr(el, rootG, attr, cssProp) {
     }
     if (cur === rootG) break;
   }
-  const csVal = String(getComputedStyle(el)?.[cssProp] || "").trim();
-  if (!csVal || csVal === "inherit") return "";
-  if (csVal.toLowerCase() === "currentcolor") return _resolveColor(el, rootG);
-  return _normUrl(csVal);
+  return "";
 }
 
 function _resolveOpacity(el, rootG) {
@@ -276,9 +279,33 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
     clone.removeAttribute("transform");
     clone.removeAttribute("id");
     _bakePresentation(ch, clone, rootG);
-    const rawInner = ser.serializeToString(clone);
-    const { defsHtml, bodyHtml } = _collectScopedDefs(rawInner, rootG, svg, `e${ts}_${idx}`, ser);
-    const wrapped = matrixAttr ? `${defsHtml}<g transform="${matrixAttr}">${bodyHtml}</g>` : `${defsHtml}${bodyHtml}`;
+    // Re-create ancestor clip-path / mask wrappers (in their own coordinate spaces) so clipped artwork never spills out after exploding
+    const chain = [];
+    for (let a = ch.parentElement; a && a !== rootG; a = a.parentElement) {
+      const cp = a.getAttribute("clip-path") || "", mk = a.getAttribute("mask") || "";
+      if (cp.includes("url(") || mk.includes("url(")) chain.unshift(a);
+    }
+    const toAttr = (m) => `matrix(${m.a.toFixed(4)} ${m.b.toFixed(4)} ${m.c.toFixed(4)} ${m.d.toFixed(4)} ${m.e.toFixed(2)} ${m.f.toFixed(2)})`;
+    let fullXml = ser.serializeToString(clone);
+    if (chain.length && rctm && ctm) {
+      const rootInv = rctm.inverse();
+      let prev = null;
+      let open = "", close = "";
+      for (const a of chain) {
+        const ma = rootInv.multiply(a.getCTM());
+        const rel = prev ? prev.inverse().multiply(ma) : ma;
+        const cp = a.getAttribute("clip-path"), mk = a.getAttribute("mask");
+        open += `<g transform="${toAttr(rel)}"${cp ? ` clip-path="${cp}"` : ""}${mk ? ` mask="${mk}"` : ""}>`;
+        close = `</g>${close}`;
+        prev = ma;
+      }
+      const relChild = prev.inverse().multiply(rootInv.multiply(ctm));
+      fullXml = `${open}<g transform="${toAttr(relChild)}">${fullXml}</g>${close}`;
+    } else if (matrixAttr) {
+      fullXml = `<g transform="${matrixAttr}">${fullXml}</g>`;
+    }
+    const { defsHtml, bodyHtml } = _collectScopedDefs(fullXml, rootG, svg, `e${ts}_${idx}`, ser);
+    const wrapped = `${defsHtml}${bodyHtml}`;
     const nid = `exp_part_${ts}_${idx}`;
     const tagZh = { rect: "小框", path: "路径", polygon: "多边形", circle: "圆点", ellipse: "椭圆", line: "线段", polyline: "折线", image: "图片", use: "符号" }[tag] || "零件";
     sc.addedItems.push({

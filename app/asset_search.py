@@ -1,9 +1,11 @@
-"""Fast open-licensed visual asset, vector icon & geospatial basemap search for SciFigureStudio.
+"""Fast open-licensed scientific illustration, vector & geospatial basemap search for SciFigureStudio.
 
-Provides two domain-agnostic built-in search modes invoked via /api/ai/search and studio_tools.py:
+Provides domain-agnostic built-in search modes invoked via /api/ai/search and studio_tools.py:
 1. `search_visual_assets`:
-   - Iconify (200k+ open-source MIT/CC0/Apache crisp SVG icons) with parallel pipe-batching (`q1|q2|q3`)
-   - Openverse (CC0/CC-BY high-res photos & illustrations) + Wikimedia Commons (CC/PD photos & SVG maps)
+   - Bioicons Live Catalog (2,829 Illustrator-grade CC0/CC-BY/MIT scientific SVGs, cached locally)
+   - Wikipedia Encyclopedic Media-List (human-curated scientific photos & engineering diagrams, zero 429)
+   - Openverse (CC0/CC-BY photographs & illustrations) + Wikimedia Commons (relevance-ranked)
+   - Iconify (200k+ lightweight UI SVGs as fallback) with parallel pipe-batching (`q1|q2|q3`)
 2. `fetch_basemap_tile`:
    - 100% keyless open-access geospatial tile providers (ESRI World Light/Dark Gray Base,
      ESRI World Ocean Bathymetry, ESRI World Imagery, OpenStreetMap, plus grayscale urban street mode)
@@ -28,7 +30,17 @@ from typing import Any, Dict, List, Optional, Tuple
 
 LOGGER = logging.getLogger("scifigure.asset_search")
 USER_AGENT = "SciFigureStudio/4.4 (Desktop Academic Diagram Workbench; https://github.com/scifigurestudio/scifigurestudio)"
-_PHOTO_JUNK_RE = re.compile(r"\b(?:flag_of|coat_of_arms|logo|emblem|seal_of|signature|pictogram|button|arrow_icon|commons-logo)\b", re.I)
+_PHOTO_JUNK_RE = re.compile(
+    r"(?:flag_of|coat_of_arms|logo|emblem|seal_of|signature|pictogram|button|arrow_icon|commons-logo|"
+    r"wikisource|wiktionary|edit-clear|ambox|padlock|nuvola|crystal_clear|question_book|stub_icon)",
+    re.I,
+)
+_GENERIC_QUERY_WORDS = {
+    "image", "photo", "picture", "diagram", "figure", "icon", "vector", "illustration",
+    "model", "system", "power", "tower", "data", "analysis", "framework", "view", "map",
+}
+_BIOICONS_INDEX_CACHE: Optional[List[Dict[str, Any]]] = None
+_BIOICONS_LOCK = threading.Lock()
 _WIKIMEDIA_LOCK = threading.Lock()
 _WIKIMEDIA_LAST_TS = 0.0
 
@@ -119,6 +131,214 @@ def _safe_stem(name: str, prefix: str = "asset") -> str:
     s = re.sub(r"[^a-zA-Z0-9_\-]", "_", name).strip("_")[:48]
     h = hashlib.sha1(name.encode("utf-8", errors="ignore")).hexdigest()[:6]
     return f"{prefix}_{s}_{h}" if s else f"{prefix}_{h}"
+
+
+def _load_bioicons_catalog(cache_dir: pathlib.Path) -> List[Dict[str, Any]]:
+    """Fetch & locally cache the 2,800+ open-licensed Bioicons scientific SVG catalog (7-day TTL)."""
+    global _BIOICONS_INDEX_CACHE
+    with _BIOICONS_LOCK:
+        if _BIOICONS_INDEX_CACHE is not None:
+            return _BIOICONS_INDEX_CACHE
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        idx_file = cache_dir / "_bioicons_catalog.json"
+        if idx_file.exists() and (time.time() - idx_file.stat().st_mtime) < 7 * 86400:
+            try:
+                arr = json.loads(idx_file.read_text(encoding="utf-8"))
+                if isinstance(arr, list) and len(arr) > 500:
+                    _BIOICONS_INDEX_CACHE = arr
+                    return arr
+            except (OSError, json.JSONDecodeError) as exc:
+                LOGGER.debug("Bioicons index cache read skipped: %s", exc)
+        try:
+            raw = _http_get("https://bioicons.com/icons/icons.json", timeout=10)
+            arr = json.loads(raw.decode("utf-8", errors="replace"))
+            if isinstance(arr, list) and arr:
+                idx_file.write_text(json.dumps(arr, ensure_ascii=False), encoding="utf-8")
+                _BIOICONS_INDEX_CACHE = arr
+                return arr
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+            LOGGER.warning("Bioicons live catalog fetch failed: %s", exc)
+        return []
+
+
+def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
+    """Search 2,829 Illustrator-grade CC0/CC-BY/MIT scientific SVGs on Bioicons."""
+    catalog = _load_bioicons_catalog(cache_dir)
+    if not catalog:
+        return []
+    toks = [t for t in re.split(r"[\s,/_-]+", query.lower().strip()) if len(t) >= 2]
+    if not toks:
+        return []
+    scored: List[Tuple[float, Dict[str, Any]]] = []
+    for item in catalog:
+        name = str(item.get("name") or "")
+        cat = str(item.get("category") or "")
+        nl, cl = name.lower(), cat.lower()
+        score = 0.0
+        for tok in toks:
+            if tok == nl:
+                score += 8.0
+            elif tok in nl:
+                score += 4.0 if tok not in _GENERIC_QUERY_WORDS else 1.5
+            elif tok in cl:
+                score += 2.0 if tok not in _GENERIC_QUERY_WORDS else 0.8
+        if score >= 3.0:
+            if str(item.get("license") or "").lower().startswith("cc-0"):
+                score += 0.4
+            scored.append((score, item))
+    scored.sort(key=lambda pair: (-pair[0], len(str(pair[1].get("name") or ""))))
+    out: List[Dict[str, Any]] = []
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    for sc_val, item in scored[: max_results * 2]:
+        lic = str(item.get("license") or "cc-0")
+        cat = str(item.get("category") or "")
+        author = str(item.get("author") or "")
+        name = str(item.get("name") or "")
+        svg_url = (
+            f"https://bioicons.com/icons/{urllib.parse.quote(lic)}/"
+            f"{urllib.parse.quote(cat)}/{urllib.parse.quote(author)}/{urllib.parse.quote(name)}.svg"
+        )
+        local_path = ""
+        if download:
+            target = cache_dir / f"{_safe_stem(f'{cat}_{name}', 'bio')}.svg"
+            if target.exists() and target.stat().st_size >= 120:
+                local_path = str(target)
+            else:
+                try:
+                    raw = _http_get(svg_url, timeout=8)
+                    if b"<svg" in raw[:512] and len(raw) <= 320 * 1024:
+                        target.write_bytes(raw)
+                        local_path = str(target)
+                except (urllib.error.URLError, OSError) as exc:
+                    LOGGER.debug("Bioicons SVG download skipped (%s): %s", svg_url, exc)
+            if not local_path:
+                continue
+        out.append({
+            "source": "Bioicons Scientific SVG",
+            "kind": "sci_vector",
+            "query": query,
+            "id": f"bioicons:{cat}/{name}",
+            "title": f"{name} ({cat})",
+            "category": cat,
+            "author": author,
+            "license": lic.upper(),
+            "relevance": round(sc_val, 1),
+            "imageUrl": svg_url,
+            "localPath": local_path,
+        })
+        if len(out) >= max_results:
+            break
+    return out
+
+
+def _search_wikipedia_media(
+    cache_dir: pathlib.Path,
+    query: str,
+    *,
+    kind: str = "photo",
+    max_results: int = 4,
+    download: bool = True,
+) -> List[Dict[str, Any]]:
+    """Fetch scientist-curated photos & clean technical diagrams via English Wikipedia media-list API."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    q_cache = cache_dir / f"{_safe_stem(f'wp_{kind}_{query}', 'wpq')}.json"
+    if q_cache.exists() and (time.time() - q_cache.stat().st_mtime) < 86400:
+        try:
+            cached = json.loads(q_cache.read_text(encoding="utf-8"))
+            if isinstance(cached, list) and cached and all(not download or (r.get("localPath") and pathlib.Path(r["localPath"]).exists()) for r in cached[:max_results]):
+                return cached[:max_results]
+        except (OSError, json.JSONDecodeError) as exc:
+            LOGGER.debug("Wikipedia media cache read skipped: %s", exc)
+    try:
+        u1 = f"https://en.wikipedia.org/w/api.php?action=opensearch&search={urllib.parse.quote(query)}&limit=3&format=json"
+        d1 = _http_get_json(u1, timeout=8)
+        titles = d1[1] if isinstance(d1, list) and len(d1) > 1 and isinstance(d1[1], list) else []
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        LOGGER.warning("Wikipedia opensearch failed (%s): %s", query, exc)
+        return []
+    if not titles:
+        # Retry with the first 2 specific tokens if full query returned no article
+        toks = [t for t in query.split() if len(t) >= 3]
+        if len(toks) >= 3:
+            return _search_wikipedia_media(cache_dir, " ".join(toks[:2]), kind=kind, max_results=max_results, download=download)
+        return []
+    out: List[Dict[str, Any]] = []
+    seen_titles: set = set()
+    for art_title in titles[:2]:
+        slug = urllib.parse.quote(art_title.replace(" ", "_"))
+        try:
+            d2 = _http_get_json(f"https://en.wikipedia.org/api/rest_v1/page/media-list/{slug}", timeout=8)
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+            LOGGER.debug("Wikipedia media-list skipped (%s): %s", art_title, exc)
+            continue
+        for it in d2.get("items") or []:
+            if it.get("type") != "image":
+                continue
+            fname = str(it.get("title") or "").replace("File:", "")
+            if not fname or fname in seen_titles or _PHOTO_JUNK_RE.search(fname):
+                continue
+            is_svg = fname.lower().endswith(".svg")
+            if kind == "svg" and not is_svg:
+                continue
+            if kind == "photo" and is_svg:
+                continue
+            srcset = it.get("srcset") or []
+            img_u = ""
+            for entry in reversed(srcset):
+                s = str(entry.get("src") or "")
+                if s:
+                    img_u = f"https:{s}" if s.startswith("//") else s
+                    break
+            if not img_u:
+                continue
+            seen_titles.add(fname)
+            local_path = ""
+            if download:
+                stem = _safe_stem(fname, "wp")
+                for ex_ext in (".svg", ".jpg", ".png", ".webp"):
+                    cand = cache_dir / f"{stem}{ex_ext}"
+                    if cand.exists() and cand.stat().st_size >= 512:
+                        local_path = str(cand)
+                        break
+                if not local_path:
+                    try:
+                        raw = _http_get(img_u, timeout=10)
+                        if len(raw) >= 1024:
+                            ext = (
+                                ".svg" if (is_svg and b"<svg" in raw[:512] and len(raw) <= 320 * 1024) else
+                                ".jpg" if raw[:3] == b"\xff\xd8\xff" else
+                                ".png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else
+                                ".webp" if (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP") else ""
+                            )
+                            if ext:
+                                target = cache_dir / f"{stem}{ext}"
+                                target.write_bytes(raw)
+                                local_path = str(target)
+                    except (urllib.error.URLError, OSError) as exc:
+                        LOGGER.debug("Wikipedia media download skipped (%s): %s", img_u, exc)
+                if not local_path:
+                    continue
+            caption = str(((it.get("caption") or {}).get("text") or "")).strip()[:120]
+            out.append({
+                "source": f"Wikipedia Curated ({art_title})",
+                "kind": "svg" if is_svg else "photo",
+                "query": query,
+                "title": fname,
+                "caption": caption,
+                "license": "CC/PD (Wikimedia)",
+                "imageUrl": img_u,
+                "localPath": local_path,
+            })
+            if len(out) >= max_results:
+                break
+        if len(out) >= max_results:
+            break
+    if out and any(r.get("localPath") for r in out):
+        try:
+            q_cache.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        except OSError as exc:
+            LOGGER.debug("Wikipedia media cache write skipped: %s", exc)
+    return out
 
 
 def _search_iconify_one(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
@@ -318,13 +538,33 @@ def _search_commons_assets(
         except OSError as exc:
             LOGGER.debug("Commons query cache write skipped: %s", exc)
     elif not out and len(query.split()) >= 3:
-        # Automatic 2-word core fallback when 3+ word Wikimedia Commons queries return 0 hits
+        # Keep the most domain-specific front tokens (never drop core nouns like 'heliostat' to keep 'power tower')
         words = [w for w in query.split() if len(w) >= 3]
-        if len(words) >= 2:
-            shorter = " ".join(words[-2:])
-            if shorter.lower() != query.lower():
-                return _search_commons_assets(cache_dir, shorter, kind=kind, max_results=max_results, download=download)
+        spec = [w for w in words if w.lower() not in _GENERIC_QUERY_WORDS]
+        shorter = " ".join((spec[:2] if len(spec) >= 2 else (spec[:1] + [w for w in words if w not in spec][:1]) or words[:2]))
+        if shorter and shorter.lower() != query.lower():
+            return _search_commons_assets(cache_dir, shorter, kind=kind, max_results=max_results, download=download)
     return out
+
+
+def _fetch_photo_best(cache_dir: pathlib.Path, sq: str, limit: int, download: bool) -> List[Dict[str, Any]]:
+    """Curated-first scientific/domain photo retrieval: Wikipedia Media -> Openverse -> Wikimedia Commons."""
+    res = _search_wikipedia_media(cache_dir, sq, kind="photo", max_results=limit, download=download)
+    if len(res) < limit:
+        res.extend(_search_openverse(cache_dir, sq, max_results=limit - len(res), download=download))
+    if len(res) < limit:
+        res.extend(_search_commons_assets(cache_dir, sq, kind="photo", max_results=limit - len(res), download=download))
+    return res[:limit]
+
+
+def _fetch_sci_vector_best(cache_dir: pathlib.Path, sq: str, limit: int, download: bool) -> List[Dict[str, Any]]:
+    """Illustrator-grade scientific vector retrieval: Bioicons (2,829 SVGs) -> Wikipedia/Commons SVGs -> Iconify."""
+    res = _search_bioicons(cache_dir, sq, max_results=limit, download=download)
+    if len(res) < limit:
+        res.extend(_search_commons_assets(cache_dir, sq, kind="svg", max_results=limit - len(res), download=download))
+    if len(res) < limit:
+        res.extend(_search_iconify_one(cache_dir, sq, max_results=limit - len(res), download=download))
+    return res[:limit]
 
 
 def search_visual_assets(
@@ -335,9 +575,9 @@ def search_visual_assets(
     max_results: int = 6,
     download: bool = True,
 ) -> Dict[str, Any]:
-    """Search open-licensed icons (Iconify) and photos/illustrations/SVGs (Openverse + Wikimedia).
+    """Search open-licensed scientific SVGs (Bioicons 2,829 + Commons), curated domain photos (Wikipedia + Openverse) & Iconify.
 
-    Supports pipe-separated batch queries (`q1|q2|q3`) executed in parallel for fast multi-icon retrieval.
+    Supports pipe-separated batch queries (`q1|q2|q3`) executed in parallel.
     """
     raw_q = str(query or "").strip()
     if not raw_q:
@@ -350,16 +590,20 @@ def search_visual_assets(
     if len(sub_queries) > 1:
         per_q = max(1, min(3, max_results))
         def _run_one(sq: str) -> List[Dict[str, Any]]:
+            if k in ("sci_vector", "bioicon", "scientific"):
+                return _fetch_sci_vector_best(cache_dir, sq, per_q, download)
             if k == "icon":
-                return _search_iconify_one(cache_dir, sq, max_results=per_q, download=download)
+                bio = _search_bioicons(cache_dir, sq, max_results=per_q, download=download)
+                return bio if bio else _search_iconify_one(cache_dir, sq, max_results=per_q, download=download)
             if k == "svg":
-                return _search_commons_assets(cache_dir, sq, kind="svg", max_results=per_q, download=download)
-            if k in ("photo", "illustration"):
-                res = _search_commons_assets(cache_dir, sq, kind="photo", max_results=per_q, download=download)
-                return res if res else _search_openverse(cache_dir, sq, max_results=per_q, download=download)
-            return _search_iconify_one(cache_dir, sq, max_results=per_q, download=download)
+                bio = _search_bioicons(cache_dir, sq, max_results=max(1, per_q // 2), download=download)
+                rem = max(1, per_q - len(bio))
+                return (bio + _search_commons_assets(cache_dir, sq, kind="svg", max_results=rem, download=download))[:per_q]
+            if k in ("photo", "illustration", "diagram", "sci_photo"):
+                return _fetch_photo_best(cache_dir, sq, per_q, download)
+            return _fetch_sci_vector_best(cache_dir, sq, per_q, download)
 
-        workers = 1 if k in ("photo", "illustration", "svg") else min(6, len(sub_queries))
+        workers = 2 if k in ("photo", "illustration", "diagram", "sci_photo", "svg") else min(6, len(sub_queries))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futs = [pool.submit(_run_one, sq) for sq in sub_queries]
             for fut in as_completed(futs):
@@ -369,20 +613,26 @@ def search_visual_assets(
                     LOGGER.warning("Batch asset search item failed: %s", exc)
     else:
         sq = sub_queries[0]
-        if k == "icon":
-            results.extend(_search_iconify_one(cache_dir, sq, max_results=max_results, download=download))
-        elif k == "svg":
-            results.extend(_search_commons_assets(cache_dir, sq, kind="svg", max_results=max_results, download=download))
-        elif k in ("photo", "illustration"):
-            wc = _search_commons_assets(cache_dir, sq, kind="photo", max_results=max_results, download=download)
-            results.extend(wc)
+        if k in ("sci_vector", "bioicon", "scientific"):
+            results.extend(_fetch_sci_vector_best(cache_dir, sq, max_results, download))
+        elif k == "icon":
+            bio = _search_bioicons(cache_dir, sq, max_results=max(1, max_results // 2), download=download)
+            results.extend(bio)
             rem = max(0, max_results - len(results))
             if rem > 0:
-                results.extend(_search_openverse(cache_dir, sq, max_results=rem, download=download))
+                results.extend(_search_iconify_one(cache_dir, sq, max_results=rem, download=download))
+        elif k == "svg":
+            bio = _search_bioicons(cache_dir, sq, max_results=max(1, max_results // 2), download=download)
+            results.extend(bio)
+            rem = max(0, max_results - len(results))
+            if rem > 0:
+                results.extend(_search_commons_assets(cache_dir, sq, kind="svg", max_results=rem, download=download))
+        elif k in ("photo", "illustration", "diagram", "sci_photo"):
+            results.extend(_fetch_photo_best(cache_dir, sq, max_results, download))
         else:
             half = max(2, max_results // 2)
-            results.extend(_search_iconify_one(cache_dir, sq, max_results=half, download=download))
-            results.extend(_search_openverse(cache_dir, sq, max_results=max(1, max_results - len(results)), download=download))
+            results.extend(_fetch_sci_vector_best(cache_dir, sq, half, download))
+            results.extend(_fetch_photo_best(cache_dir, sq, max(1, max_results - len(results)), download))
 
     return {
         "ok": True,

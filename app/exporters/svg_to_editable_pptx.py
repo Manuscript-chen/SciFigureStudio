@@ -125,15 +125,33 @@ def _extract_svg_layers_playwright(svg_path: pathlib.Path, work_dir: pathlib.Pat
             const rotM = xf.match(/rotate\\(\\s*(-?\\d+(?:\\.\\d+)?)/);
             const rot = rotM ? parseFloat(rotM[1]) : 0;
             const tspans = Array.from(t.querySelectorAll('tspan'));
-            // Detect stacked vertical column <tspan>s (e.g. 意/愿/授/权/更/新) vs inline subscript tspans
+            // Detect multi-line <tspan> blocks (both horizontal multi-line paragraphs AND stacked vertical columns!)
             let lines = null;
-            if (tspans.length >= 2 && Math.abs(rot) < 5 && bb.h > bb.w * 2.0) {
+            if (tspans.length >= 2) {
+              const fsEst = parseFloat(t.getAttribute('font-size') || cs.fontSize || '12') || 12;
               const ys = tspans.map(sp => {
                 try { return sp.getBoundingClientRect().top; } catch(e) { return 0; }
               });
-              const distinctYs = new Set(ys.map(v => Math.round(v / 4)));
-              if (distinctYs.size >= 2) {
-                lines = tspans.map(sp => (sp.textContent || '').replace(/\\u200b/g, '').trim()).filter(Boolean);
+              let lineBreaks = 0;
+              for (let k = 1; k < ys.length; k++) {
+                const dyAttr = parseFloat(tspans[k].getAttribute('dy') || '0') || 0;
+                if (Math.abs(ys[k] - ys[k - 1]) >= fsEst * 0.45 || dyAttr >= fsEst * 0.45) lineBreaks++;
+              }
+              if (lineBreaks >= 1 || (Math.abs(rot) < 5 && bb.h > bb.w * 2.0)) {
+                const grouped = [];
+                let curLine = (tspans[0].textContent || '').replace(/\\u200b/g, '');
+                for (let k = 1; k < tspans.length; k++) {
+                  const dyAttr = parseFloat(tspans[k].getAttribute('dy') || '0') || 0;
+                  const seg = (tspans[k].textContent || '').replace(/\\u200b/g, '');
+                  if (Math.abs(ys[k] - ys[k - 1]) >= fsEst * 0.45 || dyAttr >= fsEst * 0.45) {
+                    if (curLine.trim()) grouped.push(curLine.trim());
+                    curLine = seg;
+                  } else {
+                    curLine += seg;
+                  }
+                }
+                if (curLine.trim()) grouped.push(curLine.trim());
+                if (grouped.length >= 2) lines = grouped;
               }
             }
             const rawTxt = (t.textContent || '').replace(/\\u200b/g, '').replace(/\\s+/g, ' ').trim();
@@ -143,13 +161,19 @@ def _extract_svg_layers_playwright(svg_path: pathlib.Path, work_dir: pathlib.Pat
             const swVal = parseFloat(t.getAttribute('stroke-width') || cs.strokeWidth || '0') || 0;
             const hasHalo = (t.getAttribute('data-halo') === 'true')
               || (po.includes('stroke') && swVal >= 2 && (tStroke.includes('fff') || tStroke.includes('255, 255, 255') || tStroke === 'white'));
+            const rawFam = (t.getAttribute('font-family') || cs.fontFamily || '').replace(/["']/g, '');
+            const isItalic = ((t.getAttribute('font-style') || cs.fontStyle || '').toLowerCase() === 'italic');
+            const isUnderline = ((t.getAttribute('text-decoration') || cs.textDecorationLine || '').toLowerCase().includes('underline'));
             texts.push({
               id: 't_' + idx,
               text: rawTxt,
               lines: lines,
               x: bb.x, y: bb.y, w: bb.w, h: bb.h,
               fontSize: parseFloat(t.getAttribute('font-size') || cs.fontSize || '12') || 12,
+              fontFamily: rawFam,
               bold: (t.getAttribute('font-weight') || cs.fontWeight || '').toString() === 'bold' || parseInt(t.getAttribute('font-weight') || cs.fontWeight || '400', 10) >= 600,
+              italic: isItalic,
+              underline: isUnderline,
               fill: t.getAttribute('fill') || cs.fill || '#111827',
               anchor: t.getAttribute('text-anchor') || 'start',
               rotate: rot,
@@ -214,10 +238,51 @@ def _extract_svg_layers_playwright(svg_path: pathlib.Path, work_dir: pathlib.Pat
                 }
               }
             }
+            if (tag === 'circle' || tag === 'ellipse') {
+              const fill = el.getAttribute('fill') || cs.fill || '';
+              const stroke = el.getAttribute('stroke') || cs.stroke || '';
+              if (!fill.startsWith('url(') && !stroke.startsWith('url(')) {
+                const id = 'u_' + (++uid);
+                units.push({
+                  id, kind:'ellipse', bb, fill, stroke,
+                  sw: parseFloat(el.getAttribute('stroke-width') || cs.strokeWidth || '1') || 1,
+                  dash: el.getAttribute('stroke-dasharray') || '',
+                  opacity: parseFloat(el.getAttribute('fill-opacity') || el.getAttribute('opacity') || '1') || 1,
+                });
+                return;
+              }
+            }
+            if ((tag === 'path' || tag === 'polyline') && el.closest('g.kind-connector')) {
+              const stroke = el.getAttribute('stroke') || cs.stroke || '';
+              if (stroke && stroke !== 'none' && !stroke.startsWith('url(')) {
+                let len = 0;
+                try { len = el.getTotalLength(); } catch(e) { len = 0; }
+                if (len >= 6) {
+                  const pStart = el.getPointAtLength(0);
+                  const pEnd = el.getPointAtLength(len);
+                  const p1 = rootPt(el, pStart.x, pStart.y);
+                  const p2 = rootPt(el, pEnd.x, pEnd.y);
+                  const dRaw = (el.getAttribute('d') || '').toUpperCase();
+                  const connKind = (dRaw.includes('C') || dRaw.includes('Q')) ? 'curve_conn' : 'elbow_conn';
+                  const id = 'u_' + (++uid);
+                  units.push({
+                    id, kind: connKind, bb,
+                    x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
+                    stroke,
+                    sw: parseFloat(el.getAttribute('stroke-width') || cs.strokeWidth || '1.5') || 1.5,
+                    dash: el.getAttribute('stroke-dasharray') || '',
+                    hasStart: Boolean(el.getAttribute('marker-start')),
+                    hasEnd: Boolean(el.getAttribute('marker-end')),
+                  });
+                  return;
+                }
+              }
+            }
             if (tag === 'rect') {
               const fill = el.getAttribute('fill') || '';
               const stroke = el.getAttribute('stroke') || '';
-              if (!fill.startsWith('url(') && !stroke.startsWith('url(')) {
+              const hasRot = ((el.getAttribute('transform') || '') + ' ' + (el.parentElement?.getAttribute('transform') || '')).includes('rotate');
+              if (!hasRot && !fill.startsWith('url(') && !stroke.startsWith('url(')) {
                 const id = 'u_' + (++uid);
                 units.push({
                   id, kind:'rect', bb,
@@ -398,21 +463,15 @@ def add_figure_slide(prs: Presentation, title: str, meta: dict):
     sw_in, sh_in = prs.slide_width.inches, prs.slide_height.inches
     vw, vh = meta["vw"], meta["vh"]
 
-    # Clean slim top title caption bar (native editable textbox)
-    tb = slide.shapes.add_textbox(Inches(0.35), Inches(0.14), Inches(sw_in - 0.7), Inches(0.32))
-    tf = tb.text_frame
-    tf.word_wrap = False
-    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
-    p0 = tf.paragraphs[0]
-    r0 = p0.add_run()
-    r0.text = f"{title}（原生可拆改：文字双击直改 · 直线箭头可拖端点 · 3D 件/微图/底框可独立拖动替换）"
-    r0.font.name = "Microsoft YaHei"
-    r0.font.size = Pt(10.5)
-    r0.font.bold = True
-    r0.font.color.rgb = RGBColor(30, 58, 138)
+    # Record clean editable instructions inside speaker notes so the slide visual stays 100% pure & unpolluted
+    try:
+        prs_notes = slide.notes_slide.notes_text_frame
+        prs_notes.text = f"{title}（原生可拆改科研图：文字双击直改；直线/折线/曲线箭头可拖端点；复杂矢量与微图已拆为独立透明高清图层）"
+    except (AttributeError, ValueError):
+        pass
 
-    # Fit figure cleanly into slide body
-    pad_x, top_y, pad_b = 0.32, 0.52, 0.25
+    # Fit figure cleanly into full slide body (zero intrusive top advertisement banner!)
+    pad_x, top_y, pad_b = 0.30, 0.24, 0.24
     avail_w = sw_in - pad_x * 2
     avail_h = sh_in - top_y - pad_b
     sc = min(avail_w / vw, avail_h / vh)
@@ -425,10 +484,10 @@ def add_figure_slide(prs: Presentation, title: str, meta: dict):
     # 1. Visual units in exact original z-order
     pending_conns = []
     for u in meta["units"]:
-        if u["kind"] == "rect":
+        if u["kind"] in ("rect", "ellipse"):
             bb = u["bb"]
             lx, ty, ww, hh = to_in(bb["x"], bb["y"], bb["w"], bb["h"])
-            shp_type = MSO_SHAPE.ROUNDED_RECTANGLE if u.get("rx", 0) >= 3 else MSO_SHAPE.RECTANGLE
+            shp_type = MSO_SHAPE.OVAL if u["kind"] == "ellipse" else (MSO_SHAPE.ROUNDED_RECTANGLE if u.get("rx", 0) >= 3 else MSO_SHAPE.RECTANGLE)
             sh = slide.shapes.add_shape(shp_type, lx, ty, ww, hh)
             fc = _hex_rgb(u.get("fill", ""))
             if fc:
@@ -449,12 +508,16 @@ def add_figure_slide(prs: Presentation, title: str, meta: dict):
                     sh.line.dash_style = MSO_LINE_DASH_STYLE.DASH
             else:
                 sh.line.fill.background()
-        elif u["kind"] == "line":
+        elif u["kind"] in ("line", "elbow_conn", "curve_conn"):
             x1 = Inches(ox + u["x1"] * sc)
             y1 = Inches(oy + u["y1"] * sc)
             x2 = Inches(ox + u["x2"] * sc)
             y2 = Inches(oy + u["y2"] * sc)
-            conn = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, x1, y1, x2, y2)
+            c_type = (
+                MSO_CONNECTOR.ELBOW if u["kind"] == "elbow_conn"
+                else (MSO_CONNECTOR.CURVE if u["kind"] == "curve_conn" else MSO_CONNECTOR.STRAIGHT)
+            )
+            conn = slide.shapes.add_connector(c_type, x1, y1, x2, y2)
             sc_rgb = _hex_rgb(u.get("stroke", ""), (37, 99, 235))
             if sc_rgb:
                 conn.line.color.rgb = sc_rgb
@@ -521,6 +584,18 @@ def add_figure_slide(prs: Presentation, title: str, meta: dict):
         tf.margin_top = tf.margin_bottom = 0
         fsize = Pt(max(5.5, min(22.0, t["fontSize"] * pt_scale * 0.92)))
         c = _hex_rgb(t.get("fill", ""), (15, 23, 42))
+        raw_fam = str(t.get("fontFamily") or "").lower()
+        if "times" in raw_fam:
+            latin_font, ea_font = "Times New Roman", ("SimSun" if ("song" in raw_fam or "simsun" in raw_fam) else "Microsoft YaHei")
+        elif "georgia" in raw_fam:
+            latin_font, ea_font = "Georgia", ("SimSun" if ("song" in raw_fam or "simsun" in raw_fam) else "Microsoft YaHei")
+        elif "song" in raw_fam or "simsun" in raw_fam:
+            latin_font, ea_font = "Times New Roman", "SimSun"
+        elif "arial" in raw_fam or "helvetica" in raw_fam:
+            latin_font, ea_font = "Arial", "Microsoft YaHei"
+        else:
+            latin_font, ea_font = "Microsoft YaHei", "Microsoft YaHei"
+
         text_lines = lines if lines else [t["text"]]
         for li, line_str in enumerate(text_lines):
             p = tf.paragraphs[0] if li == 0 else tf.add_paragraph()
@@ -530,11 +605,18 @@ def add_figure_slide(prs: Presentation, title: str, meta: dict):
                 p.space_after = Pt(0)
             run = p.add_run()
             run.text = line_str
-            run.font.name = "Microsoft YaHei"
+            run.font.name = latin_font
             run.font.size = fsize
             run.font.bold = bool(t["bold"])
+            if t.get("italic"):
+                run.font.italic = True
+            if t.get("underline"):
+                run.font.underline = True
             if c:
                 run.font.color.rgb = c
+            rPr = run._r.get_or_add_rPr()
+            if rPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}ea") is None:
+                rPr.append(parse_xml(f'<a:ea {nsdecls("a")} typeface="{ea_font}"/>'))
 
     # Bind native PowerPoint straight connectors to nearest shape/picture anchor sites (stCxn/endCxn)
     # while preserving exact rendered visual coordinates!

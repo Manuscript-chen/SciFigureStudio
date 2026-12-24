@@ -71,10 +71,11 @@ export function updateFloatBar() {
       : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.3-2.2"/></svg>`;
     html = `<button class="fb-btn" data-fb="brush" type="button">格式刷</button>
       <button class="fb-btn" data-fb="swap" type="button">互换</button>
-      <button class="fb-btn ${locked ? "active" : ""}" data-fb="lock" type="button" aria-label="${locked ? "解锁" : "锁定"}" title="${locked ? "解锁" : "锁定"}">${lockSvg}</button>
+      <button class="fb-btn ${locked ? "active" : ""}" data-fb="lock" type="button" aria-label="${locked ? "解锁" : "锁定防AI改"}">${lockSvg}<span>${locked ? "已锁" : "锁定"}</span></button>
       <button class="fb-btn" data-fb="z_up" type="button" aria-label="上移一层">↑</button>
       <button class="fb-btn" data-fb="z_down" type="button" aria-label="下移一层">↓</button>
-      ${it.kind === "text" && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="dbl" type="button">改字</button><button class="fb-btn" data-fb="halo" type="button">白底</button>` : ""}
+      ${(it.kind === "text" || it.addType === "shape") && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="fs_down" type="button" aria-label="减小字号">A−</button><button class="fb-btn" data-fb="fs_up" type="button" aria-label="增大字号">A+</button>` : ""}
+      ${it.kind === "text" && !locked ? `<button class="fb-btn" data-fb="dbl" type="button">改字</button><button class="fb-btn" data-fb="halo" type="button">白底</button>` : ""}
       ${it.addType === "chart" && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="chart" type="button">改图表</button>` : ""}
       ${it.addType === "formula" && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="math" type="button">改公式</button>` : ""}
       ${canExp ? `<span class="fb-sep"></span><button class="fb-btn ai" data-fb="explode" type="button">打散零件</button>` : ""}
@@ -105,9 +106,20 @@ export function updateFloatBar() {
       else if (a === "math") openMathModal(it);
       else if (a === "del") deleteSelected();
       else if (a === "dbl") _openInlineTextEditor(it);
+      else if (a === "fs_up" || a === "fs_down") {
+        const d = a === "fs_up" ? 1 : -1;
+        pushHistory();
+        if (it.isAdded) it.fontSize = Math.max(7, Math.min(72, (Number(it.fontSize) || 12.5) + d));
+        else getBc(fig.id, it.id).fontDelta = (getBc(fig.id, it.id).fontDelta || 0) + d;
+        commitChange();
+      }
       else if (a === "halo") { pushHistory(); if (it.isAdded) it.whiteHalo = !it.whiteHalo; else getBc(fig.id, it.id).whiteHalo = !getBc(fig.id, it.id).whiteHalo; commitChange(); }
       else if (a === "brush") activateFormatPainter(1);
-      else if (a === "swap") { APP.sideTab = "swap"; _renderSidebar(); }
+      else if (a === "swap") {
+        APP.sideTab = "swap";
+        if (APP.aiDrawerOpen) _toggleAiDrawer(false);
+        _renderSidebar();
+      }
       else if (a === "crop_ai") cropSelectionToAiRef({ openDrawer: true, focusPrompt: true });
       else if (a === "search_sim") searchSimilarForSelection();
       else if (a === "ask_ai") { _toggleAiDrawer(true); document.getElementById("aiPromptInput")?.focus(); }

@@ -27,7 +27,7 @@
   "rules": [
     "ALL text, axis labels, legends, and annotations MUST be in natural, concise academic English (zero Chinese).",
     "Omit duplicate top title banners inside the figure when the LaTeX caption already carries the figure title; use crisp panel letters (a), (b), (c) for multi-panel composites.",
-    "Prefer quantitative clarity: clean 2D/3D charts (sensitivity bands, tornado/pareto rankings, dual-axis trends, georeferenced street/ocean maps via map_tile) and restrained 2-3 ink color schemes legible in grayscale.",
+    "Prefer quantitative clarity and real domain visual anchors: for modeling frameworks, NEVER dump plain bullet-point text lists into Notion/web-style white cards with thick left accent stripes; anchor inputs/policies with real map_tile geography, curated domain photos, pro specimens, or compact tinted academic blocks tightly hugging their text/math.",
     "Distinguish empirical measurements, calibrated simulations, and policy scenarios explicitly via line style (solid vs dashed) and concise legend keys."
   ],
   "pitfalls": [

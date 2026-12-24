@@ -4,6 +4,9 @@ import { ERROR_MESSAGES, GLOBAL_PALETTES } from "/js/catalogs.js";
 import { isOfflineApp, offlineApiGet, offlineApiPost } from "/js/offline-runtime.js";
 
 export const APP = {
+  clientId: `cli_${Math.random().toString(36).slice(2, 10)}`,
+  venueSpec: "nsfc_a4",
+  userZoomed: false,
   boot: null,
   payload: null,
   scenes: {},
@@ -188,13 +191,14 @@ export function hexRgba(hex, a) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
-export function showToast(msg) {
+export function showToast(msg, opts = {}) {
   const t = document.getElementById("toast");
   if (!t) return;
   t.textContent = msg;
   t.classList.add("show");
   clearTimeout(_toastTimer);
-  _toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+  // Sticky toasts (long exports) stay until the next toast replaces them, so progress text never outlives the job silently
+  if (!opts.sticky) _toastTimer = setTimeout(() => t.classList.remove("show"), opts.ms || 2200);
 }
 
 const _LEGACY_PAL_ALIAS = {
@@ -264,9 +268,23 @@ export async function flushSyncScene(bump = true) {
     };
   }
   sc.geometry = geom;
-  const res = await apiPost("/api/scene", { figId: fig.id, scene: sc, bump });
+  const res = await apiPost("/api/scene", {
+    figId: fig.id,
+    scene: sc,
+    bump,
+    baseVersion: sc.version || 1,
+    broadcast: true,
+    senderId: APP.clientId,
+  });
   if (res.ok) {
+    if (res.version) sc.version = res.version;
     APP.dirtySync = false;
+  } else if (res.code === "ERR_VERSION_CONFLICT" && res.scene) {
+    APP.scenes[fig.id] = res.scene;
+    APP.dirtySync = false;
+    _hooks.renderCanvas();
+    _hooks.renderSidebar();
+    showToast(humanError(res));
   } else {
     showToast(humanError(res, "保存画布失败，请检查本地服务是否还在运行。"));
   }
@@ -292,8 +310,12 @@ export function undo() {
   if (!fig) return;
   const h = getHist(fig.id);
   if (!h.past.length) return;
-  const prev = h.past.pop();
-  h.future.push({ scene: JSON.parse(JSON.stringify(getScene(fig.id))), selectedIds: [...APP.selectedIds], isAi: false });
+  const curJson = JSON.stringify(getScene(fig.id));
+  let prev = h.past.pop();
+  // Skip snapshots identical to the current scene (e.g. live color preview + apply double push) so one Ctrl+Z always shows a visible change
+  while (prev && h.past.length && JSON.stringify(prev.scene) === curJson) prev = h.past.pop();
+  if (!prev || JSON.stringify(prev.scene) === curJson) { updateHistoryButtons(); showToast("没有可撤销的改动了"); return; }
+  h.future.push({ scene: JSON.parse(curJson), selectedIds: [...APP.selectedIds], isAi: false });
   APP.scenes[fig.id] = prev.scene;
   if (Array.isArray(prev.selectedIds)) APP.selectedIds = prev.selectedIds.filter((id) => Boolean(findItem(id, fig)));
   if (prev.isAi) {
@@ -310,25 +332,33 @@ export function redo() {
   if (!fig) return;
   const h = getHist(fig.id);
   if (!h.future.length) return;
-  const nxt = h.future.pop();
-  h.past.push({ scene: JSON.parse(JSON.stringify(getScene(fig.id))), selectedIds: [...APP.selectedIds], isAi: false });
+  const curJson = JSON.stringify(getScene(fig.id));
+  let nxt = h.future.pop();
+  while (nxt && h.future.length && JSON.stringify(nxt.scene) === curJson) nxt = h.future.pop();
+  if (!nxt || JSON.stringify(nxt.scene) === curJson) { updateHistoryButtons(); return; }
+  h.past.push({ scene: JSON.parse(curJson), selectedIds: [...APP.selectedIds], isAi: false });
   APP.scenes[fig.id] = nxt.scene;
   if (Array.isArray(nxt.selectedIds)) APP.selectedIds = nxt.selectedIds.filter((id) => Boolean(findItem(id, fig)));
   commitChange();
   showToast("已重做");
 }
 
+export function groupMemberIds(g) {
+  return Array.isArray(g?.memberIds) ? g.memberIds : (Array.isArray(g?.ids) ? g.ids : []);
+}
+
 export function expandWithGroups(ids) {
   const sc = getScene();
   const out = new Set(ids);
   for (const g of (sc.groups || [])) {
-    if ((g.memberIds || []).some((m) => out.has(m))) {
-      for (const m of g.memberIds) out.add(m);
+    const mem = groupMemberIds(g);
+    if (mem.some((m) => out.has(m))) {
+      for (const m of mem) out.add(m);
     }
   }
   return Array.from(out);
 }
 
 export function findGroupOf(id) {
-  return (getScene().groups || []).find((g) => (g.memberIds || []).includes(id)) || null;
+  return (getScene().groups || []).find((g) => groupMemberIds(g).includes(id)) || null;
 }

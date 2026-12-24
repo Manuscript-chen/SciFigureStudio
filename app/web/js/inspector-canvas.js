@@ -1,7 +1,8 @@
 /* Direct Human-Centric Canvas Size, Image Masking, Geometry & Connector Style Inspector Helpers */
 
+import { renderColorChipHtml, openColorStudio } from "/js/color-studio.js";
 import { cropRealPixelRoiCallout, togglePhotoCutout } from "/js/specimen-tools.js";
-import { APP, apiPost, commitChange, escAttr, getBc, pushHistory, showToast } from "/js/state.js";
+import { APP, apiPost, bindImeGuard, commitChange, escAttr, getBc, pushHistory, showToast } from "/js/state.js";
 import { renderCanvas } from "/js/svg-render.js";
 
 const QUICK_SWATCHES = ["#1F3C63", "#2D7268", "#B85D3B", "#3B4992", "#8C6428", "#475569", "#DC2626", "#FFFFFF"];
@@ -237,11 +238,72 @@ const CONN_STYLE_BTNS = [
   ["curved_block", "宽带弧箭"], ["solid_block_arrow", "实心粗箭"],
 ];
 
+// One undo step per slider drag: snapshot before the first input event of each gesture
+export function armSliderHistory(body) {
+  body?.querySelectorAll("input[type=range]").forEach((r) => {
+    r.addEventListener("pointerdown", () => pushHistory());
+    r.addEventListener("keydown", (e) => { if (!e.repeat && e.key.startsWith("Arrow")) pushHistory(); });
+  });
+  body?.querySelectorAll("input[type=text], textarea").forEach((t) => {
+    if (t.id === "layerSearchInp") return;
+    t.addEventListener("focus", () => pushHistory(), { once: true });
+  });
+}
+
+export function renderShapeTextSection(it) {
+  const fs = Math.round((it.fontSize || 12) * 10) / 10;
+  const al = it.textAlignH || "middle";
+  return `<div class="sec">
+    <div class="sec-hd"><span>形状内文字</span><span class="sec-sub">双击画布直改，回车换行</span></div>
+    <textarea class="in-area" id="inShapeTxt" rows="2" placeholder="在图形内部显示文字...">${escAttr(it.innerText || it.text || "")}</textarea>
+    <div class="row">
+      <button type="button" class="btn-sm" id="btnShFsDec" aria-label="字号减小">A−</button>
+      <label class="num-field" style="flex:1;"><span>字号</span><input type="number" class="in-num" id="inShFs" min="6" max="72" step="0.5" value="${fs}"/></label>
+      <button type="button" class="btn-sm" id="btnShFsInc" aria-label="字号增大">A+</button>
+      <button type="button" class="btn-sm ${it.bold !== false ? "active" : ""}" id="btnShBold" aria-label="加粗"><b>B</b></button>
+    </div>
+    ${renderColorChipHtml("btnShapeTxtCol", it.textColor || "#0F172A", "内嵌文字色")}
+  </div>`;
+}
+
+export function bindShapeTextSection(it) {
+  const ta = document.getElementById("inShapeTxt");
+  if (ta) {
+    bindImeGuard(ta);
+    ta.oninput = () => { it.innerText = ta.value; it.text = ta.value; commitChange(true); };
+    ta.onchange = () => { if (ta.value.trim()) it.label = ta.value.trim().split("\n")[0].slice(0, 14); commitChange(false); };
+  }
+  const setFs = (v) => { pushHistory(); it.fontSize = Math.max(6, Math.min(72, Math.round(v * 2) / 2)); commitChange(); };
+  document.getElementById("btnShFsDec")?.addEventListener("click", () => setFs((it.fontSize || 12) - 1));
+  document.getElementById("btnShFsInc")?.addEventListener("click", () => setFs((it.fontSize || 12) + 1));
+  document.getElementById("inShFs")?.addEventListener("change", (e) => setFs(Number(e.target.value) || 12));
+  document.getElementById("btnShBold")?.addEventListener("click", () => { pushHistory(); it.bold = it.bold === false; commitChange(); });
+  document.getElementById("btnShapeTxtCol")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
+    title: "图形内文字色", hex: it.textColor || "#0F172A",
+    onApply: (hex) => { pushHistory(); it.textColor = hex || "#0F172A"; commitChange(); },
+  }));
+}
+
 export function renderConnStyleSection(it) {
   const st = it.connStyle || "straight";
+  const isCurve = st === "curved" || st === "curved_block" || st === "spline";
+  const hasWp = Array.isArray(it.waypoints) && it.waypoints.length >= 3;
+  const off = Math.round(Number(it.curveOffset ?? (st === "curved_block" ? 38 : 36)));
+  const manual = Number.isFinite(Number(it.c1dx));
+  const rad = Math.round(Number(it.cornerRadius ?? 6));
   return `<div class="sec">
-    <div class="sec-hd"><span>连线形态</span></div>
-    <div class="filter-pills">${CONN_STYLE_BTNS.map(([k, lb]) => `<button type="button" class="f-pill ${st === k ? "active" : ""}" data-cstyle="${k}">${lb}</button>`).join("")}</div>
+    <div class="sec-hd"><span>连线形态</span><span class="sec-sub">双击线条加拐点</span></div>
+    <div class="filter-pills">${CONN_STYLE_BTNS.map(([k, lb]) => `<button type="button" class="f-pill ${st === k || (k === "curved" && st === "spline") ? "active" : ""}" data-cstyle="${k}">${lb}</button>`).join("")}</div>
+    ${isCurve && !hasWp ? `
+      <div class="slider-row"><label>曲率</label><input type="range" id="slConnCurve" min="-160" max="160" step="2" value="${manual ? 0 : off}"/><span class="val">${manual ? "手动" : off}</span></div>
+      <div class="seg">
+        <button type="button" class="${it.curveArch === "up" ? "active" : ""}" data-carch="up">向上拱</button>
+        <button type="button" class="${it.curveArch === "down" ? "active" : ""}" data-carch="down">向下弯</button>
+        <button type="button" class="${!it.curveArch ? "active" : ""}" data-carch="">自由</button>
+      </div>
+      ${manual ? `<button type="button" class="btn-sm btn-full" id="btnConnResetCtrl">恢复自动弧度</button>` : `<div class="sec-sub">拖动曲线两端的橙色控制点可单独调整弯曲形态</div>`}` : ""}
+    ${st === "elbow" || hasWp ? `<div class="slider-row"><label>拐角圆度</label><input type="range" id="slConnRadius" min="0" max="30" value="${rad}"/><span class="val">${rad}px</span></div>` : ""}
+    ${hasWp ? `<div class="row"><button type="button" class="btn-sm ${it.smooth ? "active" : ""}" id="btnConnSmooth" style="flex:1;">平滑穿过拐点</button></div>` : ""}
   </div>`;
 }
 
@@ -254,4 +316,31 @@ export function bindConnStyleSection(body, it) {
       commitChange();
     };
   });
+  const sync = (el, txt) => { const v = el?.parentElement?.querySelector(".val"); if (v) v.textContent = txt; };
+  document.getElementById("slConnCurve")?.addEventListener("input", (e) => {
+    it.curveOffset = Number(e.target.value);
+    delete it.c1dx; delete it.c1dy; delete it.c2dx; delete it.c2dy; delete it.ctrlX; delete it.ctrlY;
+    sync(e.target, String(it.curveOffset));
+    commitChange(true);
+  });
+  body.querySelectorAll("[data-carch]").forEach((b) => {
+    b.onclick = () => {
+      pushHistory();
+      it.curveArch = b.dataset.carch;
+      if (it.curveArch && Math.abs(Number(it.curveOffset ?? 36)) < 12) it.curveOffset = 48;
+      delete it.c1dx; delete it.c1dy; delete it.c2dx; delete it.c2dy; delete it.ctrlX; delete it.ctrlY;
+      commitChange();
+    };
+  });
+  document.getElementById("btnConnResetCtrl")?.addEventListener("click", () => {
+    pushHistory();
+    delete it.c1dx; delete it.c1dy; delete it.c2dx; delete it.c2dy;
+    commitChange();
+  });
+  document.getElementById("slConnRadius")?.addEventListener("input", (e) => {
+    it.cornerRadius = Number(e.target.value);
+    sync(e.target, `${it.cornerRadius}px`);
+    commitChange(true);
+  });
+  document.getElementById("btnConnSmooth")?.addEventListener("click", () => { pushHistory(); it.smooth = !it.smooth; commitChange(); });
 }

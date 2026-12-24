@@ -26,11 +26,14 @@ export function registerShortcutCallbacks(cbs) {
   _cb = { ..._cb, ...cbs };
 }
 
+const _TEXT_INPUT_TYPES = new Set(["", "text", "search", "url", "tel", "email", "password", "number"]);
+
 function _isTextInputFocused() {
   const el = document.activeElement;
   if (!el) return false;
   const tag = (el.tagName || "").toUpperCase();
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag === "INPUT") return _TEXT_INPUT_TYPES.has(String(el.type || "").toLowerCase());
   if (el.isContentEditable) return true;
   return false;
 }
@@ -67,6 +70,19 @@ function _copySelectionToClipboard() {
         textAlign: bc.textAlign || "middle", colorHex: bc.colorHex || "#0f172a",
         whiteHalo: Boolean(bc.whiteHalo), boxFill: bc.boxFill || "", boxStroke: bc.boxStroke || "",
         rotate: bc.rotate || 0, locked: false,
+      });
+    } else if (it.svg) {
+      const bb = APP.bboxMap[id] || APP.rawBboxMap[id] || { x: 120, y: 120, width: 120, height: 80 };
+      const rbb = APP.rawBboxMap[id] || bb;
+      const bc = getBc(fig.id, id);
+      items.push({
+        isAdded: true, addType: "raw_svg", kind: it.kind || "module",
+        label: (it.label || "复制元件").slice(0, 24),
+        x: Math.round(bb.x * 10) / 10, y: Math.round(bb.y * 10) / 10,
+        w: Math.max(12, Math.round(bb.width * 10) / 10), h: Math.max(12, Math.round(bb.height * 10) / 10),
+        rawViewBox: `${rbb.x.toFixed(1)} ${rbb.y.toFixed(1)} ${Math.max(1, rbb.width).toFixed(1)} ${Math.max(1, rbb.height).toFixed(1)}`,
+        svgMarkup: it.svg, colorHex: bc.colorHex || "", strokeHex: bc.strokeHex || "",
+        fillOpacity: bc.fillOpacity, rotate: bc.rotate || 0, zOffset: 18, locked: false,
       });
     }
   }
@@ -261,7 +277,13 @@ export function initGlobalShortcuts() {
         if (it.isAdded) {
           it.x = Math.round(((Number(it.x) || 0) + dx) * 10) / 10;
           it.y = Math.round(((Number(it.y) || 0) + dy) * 10) / 10;
-          if (it.addType === "connector") { it.x2 += dx; it.y2 += dy; }
+          if (it.addType === "connector") {
+            it.x2 = Math.round(((Number(it.x2) || 0) + dx) * 10) / 10;
+            it.y2 = Math.round(((Number(it.y2) || 0) + dy) * 10) / 10;
+            if (Array.isArray(it.waypoints)) it.waypoints = it.waypoints.map((p) => [Math.round((p[0] + dx) * 10) / 10, Math.round((p[1] + dy) * 10) / 10]);
+            if (it.ctrlX != null) it.ctrlX = Math.round((Number(it.ctrlX) + dx) * 10) / 10;
+            if (it.ctrlY != null) it.ctrlY = Math.round((Number(it.ctrlY) + dy) * 10) / 10;
+          }
         } else if (it.isAiRegion) {
           it.rect.x += dx; it.rect.y += dy;
         } else {

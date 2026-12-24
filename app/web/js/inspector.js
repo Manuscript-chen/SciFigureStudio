@@ -3,7 +3,7 @@
 import { CANVAS_STYLES, DASH_OPTIONS, FONT_FAMILIES, GLOBAL_PALETTES, MARKER_OPTIONS } from "/js/catalogs.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { extractDocumentColors, openColorStudio, renderColorChipHtml, replaceDocumentColor } from "/js/color-studio.js";
-import { bindCanvasSizeSection, bindConnStyleSection, bindGeometrySection, bindImageCraftSection, bindQuickSwatchRow, renderCanvasSizeSection, renderConnStyleSection, renderGeometrySection, renderImageCraftSection, renderQuickSwatchRow } from "/js/inspector-canvas.js";
+import { armSliderHistory, bindCanvasSizeSection, bindConnStyleSection, bindGeometrySection, bindImageCraftSection, bindQuickSwatchRow, bindShapeTextSection, renderCanvasSizeSection, renderConnStyleSection, renderGeometrySection, renderImageCraftSection, renderQuickSwatchRow, renderShapeTextSection } from "/js/inspector-canvas.js";
 import { renderSameTypeSwapTab } from "/js/inspector-swap.js";
 import { openMathModal } from "/js/math-modal.js";
 import { applyScholarlyTypographyMode, convertConnectorToCorridor, sendConnectorsToUnderlay } from "/js/specimen-tools.js";
@@ -54,6 +54,7 @@ export function renderSidebar() {
   if (!body || !fig) { if (body) body.innerHTML = ""; return; }
   if (tabId === "swap") renderSameTypeSwapTab(body, fig);
   else renderPropsTab(body, fig);
+  armSliderHistory(body);
 }
 
 function renderPropsTab(body, fig) {
@@ -483,19 +484,14 @@ function renderPropsTab(body, fig) {
   const curFillMode = it.isAdded ? (it.fillMode || (it.gradient ? "gradient" : "solid")) : (bc?.fillMode || "solid");
   const curFill1 = it.isAdded ? (it.fillHex || "#1E56C5") : (bc?.colorHex || "");
   const curFill2 = it.isAdded ? (it.fillHex2 || "") : (bc?.fillHex2 || "");
-  const curOp = Math.round(((it.isAdded ? it.fillOpacity : bc?.fillOpacity) ?? 0.22) * 100);
+  const curOp = Math.round(((it.isAdded ? it.fillOpacity : bc?.fillOpacity) ?? (it.addType === "shape" || it.kind === "plate" ? 0.22 : 1)) * 100);
   const curStrokeMode = it.isAdded ? (it.strokeMode || "solid") : (bc?.strokeMode || "solid");
   const curStrokeHex = it.isAdded ? (it.strokeHex || "#1E56C5") : (bc?.strokeHex || "");
   const curSw = it.isAdded ? (it.strokeWidth ?? 1.6) : (bc?.strokeWidth ?? 0);
   const canExp = !it.isAiRegion && canExplodeBlock(id);
 
   body.innerHTML = hdr + `
-    ${it.isAdded && it.addType === "shape" ? `
-      <div class="sec">
-        <div class="sec-hd"><span>形状内嵌文字</span><span class="sec-sub">双击画布直改</span></div>
-        <input type="text" class="in-text" id="inShapeTxt" value="${escAttr(it.innerText || it.text || "")}" placeholder="在图形内部显示文字..."/>
-        ${renderColorChipHtml("btnShapeTxtCol", it.textColor || "#0F172A", "内嵌文字色")}
-      </div>` : ""}
+    ${it.isAdded && it.addType === "shape" ? renderShapeTextSection(it) : ""}
     <div class="sec">
       <div class="sec-hd"><span>填充颜色</span></div>
       <div class="seg">
@@ -541,11 +537,7 @@ function renderPropsTab(body, fig) {
     commitChange();
   });
   const stxt = document.getElementById("inShapeTxt");
-  if (stxt) { bindImeGuard(stxt); stxt.oninput = () => { it.innerText = stxt.value; it.text = stxt.value; commitChange(true); }; stxt.onchange = () => commitChange(false); }
-  document.getElementById("btnShapeTxtCol")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
-    title: "图形内文字色", hex: it.textColor || "#0F172A",
-    onApply: (hex) => { pushHistory(); it.textColor = hex || "#0F172A"; commitChange(); },
-  }));
+  if (stxt) bindShapeTextSection(it);
   body.querySelectorAll("[data-fmode]").forEach((b) => b.onclick = () => {
     pushHistory();
     if (it.isAdded) { it.fillMode = b.dataset.fmode; it.gradient = b.dataset.fmode === "gradient"; } else if (bc) bc.fillMode = b.dataset.fmode;

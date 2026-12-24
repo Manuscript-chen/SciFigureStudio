@@ -1,6 +1,6 @@
 /* Direct On-Canvas Free-Stretch Resize (8 Handles, Single + Group) & Lollipop Rotation Handle */
 
-import { APP, commitChange, findItem, getBc, getCurFig, isLocked, pushHistory } from "/js/state.js";
+import { APP, apiPost, commitChange, findItem, getBc, getCurFig, isLocked, pushHistory } from "/js/state.js";
 
 let _clientToSvg = () => ({ x: 0, y: 0 });
 let _renderCanvas = () => {};
@@ -110,11 +110,26 @@ export function startFreeResize(e, ids, handle) {
       }
       _renderCanvas();
     };
-    const onUp = () => {
+    const onUp = async () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       APP.dragMode = null;
-      if (changed) commitChange();
+      if (!changed) return;
+      if (it.isAdded && it.addType === "chart" && it.chartSpec) {
+        const oldAr = (it.origW || orig.w) / Math.max(it.origH || orig.h, 1);
+        const newAr = it.w / Math.max(it.h, 1);
+        if (Math.abs(newAr - oldAr) / Math.max(oldAr, 0.1) > 0.06) {
+          const nextSpec = { ...it.chartSpec, width: Math.round(it.w), height: Math.round(it.h) };
+          const r = await apiPost("/api/chart/render", nextSpec);
+          if (r.ok && r.innerGroup) {
+            it.chartSpec = nextSpec;
+            it.svgMarkup = r.innerGroup;
+            it.origW = r.rawW || r.width || it.w;
+            it.origH = r.rawH || r.height || it.h;
+          }
+        }
+      }
+      commitChange();
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -200,7 +215,10 @@ export function startRotateDrag(e, ids) {
 
   let cx = 0, cy = 0;
   if (activeIds.length === 1) {
-    const rb = APP.rawBboxMap[activeIds[0]] || APP.bboxMap[activeIds[0]];
+    const curIt = findItem(activeIds[0], fig);
+    const rb = (curIt && !curIt.isAdded)
+      ? (APP.bboxMap[activeIds[0]] || APP.rawBboxMap[activeIds[0]])
+      : (APP.rawBboxMap[activeIds[0]] || APP.bboxMap[activeIds[0]]);
     cx = rb.x + rb.width / 2; cy = rb.y + rb.height / 2;
   } else {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;

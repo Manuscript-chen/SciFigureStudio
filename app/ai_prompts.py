@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 
 from style_profile_loader import format_style_profile_block, resolve_style_profile
 
-PROMPT_VERSION = "v3.1"
+PROMPT_VERSION = "v3.3"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -29,9 +29,11 @@ _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部
    - **MATLAB/数模色阶提示**：凡原图为典型 MATLAB 风格“深蓝→青绿→明黄”三维曲面、等高线或点阵场，色阶务必选 `cmap: "parula"`（正序高值亮黄低值深蓝；若原图高值深蓝低值亮黄则用 `"parula_r"`），切勿混用偏紫发暗的 `viridis`！
 7. 内置矢量标本与图标（200+ 高精离线科研标本 + 40 Bioicons + 211 Lucide + 16 CC0实拍，优先直用免联网）：
    - 先可调用 `studio_tools.py list-specimens --query "<关键词>"` 浏览精准 ID，再用 `{"op":"add_specimen","query":"精准ID或中英文关键词","x":...,"y":...,"w":...,"h":...,"color":"","z_offset":25}` 一键置入（禁止自己手绘粗糙火柴人或简笔几何敷衍专业设备/拓扑/算法图标！）。
-8. 软件内置公开素材/开源图标/真实地理底图检索（必须通过 `studio_tools.py search` 获取，下载后自带许可与缓存路径）：
-   - 开源矢量图标（支持竖线 `|` 一次并行批量搜多个！）与开放实景/插画/SVG检索：`python "<tools_py>" --server <url> search --mode asset --kind icon|photo|svg --query "q1|q2|q3" --max-results 1`（实时检索 Iconify 20万+ 开源精细矢量图标、Openverse CC/PD 高清实景插画与 Wikimedia Commons 地图 SVG；多枚图标务必用 `|` 合并成**1 条批量命令** 2 秒拉齐！）
-   - 真实地理底图瓦片获取（全免 Key）：`python "<tools_py>" --server <url> search --mode map_tile --bbox lon0,lat0,lon1,lat1 --style street_nolabels|light_gray|dark_gray|ocean_bathymetry|satellite|street_gray|osm`（**城市路网热力图优先用 `street_nolabels`**——纯白清晰路网零地名文字噪点；海洋地形用 `ocean_bathymetry`，洋流/风场/波浪底图用 `dark_gray` 引擎自动抠出干净陆地与海岸线；直接传入 `grid_map`/`field_panel` 的 `style_spec.basemapPath`！）
+8. 软件内置专业科研素材/实景图/真实地理底图检索（必须通过 `studio_tools.py search` 获取，下载后自带许可与缓存路径）：
+   - **Bioicons 2,829 枚开源科研 Illustrator 级矢量图（优先于普通网页小图标！）**：`python "<tools_py>" --server <url> search --mode asset --kind sci_vector --query "q1|q2|q3" --max-results 2`（自动直连 Bioicons 生物/医学/化学/仪器/分子/物理专业多色矢量 + Commons 科研 SVG；多主题用 `|` 合并成 1 条批量命令秒拉齐，配合 `add_raw_svg(svg_file=...)` 无缝导入且引擎自动隔离渐变 ID！）
+   - **Wikipedia 专家精选实景/工程图 + Openverse 高清 CC/PD 实景**：`python "<tools_py>" --server <url> search --mode asset --kind photo --query "q1|q2|q3" --max-results 2`（优先命中维基百科词条专家精选的真实电站/工程剖面/湿地海堤/显微切片/人文场景实拍与图示，零摇滚乐队/杂图干扰！）
+   - **轻量图标回退（仅用于纯辅助小徽标，严禁拿 16px 网页细线图标当科研主视觉）**：`--mode asset --kind icon`
+   - 真实地理底图瓦片获取（全免 Key）：`python "<tools_py>" --server <url> search --mode map_tile --bbox lon0,lat0,lon1,lat1 --style street_nolabels|light_gray|dark_gray|ocean_bathymetry|world_physical|satellite|street_gray|osm`（城市路网热力图优先 `street_nolabels`；海岸/海洋/地形研究区用 `ocean_bathymetry`/`satellite`/`world_physical`，直接传入 `add_image` 或 `grid_map`/`field_panel` 的 `style_spec.basemapPath`！）
    - 公开素材合成入画布：`{"op":"add_image","path":"<search返回的ai_search_cache本地路径>","x":...,"y":...,"w":...,"h":...,"clip_shape":"none|circle|ellipse|roundrect","rx":8,"fit":"cover|contain","soft_edge":false,"opacity":1.0,"frame_border":false,"z_offset":10}`（严禁传入参考原图路径，系统 SHA-256 强制拦截）
 9. 自定义可编辑矢量微插画/导入开源图标 SVG：`{"op":"add_raw_svg","label":"名称","svg_file":"<可选：search返回的.svg路径>","raw_viewbox":"0 0 100 100","svg_markup":"<path .../>","color":"#hex","x":...,"y":...,"w":...,"h":...,"z_offset":20}`
    - 严禁在 `add_raw_svg` 内嵌 `<image>` 粘贴参考原图；当需要专业学科图标、精致地理轮廓或徽章时，优先用 `add_specimen` 或 `search --mode asset --kind icon|svg` + `svg_file` 导入精细开源矢量，严禁用粗糙简笔几何图形敷衍！
@@ -171,17 +173,24 @@ def build_canvas_ai_prompt(
             "用户当前**未提供目标参考原图**，仅给出科研逻辑、论文段落或原始数据。严禁直接堆砌廉价“AI 味 PPT 方框图”，必须严格走完【先寻锚规划 → 后软件内分层出图 → 再六维审稿自检】四步原创闭环：\n\n"
             "【通用硬审美底线（跨场景永久生效）】\n"
             "- **零重叠、零压线、零压框、零越界、零火柴人、零圆点拼盘**（6 项硬指标必须全为 0）；\n"
-            "- **反 AI 味减法与紧凑平衡原则**：先确定 1~2 个视觉主角，主动让次要局部变简、变素、变空；信任严格网格对齐、字号落差与留白呼吸感，绝不给每个短语硬套彩色圆角矩形 PPT 框或堆砌无意义的装饰小图标；**容器高度须紧贴内容（上下内边距 10~18px，杜绝框内超过 35% 空白空洞），多层架构各层厚度随内容密度自然配比（内容多则厚、内容精则薄）**；\n"
-            "- **连线精准衔接与微图高对比铁律**：底层连线网（`z=11~14`）垫在实体零件（`z=25`）之下自然藏端衔接，**源/目标连线端点距边界严控在 6~14px（杜绝 >30px 悬空断档），多路分叉汇合圆点共用精确同一 `(x,y)` 整数坐标，弧线瞄准核心图形几何中心**；长跨距反馈走外侧走廊；在有色 2.5D 层板上嵌入定量微图时，务必垫极淡半透明纸背板（`#ffffff`, `fill_opacity: 0.78`, `stroke_mode:\"none\"`）或采用深炭墨 `#111827` 坐标轴确保黑白打印高对比度；渐变形体绝不边缘发白形成渐变白洞；\n"
-            "- **100% 软件内原生可拆改**：所有元素通过 `studio_tools.py` 写入当前画布，文字、形状、数据图、连线、公式、标本各自独立可点击编辑；禁止调用任何外部生图模型或软件外独立绘图脚本。\n\n"
+            "- **彻底封杀“框套框（套娃描边）”、“网页粗彩条白卡片”、“瘦长多米诺胶囊条”与“2.5D 层板叠满白大卡片”**：**严禁框套框**——外层分区 `(a)/(b)/(c)`、物理/几何剖面图、三维坐标系与独立公式块**一律不得套外层描边框**（直接落在纯白画布上靠留白与清晰标题分栏！整张机理图带描边方框严控在 `<= 3` 个，能无框绝不加框）；严禁“白底矩形左侧贴粗竖彩条”网页组件，严禁并排立等高瘦长空胶囊条，**严禁在 2.5D 透视层板内部铺满大面积白底圆角卡片把透视层板盖死**（标本与无框裸字直接浮在透视薄面上，仅嵌入式定量微图紧贴坐标区可垫淡白半透明背板！）；容器高度紧贴内容（内边距 `10~18px`），杜绝 `>25%` 框内死白空洞；\n"
+            "- **精准媒介边界（科学实景 vs 杂乱生活快照），杜绝画风断层**：先确定 1~2 个真正有科学视觉密度的主角；**真实实拍照片（`--kind photo`）仅用于真实地理/工程设施/显微切片/科学实验或单一极简干净环境锚点**，**严禁在高层交互/服务/人文逻辑层乱抓多张光线杂乱、背景繁杂的日常快照（如杂乱室外人物照、杂物特写、强色偏室内照）把学术架构拉低成宣传册**；高层系统服务模块与底层硬件应统一选用 201 库高精 2.5D 立体标本或 Bioicons 科研矢量保持全图画风高度一致，同时严禁拿 16px 扁平网页细线 UI 图标充当主角，且必须通过“去文字盲测”！\n"
+            "- **分场景物理合理性与精准 CAD 级几何铁律**：概念架构/分子通路图可使用清晰示意比例；但凡属于**共处同一物理空间的光学、力学、工程装备或剖面机理图**（光线反射、阴影/挡光、受力、流场），① **严禁把百米级宏观设施与米级局部硬塞成失真卡通比例，即使画了断轴线也不得在局部放大图同一地平线上硬塞一个“袖珍玩具模型”**（局部放大剖面只画精准局部构件与出射方向引导标，宏观设施交给真实精选实景照片或 Python 三维仿真渲染）；② **严禁使用粗黑描边（`stroke_width >= 1.5`）配扁平死色矩形或儿童贴纸式小图标硬画物理/工程器件**，几何构件须采用精细浅灰/细线 CAD 工程剖面质感（`0.7~1.0px` 细线配柔和金属/玻璃渐层，平行入射光束替代贴纸光源）；③ 所有法线垂直（$\\mathbf{n}\\perp$ 表面）、反射等角（$\\theta_i=\\theta_r$）及平行投影边界**必须先用精确解析几何/三角函数算出端点坐标再写入 JSON**，严禁盲猜坐标画歪；\n"
+            "- **连线精准衔接与微图清晰度铁律**：底层连线网（`z=11~14`）垫在实体零件（`z=25`）之下自然藏端衔接，源/目标端点距边界控制在 `6~14px`（杜绝 `>30px` 悬空断档），多路分叉汇合圆点共用同一精确整数 `(x,y)` 坐标；有色底板上的定量微图垫淡白半透明背板（`#ffffff`, `fill_opacity: 0.78`, `stroke_mode:\"none\"`），微图图例必须置于曲线空白象限（绝不压曲线尾部）；渐变形体绝不边缘发白形成渐变白洞；\n"
+            "- **100% 软件内原生可拆改**：所有元素通过 `studio_tools.py` 写入当前画布，文字、形状、数据图、连线、公式、标本、实景各自独立可点击编辑；禁止调用任何外部生图模型或软件外独立绘图脚本。\n\n"
             "【无原图原创配图四步强制闭环】\n"
-            f"步骤 1（自动寻锚 — 严禁盲画）：\n"
-            f"  1) 先调用原型库匹配命令获取最契合当前科研表达意图的结构原型（只学习其叙事分区、配色比例与密度上限，**严禁死套固定坐标**）：\n"
+            f"步骤 1（强制寻锚与专业图素寻源 — 严禁偷懒空手硬画！）：\n"
+            f"  1) 先匹配最契合当前科研表达意图的结构原型（学习叙事骨架与密度上限，严禁死套固定坐标）：\n"
             f"     \"{py_exe}\" \"{tools_py}\" --server {server_url} match-prototypes --intent \"<用10~20字概括本图核心逻辑与图型>\" --profile {prof_id}\n"
-            f"  2) 同步调用双通道内置检索获取 1~2 张同域顶刊参考图作为视觉审美锚点，并按需拉取所需的真实地理底图（`map_tile`）、高清 CC/PD 实拍（`--mode asset --kind photo`）或先跑 `list-specimens` 挑选 201 件本地高精科研标本：\n"
+            f"  2) 检索 1~2 张同域顶刊参考图作为审美锚点：\n"
             f"     \"{py_exe}\" \"{tools_py}\" --server {server_url} search --mode paper --query \"<英文图型与学科检索词>\" --max-results 3\n"
-            "步骤 2（显性视觉设计规划 — 动笔前先立意）：在调用 `apply` 前先用 5 行简明锁定：① 视觉隐喻与空间骨架（横向/分栏/多层透视/多面板 a-b-c）及 1~2 个主角；② 主动减法与留白规划（留白占比与删去哪些多余边框/图标）；③ 克制配色盘（主色/辅色/强调色/墨色 hex 与面积比）；④ 字体层级与单块字数上限；⑤ 真实媒介分工（哪些用 `add_chart` 真实数据图、哪些用本地标本/实拍、哪些用无边框裸字）。\n"
-            f"步骤 3（软件内分层出图）：先把完整 JSON 操作数组写入 `drafts/tmp_ops_{fig_id}.json`，再调用 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"原创构图初稿\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"` 一次性落盘（先 `set_canvas` 定好合适画幅与纯白/淡雅纸底，按 `底层底板 z=1~8 → 数据图/地理底图 z=10~15 → 连线弧网 z=12~18 → 前景高精标本/实拍 z=22~28 → 顶层文字与公式 z=32~40` 分层构建）。\n"
+            "  3) **强制专业视觉寻源（针对每个具象科研对象必做，绝不手敲 20 行简陋 SVG 或空文字框敷衍！）**：\n"
+            f"     - 凡涉及真实工程设施、自然场景、显微切片、硬件或人文场景 → 必调 `\"{py_exe}\" \"{tools_py}\" --server {server_url} search --mode asset --kind photo --query \"<英文专业词1|专业词2>\" --max-results 2` 拉取 Wikipedia 专家精选实景/专业图示；\n"
+            f"     - 凡涉及生物/医学/化学/仪器/分子/科研对象 → 必调 `list-specimens` + `\"{py_exe}\" \"{tools_py}\" --server {server_url} search --mode asset --kind sci_vector --query \"<英文专业词1|专业词2>\" --max-results 2` 获取 Bioicons 2,829 枚专业科研 Illustrator 矢量图；\n"
+            f"     - 凡涉及海岸/城市/流域/区域地理空间 → 必调 `search --mode map_tile --bbox ... --style ocean_bathymetry|satellite|street_nolabels` 拉取真实地理底图！\n"
+            "     - 下载后请用读图工具快速目视挑选最清晰、画风统一的高质量素材入画（剔除不贴题或低清杂图）。\n"
+            "步骤 2（显性视觉设计规划 + 去文字盲测）：在调用 `apply` 前用 5 行锁定：① 视觉主角与空间骨架（回答“去文字盲测”：遮掉所有字后读者能看到什么具象科研画面？跨尺度物理如何分宏观与局部放大？）；② 主动减法与反网页卡片策略（明确不使用左竖粗彩条白卡片或瘦长空胶囊，单块紧贴内容）；③ 克制配色盘（主/辅/强调/墨色 hex 与面积比）；④ 字体层级与单块字数上限；⑤ 真实专业媒介分工（列出实际选用的专业实景照片/地理底图/Bioicons 矢量/201 标本/Matplotlib 图表，以及物理矢量精确三角坐标校核结果）。\n"
+            f"步骤 3（软件内分层出图）：先把完整 JSON 操作数组写入 `drafts/tmp_ops_{fig_id}.json`，并**必须在同一执行流内立刻继续调用** `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"原创构图初稿\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"` 一次性落盘（严禁写完 JSON 或说完规划就提前结束对话！先 `set_canvas` 定好合适画幅与纯白/淡雅纸底，按 `底层底板 z=1~8 → 数据图/地理底图 z=10~15 → 连线弧网 z=12~18 → 前景高精标本/实拍 z=22~28 → 顶层文字与公式 z=32~40` 分层构建）。\n"
             f"步骤 4（六维出版级审美自检与精修）：执行 `\"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id}`，立刻用读图工具高分辨率打开返回的 `pngPath`，从六个维度以顶刊/国奖审稿人零容忍眼光自查：\n"
             "  ① **构图平衡与视觉主角**：主次是否一眼分明、是否歪斜或头重脚轻？\n"
             "  ② **视觉引导与逻辑因果**：顺着箭头或面板标号能否不看正文就读懂完整科学逻辑？\n"

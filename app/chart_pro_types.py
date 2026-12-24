@@ -6,6 +6,7 @@ Zero single-figure hardcoding.
 """
 from __future__ import annotations
 
+from chart_fonts import font_kwargs
 import logging
 import math
 import pathlib
@@ -55,7 +56,7 @@ def _num_col(rows: List[List[str]], idx: int) -> np.ndarray:
 def _apply_common_axes(ax: Any, title: str, xlabel: str, ylabel: str, spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
     fs = float(opts.get("fontSize", 9.5))
     ff = spec.get("fontFamily") or opts.get("fontFamily") or ""
-    kw_f = {"fontfamily": ff} if ff else {}
+    kw_f = font_kwargs(ff)
     if title and not opts.get("borderless"):
         ax.set_title(title, fontsize=fs + float(spec.get("titleDelta", 1.5)), fontweight=spec.get("titleWeight", "bold"), color=spec.get("titleColor", "#111827"), pad=float(spec.get("titlePad", 8)), **kw_f)
     if xlabel and not opts.get("borderless"):

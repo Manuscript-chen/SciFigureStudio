@@ -1525,9 +1525,153 @@
     color: #111318;
     border: 2px solid var(--sel-blue);
     border-radius: 6px;
-    padding: 3px 8px;
+    padding: 4px 8px;
     box-shadow: var(--sh-pop);
     outline: none;
+    resize: none;
+    overflow: hidden;
+    line-height: 1.34;
+    white-space: pre-wrap;
+    font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  }
+
+  /* Layers: kind glyph, hover-only reorder/delete, pinned lock & eye */
+  .layer-hint {
+    font-size: 11px;
+    color: var(--ink-3);
+    padding: 2px 2px 6px;
+  }
+  .layer-kind {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    fill: none;
+    stroke: var(--ink-3);
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .layer-row.active .layer-kind {
+    stroke: var(--sel-blue);
+  }
+  .layer-row.is-child {
+    padding-left: 22px;
+  }
+  .layer-mini {
+    min-width: 22px;
+    height: 22px;
+    padding: 0 4px;
+    border-radius: 4px;
+    display: inline-grid;
+    place-items: center;
+    color: var(--ink-3);
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+  .layer-mini .ico-xs {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.4;
+  }
+  .layer-mini.danger {
+    color: var(--danger);
+  }
+  .layer-mini.armed {
+    background: var(--danger);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .layer-mini.layer-pin.locked {
+    color: var(--warn);
+  }
+  .layer-mini.layer-pin.off {
+    color: var(--line-strong);
+  }
+  .layer-tools {
+    display: none;
+    align-items: center;
+    gap: 1px;
+  }
+  .layer-row:hover .layer-tools,
+  .layer-row.active .layer-tools,
+  .layer-tools:has(.armed) {
+    display: inline-flex;
+  }
+  .layer-row .layer-pin[data-llk]:not(.locked) {
+    opacity: 0;
+  }
+  .layer-row:hover .layer-pin[data-llk],
+  .layer-row.active .layer-pin[data-llk] {
+    opacity: 1;
+  }
+
+  /* Pick & Group Mode */
+  .canvas-stage.pick-mode #mainSvg .svg-atom.is-backdrop {
+    pointer-events: none;
+  }
+  .canvas-stage.pick-mode #mainSvg .svg-atom {
+    cursor: copy;
+  }
+  .pick-bar {
+    position: absolute;
+    left: 50%;
+    top: 62px;
+    transform: translateX(-50%) translateY(-6px);
+    z-index: var(--z-float);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 6px;
+    border-radius: var(--r-lg);
+    background: var(--chrome);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--sh-dock);
+    opacity: 0;
+    pointer-events: none;
+    white-space: nowrap;
+    transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+  }
+  .pick-bar.show {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(-50%) translateY(0);
+  }
+  .pick-count {
+    font-size: 12px;
+    color: var(--ink-2);
+    padding: 0 6px;
+  }
+  .pick-btn {
+    height: 28px;
+    padding: 0 9px;
+    border-radius: var(--r-sm);
+    font-size: 12px;
+    color: var(--ink);
+  }
+  .pick-btn:disabled {
+    color: var(--line-strong);
+    cursor: default;
+  }
+  .pick-btn.ai {
+    color: var(--ai);
+    font-weight: 600;
+  }
+  .pick-btn.primary {
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+  .pick-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--line);
+  }
+  .hud-btn.active {
+    background: var(--accent);
+    color: var(--accent-fg);
   }
   .hover-tag {
     position: fixed;
@@ -1576,6 +1720,107 @@
     top: 54px;
     bottom: auto;
   }
+
+  /* Empty-Canvas Scene Preset Starter Card */
+  .onboard-card {
+    position: absolute;
+    z-index: var(--z-hud);
+    width: min(460px, calc(100% - 32px));
+    padding: 16px 18px;
+    border-radius: var(--r-lg);
+    background: var(--chrome);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--sh-dock);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .ob-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ob-head strong {
+    font-size: 14px;
+    color: var(--ink);
+  }
+  .ob-head span {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .ob-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .ob-preset {
+    padding: 9px 10px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line-strong);
+    background: var(--panel);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    text-align: left;
+    transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+  }
+  .ob-preset strong {
+    font-size: 12px;
+    color: var(--ink);
+  }
+  .ob-preset span {
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+  .ob-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: flex-end;
+  }
+
+  /* Simultaneous Upper Property & Lock Split Dock inside AI Co-Working Panel (>=1440px) */
+  .ai-top-tabs {
+    flex-shrink: 0;
+  }
+  .ai-split-props {
+    flex-shrink: 0;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 168px;
+    overflow-y: auto;
+  }
+  .ai-sp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+  .ai-sp-head strong {
+    color: var(--ink);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ai-sp-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .hud-btn.has-warn {
+    background: var(--warn-bg);
+    color: var(--warn);
+    border-color: var(--warn-bd);
+    font-weight: 600;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1586,6 +1831,8 @@
     .fb-btn:hover,
     .layer-row:hover:not(.active),
     .layer-act:hover,
+    .layer-mini:hover:not(.armed),
+    .pick-btn:hover:not(:disabled):not(.primary),
     .sfs-drop-opt:hover:not(.active),
     .pal-row:hover:not(.active),
     .chat-sug-btn:hover,
@@ -1607,7 +1854,8 @@
       background: var(--danger-hover-bg);
       color: var(--danger-hover);
     }
-    .swap-card:hover {
+    .swap-card:hover,
+    .ob-preset:hover {
       border-color: var(--sel-blue);
     }
   }

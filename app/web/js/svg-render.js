@@ -1,21 +1,22 @@
 /* Live SVG Canvas Renderer (Formula + Exploded Raw Parts + True Stack Order + Overlap Highlighter) */
 
 import { renderTransformHandles } from "/js/canvas-transform-ops.js";
+import { renderConnectorOverlay, syncBoundConnectors } from "/js/connector-edit.js";
+import { isBackdropItem, renderPickDecor } from "/js/pick-mode.js";
 import { CANVAS_STYLES } from "/js/catalogs.js";
 import { APP, escAttr, findItem, getCurFig, getPal, getScene, hexRgba, isLocked } from "/js/state.js";
-import { buildGradientDef, ensureMarker, getManifestVecSvg, renderConnectorMarkup, renderShapeMarkup } from "/js/svg-shapes.js";
-import { renderImageItemMarkup } from "/js/specimen-tools.js";
+import { renderLiveRulers, updateVenueFontWarning } from "/js/studio-collab-ui.js";
+import { ensureMarker, getManifestVecSvg } from "/js/svg-shapes.js";
+import { applyVecRecolor, buildAddedItemMarkup, decorateAttachedItem } from "/js/svg-item-render.js";
 import { applySemanticPaletteToGroup } from "/js/theme-engine.js";
-import { applyEffectAttributes, renderEnhancedTextMarkup } from "/js/textbox-wordart.js";
+import { applyEffectAttributes } from "/js/textbox-wordart.js";
 
 let _bindElementEvents = () => {};
-let _startConnectorHandleDrag = () => {};
 let _applyCanvasTransform = () => {};
 let _updateFloatBar = () => {};
 
 export function registerRenderCallbacks(cbs) {
   if (cbs.bindElementEvents) _bindElementEvents = cbs.bindElementEvents;
-  if (cbs.startConnectorHandleDrag) _startConnectorHandleDrag = cbs.startConnectorHandleDrag;
   if (cbs.applyCanvasTransform) _applyCanvasTransform = cbs.applyCanvasTransform;
   if (cbs.updateFloatBar) _updateFloatBar = cbs.updateFloatBar;
 }
@@ -35,39 +36,6 @@ export function composeTransform(bb, bc) {
     parts.push(`translate(${(-cx).toFixed(1)},${(-cy).toFixed(1)})`);
   }
   return parts.join(" ");
-}
-
-function applyVecRecolor(g, fillHex, strokeHex, kind, fillOp, svgRoot = null, gid = "", bc = null) {
-  const shapes = Array.from(g.querySelectorAll("rect, path, polygon, circle, ellipse, line, polyline"))
-    .filter((s) => !s.closest("text") && s.getAttribute("data-hit-pad") !== "1");
-  const fillMode = bc?.fillMode || "";
-  const strokeMode = bc?.strokeMode || "";
-  const gradUrl = (fillMode === "gradient" && svgRoot && gid)
-    ? buildGradientDef(svgRoot, `grad_${gid}`, fillHex || "#2563eb", bc?.fillHex2 || "", fillOp ?? (kind === "plate" ? 0.28 : 0.25), bc?.gradAngle ?? 90)
-    : "";
-  shapes.forEach((sh, idx) => {
-    const f = (sh.style?.fill || sh.getAttribute("fill") || "").trim().toLowerCase();
-    const s = (sh.style?.stroke || sh.getAttribute("stroke") || "").trim().toLowerCase();
-    const isWhite = ["#fff", "#ffffff", "white", "rgb(255, 255, 255)", "rgb(255,255,255)"].includes(f);
-    if (strokeMode === "none") {
-      sh.setAttribute("stroke", "none"); sh.style.stroke = "";
-    } else if (strokeHex && s && s !== "none") {
-      sh.setAttribute("stroke", strokeHex); sh.style.stroke = "";
-    }
-    if (bc?.strokeWidth > 0 && strokeMode !== "none" && s && s !== "none") {
-      sh.setAttribute("stroke-width", String(bc.strokeWidth));
-    }
-    if (fillMode === "none") {
-      sh.setAttribute("fill", "none"); sh.style.fill = "";
-    } else if (gradUrl && f && f !== "none") {
-      sh.setAttribute("fill", gradUrl); sh.style.fill = "";
-    } else if (fillHex && f && f !== "none" && !isWhite) {
-      const isEdge = kind === "plate" && idx === shapes.length - 1 && shapes.length >= 2;
-      const op = bc?.addType === "raw_svg" ? Math.max(0.65, fillOp ?? 0.95) : (fillOp ?? (kind === "plate" ? 0.26 : 0.22));
-      sh.setAttribute("fill", isEdge ? fillHex : hexRgba(fillHex, op));
-      sh.style.fill = "";
-    }
-  });
 }
 
 function buildPlateReplacement(sid, bb, col, fillOp) {
@@ -97,7 +65,7 @@ function computeOverlaps(fig, sc) {
     if (bc && bc.hidden) continue;
     let tb = b;
     if (it.isAdded && it.addType === "text" && !it.boxFill && !it.boxStroke) {
-      const tEl = document.querySelector(`#addedLayer [data-bid="${id}"] text`);
+      const tEl = document.querySelector(`#contentLayer [data-bid="${id}"] text`);
       if (tEl) {
         try {
           const r = tEl.getBBox();
@@ -154,6 +122,7 @@ export function renderCanvas() {
     <g id="backdropLayer">${bgRect}${bgDecor}</g>
     <g id="contentLayer">
       <g id="passiveUnderLayer" pointer-events="none">${fig.passiveUnder || ""}</g>
+      <g id="underAtomsLayer"></g>
       <g id="atomsLayer"></g>
       <g id="passiveOverLayer" pointer-events="none">${fig.passiveOver || ""}</g>
       <g id="addedLayer"></g>
@@ -167,6 +136,7 @@ export function renderCanvas() {
   `;
 
   const ns = "http://www.w3.org/2000/svg";
+  const underHost = document.getElementById("underAtomsLayer");
   const atomsHost = document.getElementById("atomsLayer");
   const addedHost = document.getElementById("addedLayer");
   const aiHost = document.getElementById("aiMarkersLayer");
@@ -174,7 +144,10 @@ export function renderCanvas() {
 
   APP.bboxMap = {};
   APP.rawBboxMap = {};
-  const renderedStack = [];
+  const underStack = [];
+  const origStack = [];
+  const overStack = [];
+  const regStack = [];
 
   const rank = (b) => (b.kind === "plate" ? 0 : (b.kind === "text" || b.kind === "formula" ? 200 : 100));
   const ordered = [...(fig.blocks || [])].sort((a, b) => {
@@ -352,102 +325,40 @@ export function renderCanvas() {
       } else {
         APP.bboxMap[blk.id] = { x: cx - hw, y: cy - hh, width: hw * 2, height: hh * 2 };
       }
-      if (!(bc && bc.hidden)) renderedStack.push(blk.id);
+      if (!(bc && bc.hidden)) origStack.push(blk.id);
+      if (isBackdropItem(blk, APP.bboxMap[blk.id], vw, vh)) g.classList.add("is-backdrop");
     }
     _bindElementEvents(g, blk);
   }
 
   if (!APP.compareOrig) {
     const addedOrdered = [...(sc.addedItems || [])].sort((a, b) => (a.zOffset || 0) - (b.zOffset || 0));
-    for (const item of addedOrdered) {
-      if (item.hidden) continue;
+    const nonConns = addedOrdered.filter((x) => !x.hidden && x.addType !== "connector");
+    const conns = addedOrdered.filter((x) => !x.hidden && x.addType === "connector");
+    const mountAdded = (item) => {
+      const isUnder = Number(item.zOffset || 0) < 0 && underHost;
+      const host = isUnder ? underHost : addedHost;
       const g = document.createElementNS(ns, "g");
       g.setAttribute("class", `svg-atom kind-${item.kind}${item.locked ? " is-locked" : ""}`);
       g.setAttribute("data-bid", item.id);
       if (item.opacity != null) g.setAttribute("opacity", String(item.opacity));
 
-      if (item.addType === "text") {
-        g.innerHTML = renderEnhancedTextMarkup(item, svg);
-      } else if (item.addType === "formula") {
-        const ow = Math.max(item.origW || item.w || 100, 1);
-        const oh = Math.max(item.origH || item.h || 30, 1);
-        const sx = (item.w || ow) / ow, sy = (item.h || oh) / oh;
-        const inner = (item.svgMarkup || "").replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
-        const bg = item.whiteBg !== false
-          ? `<rect x="${(item.x - 4).toFixed(1)}" y="${(item.y - 3).toFixed(1)}" width="${(item.w + 8).toFixed(1)}" height="${(item.h + 6).toFixed(1)}" rx="4" fill="rgba(255,255,255,0.92)" stroke="none"/>`
-          : `<rect data-hit-pad="1" x="${(item.x - 3).toFixed(1)}" y="${(item.y - 2).toFixed(1)}" width="${(item.w + 6).toFixed(1)}" height="${(item.h + 4).toFixed(1)}" fill="transparent"/>`;
-        g.innerHTML = `${bg}<g transform="translate(${item.x.toFixed(1)},${item.y.toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})">${inner}</g>`;
-      } else if (item.addType === "chart") {
-        const ow = Math.max(item.origW || item.w || 280, 1);
-        const oh = Math.max(item.origH || item.h || 195, 1);
-        const cw = item.w || ow, ch = item.h || oh;
-        const inner = (item.svgMarkup || "").replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
-        const strokeAttr = item.cardBorder !== false ? `stroke="#cbd5e1" stroke-width="1"` : `stroke="none"`;
-        const bg = item.whiteBg !== false
-          ? `<rect x="${(item.x - 4).toFixed(1)}" y="${(item.y - 4).toFixed(1)}" width="${(cw + 8).toFixed(1)}" height="${(ch + 8).toFixed(1)}" rx="6" fill="#ffffff" ${strokeAttr}/>`
-          : `<rect data-hit-pad="1" x="${(item.x - 3).toFixed(1)}" y="${(item.y - 3).toFixed(1)}" width="${(cw + 6).toFixed(1)}" height="${(ch + 6).toFixed(1)}" fill="transparent"/>`;
-        g.innerHTML = `${bg}<svg x="${item.x.toFixed(1)}" y="${item.y.toFixed(1)}" width="${cw.toFixed(1)}" height="${ch.toFixed(1)}" viewBox="0 0 ${ow.toFixed(1)} ${oh.toFixed(1)}" preserveAspectRatio="none" overflow="hidden">${inner}</svg>`;
-      } else if (item.addType === "raw_svg") {
-        if (item.rawViewBox) {
-          const vbp = String(item.rawViewBox).trim().split(/[\s,]+/).map(Number);
-          const vx = vbp[0] || 0, vy = vbp[1] || 0, vw0 = Math.max(vbp[2] || 100, 1), vh0 = Math.max(vbp[3] || 100, 1);
-          const tw = Math.max(item.w || vw0, 8), th = Math.max(item.h || vh0, 8);
-          const sx = tw / vw0, sy = th / vh0;
-          g.innerHTML = `<rect data-hit-pad="1" x="${(item.x || 0).toFixed(1)}" y="${(item.y || 0).toFixed(1)}" width="${tw.toFixed(1)}" height="${th.toFixed(1)}" fill="transparent"/>`
-            + `<g transform="translate(${(item.x || 0).toFixed(1)},${(item.y || 0).toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) translate(${(-vx).toFixed(1)},${(-vy).toFixed(1)})">${item.svgMarkup || ""}</g>`;
-        } else {
-          const dx = (item.x || 0) - (item.origX || 0);
-          const dy = (item.y || 0) - (item.origY || 0);
-          const ow = Math.max(item.origW || item.w || 20, 1);
-          const oh = Math.max(item.origH || item.h || 20, 1);
-          const sx = ((item.w || ow) / ow) * (item.scale || 1);
-          const sy = ((item.h || oh) / oh) * (item.scale || 1);
-          const ox = item.origX || 0, oy = item.origY || 0;
-          const pts = [];
-          if (dx || dy) pts.push(`translate(${dx.toFixed(1)},${dy.toFixed(1)})`);
-          if (Math.abs(sx - 1) >= 0.002 || Math.abs(sy - 1) >= 0.002) {
-            pts.push(`translate(${ox.toFixed(1)},${oy.toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) translate(${(-ox).toFixed(1)},${(-oy).toFixed(1)})`);
-          }
-          g.innerHTML = pts.length ? `<g transform="${pts.join(" ")}">${item.svgMarkup || ""}</g>` : (item.svgMarkup || "");
-        }
-        const rFill = item.fillHex || item.colorHex || "";
-        const rStroke = item.strokeHex || item.colorHex || "";
-        if (rFill || rStroke || item.fillMode === "none" || item.strokeMode === "none") {
-          applyVecRecolor(g, rFill, rStroke, item.kind, item.fillOpacity ?? 1.0, svg, item.id, item);
-        }
-      } else if (item.addType === "image") {
-        g.innerHTML = renderImageItemMarkup(svg, item);
-      } else if (item.addType === "shape") {
-        g.innerHTML = renderShapeMarkup(svg, item);
-      } else if (item.addType === "connector") {
-        g.innerHTML = renderConnectorMarkup(svg, item);
-      }
-      if (sc.paletteId !== "original" && item.addType !== "chart" && item.addType !== "image" && item.explodedPaletteId !== sc.paletteId) {
-        applySemanticPaletteToGroup(g, pal, svg);
-      }
-      addedHost.appendChild(g);
-      try {
-        const rawBb = g.getBBox();
-        if (item.effect && item.effect !== "none") {
-          applyEffectAttributes(g, item.effect, rawBb, svg, item.strokeHex || item.fillHex || item.colorHex || "#1e56c5");
-        }
+      g.innerHTML = buildAddedItemMarkup(svg, item);
+      host.appendChild(g);
+      const rawBb = decorateAttachedItem(g, svg, item, sc.paletteId, pal);
+      if (rawBb) {
         APP.rawBboxMap[item.id] = { x: rawBb.x, y: rawBb.y, width: rawBb.width, height: rawBb.height };
-        if (item.rotate && item.addType !== "connector" && rawBb.width > 0.2) {
-          const rcx = rawBb.x + rawBb.width / 2, rcy = rawBb.y + rawBb.height / 2;
-          const rotWrap = document.createElementNS(ns, "g");
-          rotWrap.setAttribute("data-rot-wrap", "1");
-          rotWrap.setAttribute("transform", `rotate(${item.rotate} ${rcx.toFixed(1)} ${rcy.toFixed(1)})`);
-          while (g.firstChild) rotWrap.appendChild(g.firstChild);
-          g.appendChild(rotWrap);
-        }
         const bb = g.getBBox();
         APP.bboxMap[item.id] = { x: bb.x, y: bb.y, width: bb.width, height: bb.height };
-        renderedStack.push(item.id);
-      } catch (err) {
-        // Skip empty SVG nodes
+        if (isUnder) underStack.push(item.id);
+        else overStack.push(item.id);
+        if (isBackdropItem(item, bb, vw, vh)) g.classList.add("is-backdrop");
       }
       _bindElementEvents(g, item);
-    }
+    };
+    nonConns.forEach(mountAdded);
+    syncBoundConnectors(conns, APP.bboxMap);
+    conns.forEach(mountAdded);
 
     for (const reg of (sc.aiRegions || [])) {
       const rg = document.createElementNS(ns, "g");
@@ -457,13 +368,13 @@ export function renderCanvas() {
       rg.innerHTML = `<rect x="${reg.rect.x}" y="${reg.rect.y}" width="${reg.rect.w}" height="${reg.rect.h}" rx="5" fill="rgba(15,118,110,0.08)" stroke="#0f766e" stroke-width="1.5" stroke-dasharray="5 3"/>`;
       aiHost.appendChild(rg);
       APP.bboxMap[reg.id] = { x: reg.rect.x, y: reg.rect.y, width: reg.rect.w, height: reg.rect.h };
-      renderedStack.push(reg.id);
+      regStack.push(reg.id);
       _bindElementEvents(rg, reg);
     }
   }
 
-  // True front-to-back stacking order for Layers tab & Overlap Click-Through
-  APP.stackOrder = renderedStack.reverse();
+  // True front-to-back stacking order across underAtomsLayer -> atomsLayer -> addedLayer -> aiRegions
+  APP.stackOrder = [...underStack, ...origStack, ...overStack, ...regStack].reverse();
   APP.overlapPairs = computeOverlaps(fig, sc);
 
   // Overlap red highlight overlay when toggled on
@@ -473,6 +384,7 @@ export function renderCanvas() {
   }
 
   if (!APP.compareOrig && APP.selectedIds.length) renderSelectionOverlay(ovHost, fig);
+  if (!APP.compareOrig) renderPickDecor(ovHost, fig);
 
   const art = document.getElementById("artboard");
   if (art) {
@@ -509,6 +421,8 @@ export function renderCanvas() {
   }
   _applyCanvasTransform();
   _updateFloatBar();
+  updateVenueFontWarning();
+  renderLiveRulers();
 }
 
 export function renderSelectionOverlay(ovHost, fig) {
@@ -520,33 +434,7 @@ export function renderSelectionOverlay(ovHost, fig) {
   if (ids.length === 1) {
     const it = findItem(ids[0], fig);
     if (it && it.addType === "connector") {
-      const g = document.createElementNS(ns, "g");
-      const rVis = coarse ? 6.5 : 5.5;
-      const rHit = coarse ? 15 : 8;
-      let midDot = "";
-      if (Array.isArray(it.waypoints) && it.waypoints.length >= 2) {
-        midDot = it.waypoints.slice(1, -1).map((wp, idx) => `<circle class="conn-handle" data-end="wp_${idx + 1}" cx="${wp[0]}" cy="${wp[1]}" r="${rHit}" fill="transparent"/><rect class="conn-handle" data-end="wp_${idx + 1}" x="${wp[0] - 4.5}" y="${wp[1] - 4.5}" width="9" height="9" rx="2" fill="#c48a28" stroke="#fff" stroke-width="1.4"/>`).join("");
-      } else if (it.connStyle === "elbow") {
-        const dx = Math.abs(it.x2 - it.x), dy = Math.abs(it.y2 - it.y);
-        const mx = dx >= dy ? (it.x + (it.x2 - it.x) * (it.midRatio ?? 0.5)) : (it.x + it.x2) / 2;
-        const my = dx >= dy ? (it.y + it.y2) / 2 : (it.y + (it.y2 - it.y) * (it.midRatio ?? 0.5));
-        midDot = `<circle class="conn-handle" data-end="mid" cx="${mx}" cy="${my}" r="${rHit}" fill="transparent"/>`
-          + `<rect class="conn-handle" data-end="mid" x="${mx - 5}" y="${my - 5}" width="10" height="10" rx="2" fill="#f59e0b" stroke="#fff" stroke-width="1.5"/>`;
-      } else if (it.connStyle === "curved") {
-        const off = it.curveOffset ?? 36;
-        const len = Math.max(Math.hypot(it.x2 - it.x, it.y2 - it.y), 1);
-        const cx = (it.x + it.x2) / 2 - ((it.y2 - it.y) / len) * off * 0.5;
-        const cy = (it.y + it.y2) / 2 + ((it.x2 - it.x) / len) * off * 0.5;
-        midDot = `<circle class="conn-handle" data-end="mid" cx="${cx}" cy="${cy}" r="${rHit}" fill="transparent"/>`
-          + `<rect class="conn-handle" data-end="mid" x="${cx - 5}" y="${cy - 5}" width="10" height="10" rx="2" fill="#f59e0b" stroke="#fff" stroke-width="1.5"/>`;
-      }
-      g.innerHTML = `${midDot}
-        <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rHit}" fill="transparent"/>
-        <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rVis}" fill="#fff" stroke="#1e56c5" stroke-width="2"/>
-        <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="${rHit}" fill="transparent"/>
-        <circle class="conn-handle" data-end="end" cx="${it.x2}" cy="${it.y2}" r="${rVis}" fill="#fff" stroke="#1e56c5" stroke-width="2"/>`;
-      ovHost.appendChild(g);
-      g.querySelectorAll(".conn-handle").forEach((h) => h.addEventListener("pointerdown", (e) => _startConnectorHandleDrag(e, it, h.dataset.end)));
+      renderConnectorOverlay(ovHost, it, coarse);
       return;
     }
   }

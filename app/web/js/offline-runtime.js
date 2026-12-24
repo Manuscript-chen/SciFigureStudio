@@ -6,6 +6,57 @@ const KEY_TPLS = "sfs_offline_v4_templates";
 const KEY_FAVS = "sfs_offline_v4_favs";
 const KEY_HOST = "sfs_offline_v4_remote_host";
 const KEY_COOKIE = "sfs_offline_v4_remote_cookie";
+const IDB_NAME = "sfs_offline_idb_v4";
+const IDB_STORE = "kv";
+const _memStore = new Map();
+let _idbHydrated = false;
+
+function _openIdb() {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === "undefined") { resolve(null); return; }
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch (err) {
+      void err;
+      resolve(null);
+    }
+  });
+}
+
+async function _hydrateFromIdbOnce() {
+  if (_idbHydrated) return;
+  _idbHydrated = true;
+  const db = await _openIdb();
+  if (!db) return;
+  await Promise.all([KEY_FIGS, KEY_SCENES, KEY_TPLS, KEY_FAVS].map((k) => new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const req = tx.objectStore(IDB_STORE).get(k);
+      req.onsuccess = () => { if (req.result !== undefined) _memStore.set(k, req.result); resolve(); };
+      req.onerror = () => resolve();
+    } catch (err) { void err; resolve(); }
+  })));
+}
+
+function _writeIdbAsync(key, val) {
+  return _openIdb().then((db) => {
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).put(val, key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (err) { void err; resolve(false); }
+    });
+  });
+}
 
 const STARTER_FIGURE = {
   id: "fig_1",
@@ -32,6 +83,7 @@ const STARTER_FIGURE = {
 };
 
 function readJson(key, fallback) {
+  if (_memStore.has(key)) return JSON.parse(JSON.stringify(_memStore.get(key)));
   try {
     const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : fallback;
@@ -42,13 +94,17 @@ function readJson(key, fallback) {
 }
 
 function writeJson(key, val) {
+  _memStore.set(key, JSON.parse(JSON.stringify(val)));
+  let lsOk = false;
   try {
     localStorage.setItem(key, JSON.stringify(val));
-    return true;
+    lsOk = true;
   } catch (err) {
     void err;
-    return false;
+    lsOk = false;
   }
+  _writeIdbAsync(key, val);
+  return lsOk || typeof indexedDB !== "undefined";
 }
 
 function emptyScene(figId) {
@@ -171,6 +227,7 @@ export async function offlineApiGet(path) {
     }
   }
   if (cleanPath === "/api/bootstrap") {
+    await _hydrateFromIdbOnce();
     const { figs, scenes } = ensureLocalState();
     return {
       ok: true,
@@ -230,12 +287,14 @@ export async function offlineApiPost(path, body = {}) {
     if (remoteRes && remoteRes.code !== "ERR_NETWORK") return remoteRes;
   }
 
+  await _hydrateFromIdbOnce();
   const { figs, scenes } = ensureLocalState();
   if (cleanPath === "/api/scene") {
     const fid = body.figId || figs[0].id;
     scenes[fid] = body.scene || emptyScene(fid);
-    writeJson(KEY_SCENES, scenes);
-    return { ok: true, saved: true };
+    const ok = writeJson(KEY_SCENES, scenes);
+    if (!ok) return { ok: false, code: "ERR_STORAGE_FULL", error: "离线存储空间已满，请先导出 SVG 备份。" };
+    return { ok: true, saved: true, version: scenes[fid].version || 1 };
   }
   if (cleanPath === "/api/figures/new") {
     const id = `fig_mob_${Date.now().toString(36)}`;

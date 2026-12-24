@@ -33,7 +33,10 @@ CHROME_CANDIDATES = [
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
 ]
 
-ALLOWED_SLASH = re.compile(r"(TCP/IP|HTTP/HTTPS|I/O|RGB/IR|m/s|km/h|帧/秒|次/分|元/个|mg/L|kW/h)", re.I)
+ALLOWED_SLASH = re.compile(
+    r"(TCP/IP|HTTP/HTTPS|I/O|RGB/IR|[A-Za-z0-9α-ωΑ-Ωμ°²³\u4e00-\u9fff]{1,8}\s*/\s*[A-Za-z0-9α-ωΑ-Ωμ°²³\u4e00-\u9fff]{1,8})",
+    re.I,
+)
 DIR_LAYOUT_WORD_RE = re.compile(r"(左翼|右翼|左侧|右侧|左边|右边|上方|下方)")
 
 
@@ -127,7 +130,7 @@ def audit_svg_source(svg_content: str, max_chars_per_node: int = 16, max_arrow_c
                 pass
         elif tag == "text":
             txt = "".join(elem.itertext()).strip()
-            if "·" in txt or "・" in txt:
+            if (not is_composite) and ("·" in txt or "・" in txt):
                 punct_hits.append(f"middot:'{txt}'")
             if "/" in ALLOWED_SLASH.sub("", txt):
                 punct_hits.append(f"slash:'{txt}'")

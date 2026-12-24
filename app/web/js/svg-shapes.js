@@ -360,6 +360,12 @@ export function renderConnectorMarkup(svgRoot, item) {
   }
   if (connStyle === "curved" || connStyle === "spline") {
     const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    if (Number.isFinite(Number(item.c1dx)) && Number.isFinite(Number(item.c2dx))) {
+      const c1x = x1 + Number(item.c1dx), c1y = y1 + Number(item.c1dy), c2x = x2 + Number(item.c2dx), c2y = y2 + Number(item.c2dy);
+      const dc = `M${x1},${y1} C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${x2},${y2}`;
+      return `<path d="${dc}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linecap="round" ${dash} ${msAttr} ${meAttr}/>
+      <path data-hit-pad="1" d="${dc}" fill="none" stroke="transparent" stroke-width="16"/>`;
+    }
     let cx = Number(item.ctrlX), cy = Number(item.ctrlY);
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
       const off = Number(item.curveOffset ?? 36);

@@ -6,6 +6,17 @@ zero global <style> pollution, vector glyph outlines for crisp 600 DPI PNG & nat
 """
 from __future__ import annotations
 
+from chart_data_utils import (
+    gaussian_kde as _gaussian_kde,
+    is_dark_hex as _is_dark_hex,
+    is_serif_family,
+    namespace_svg_ids as _namespace_svg_ids,
+    parse_rows as _parse_rows,
+    resolve_verified_bar_sig,
+    smooth_curve as _smooth_curve,
+    to_float as _to_float,
+)
+from chart_fonts import ensure_cjk_fonts, family_chain
 import csv
 import hashlib
 import io
@@ -48,87 +59,6 @@ VALID_CHART_TYPES = {
 _ERR_KEYS = ("sd", "err", "std", "ci", "sem", "误差", "标准差", "置信", "波动")
 _THR_KEYS = ("thr", "threshold", "limit", "门限", "阈值")
 _WIN_KEYS = ("highlight", "window", "gate", "mask", "高亮", "窗口", "区间")
-
-
-def _namespace_svg_ids(svg_body: str, prefix: str) -> str:
-    ids = set(re.findall(r'\bid="([^"]+)"', svg_body))
-    if not ids:
-        return svg_body
-    out = svg_body
-    for old_id in sorted(ids, key=len, reverse=True):
-        new_id = f"{prefix}_{old_id}"
-        out = out.replace(f'id="{old_id}"', f'id="{new_id}"')
-        out = out.replace(f'href="#{old_id}"', f'href="#{new_id}"')
-        out = out.replace(f'xlink:href="#{old_id}"', f'xlink:href="#{new_id}"')
-        out = out.replace(f'url(#{old_id})', f'url(#{new_id})')
-    return out
-
-
-def _parse_rows(csv_text: str) -> Tuple[List[str], List[List[str]]]:
-    raw = str(csv_text or "").strip()
-    if not raw:
-        raise ValueError("数据为空，请至少填写一行有效数据。")
-    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
-    if len(lines) < 2:
-        raise ValueError("请至少提供表头和 1 行数据。")
-    delim = "\t" if ("\t" in lines[0] and "," not in lines[0]) else ","
-    parsed = list(csv.reader(lines, delimiter=delim))
-    headers = [c.strip() for c in parsed[0]]
-    rows = [[c.strip() for c in r] for r in parsed[1:] if any(c.strip() for c in r)]
-    if not rows:
-        raise ValueError("缺少有效数值行。")
-    return headers, rows
-
-
-def _to_float(val: str) -> float:
-    return float(str(val).strip())
-
-
-def _is_dark_hex(hex_col: str) -> bool:
-    h = hex_col.lstrip("#")
-    if len(h) == 3:
-        h = "".join(c * 2 for c in h)
-    if len(h) != 6:
-        return True
-    r, g, b = int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0
-    lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    return lum < 0.52
-
-
-def _smooth_curve(xs: np.ndarray, ys: np.ndarray, n_pts: int = 160) -> Tuple[np.ndarray, np.ndarray]:
-    """Pure-numpy monotone cubic Hermite (PCHIP-like) interpolation for smooth, overshoot-free curves."""
-    if len(xs) < 3 or np.any(np.diff(xs) <= 0):
-        return xs, ys
-    n = len(xs)
-    dx = np.diff(xs)
-    dy = np.diff(ys)
-    slopes = dy / dx
-    m = np.zeros(n, dtype=float)
-    m[0] = slopes[0]
-    m[-1] = slopes[-1]
-    for i in range(1, n - 1):
-        if slopes[i - 1] * slopes[i] > 0:
-            w1 = 2 * dx[i] + dx[i - 1]
-            w2 = dx[i] + 2 * dx[i - 1]
-            m[i] = (w1 + w2) / (w1 / slopes[i - 1] + w2 / slopes[i])
-        else:
-            m[i] = 0.0
-    x_new = np.linspace(float(xs[0]), float(xs[-1]), n_pts)
-    y_new = np.empty_like(x_new)
-    idx = np.clip(np.searchsorted(xs, x_new, side="right") - 1, 0, n - 2)
-    h = dx[idx]
-    t = (x_new - xs[idx]) / h
-    t2, t3 = t * t, t * t * t
-    return x_new, (2 * t3 - 3 * t2 + 1) * ys[idx] + (t3 - 2 * t2 + t) * h * m[idx] + (-2 * t3 + 3 * t2) * ys[idx + 1] + (t3 - t2) * h * m[idx + 1]
-
-
-def _gaussian_kde(xs: np.ndarray, grid: np.ndarray) -> np.ndarray:
-    n = len(xs)
-    if n < 2:
-        return np.zeros_like(grid)
-    bw = max(1.06 * (float(np.std(xs, ddof=1)) or 1.0) * (n ** -0.2), 1e-6)
-    diff = (grid[:, None] - xs[None, :]) / bw
-    return np.mean(np.exp(-0.5 * diff * diff), axis=1) / (bw * math.sqrt(2.0 * math.pi))
 
 
 def _style_axes(ax: Any, title: str, xlabel: str, ylabel: str, *, clean_spines: bool, show_grid: bool, font_size: float, grid_axis: str = "y") -> None:
@@ -215,15 +145,17 @@ def _draw_bar_err(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
             ax.text(xi, v + e + span * 0.025, f"{v:g}", ha="center", va="bottom", fontsize=max(7.2, opts["fontSize"] - 1.5), color="#334155", fontweight="bold")
     ax.set_xticks(x); ax.set_xticklabels(labels)
 
-    if opts.get("showSig", True) and len(vals) >= 2:
-        best_i = int(np.argmax(vals))
-        ref_i = 0 if best_i != 0 else 1
+    sig_hit = resolve_verified_bar_sig(headers, rows, vals, errs, opts.get("styleSpec") or {}) if (opts.get("showSig", False) and len(vals) >= 2) else None
+    if sig_hit is not None:
+        ref_i, best_i, sig_lbl = sig_hit
         y_br = ymax + span * 0.13
         h_br = span * 0.035
         ax.plot([ref_i, ref_i, best_i, best_i], [y_br, y_br + h_br, y_br + h_br, y_br], color="#475569", linewidth=0.95)
-        ax.text((ref_i + best_i) / 2.0, y_br + h_br + span * 0.008, "***", ha="center", va="bottom", fontsize=opts["fontSize"] + 0.4, fontweight="bold", color="#111827")
+        ax.text((ref_i + best_i) / 2.0, y_br + h_br + span * 0.008, sig_lbl, ha="center", va="bottom", fontsize=opts["fontSize"] + 0.2, fontweight="bold", color="#111827")
         ax.set_ylim(ymin, ymax + span * 0.30)
     else:
+        if opts.get("showSig", False) and len(vals) >= 2:
+            warnings.warn("汇总柱状图未提供样本量 n 或 p 值列，已跳过显著性星号绘制以确保统计真实性。")
         ax.set_ylim(ymin, ymax + span * 0.18)
 
 
@@ -724,7 +656,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
     height_px = max(42.0, min(900.0, float(spec.get("height") or 210.0)))
     font_size = max(5.5, min(16.0, float(spec.get("fontSize") or 9.5)))
     clean_spines, show_grid = bool(spec.get("cleanSpines", True)), bool(spec.get("showGrid", True))
-    show_legend, show_sig, transparent = bool(spec.get("showLegend", True)), bool(spec.get("showSig", True)), bool(spec.get("transparent", False))
+    show_legend, show_sig, transparent = bool(spec.get("showLegend", True)), bool(spec.get("showSig", False)), bool(spec.get("transparent", False))
     try:
         headers, rows = _parse_rows(str(spec.get("csvData") or "")) if str(spec.get("csvData") or "").strip() else (["x", "y"], [["0", "0"], ["1", "1"]])
     except (ValueError, csv.Error) as exc:
@@ -746,8 +678,15 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
         from matplotlib.figure import Figure
 
         with _CHART_LOCK:
-            matplotlib.rcParams["svg.fonttype"] = "path"
-            matplotlib.rcParams["font.sans-serif"] = ["Microsoft YaHei", "Noto Sans SC", "SimHei", "Arial", "DejaVu Sans"]
+            matplotlib.rcParams["svg.fonttype"] = "none" if spec.get("editableText") else "path"
+            ensure_cjk_fonts()
+            fchain = family_chain(opts["fontFamily"])
+            if is_serif_family(opts["fontFamily"]):
+                matplotlib.rcParams["font.family"] = "serif"
+                matplotlib.rcParams["font.serif"] = fchain
+            else:
+                matplotlib.rcParams["font.family"] = "sans-serif"
+                matplotlib.rcParams["font.sans-serif"] = fchain
             matplotlib.rcParams["axes.unicode_minus"] = False
             matplotlib.rcParams["mathtext.fontset"] = "stix"
 
@@ -812,7 +751,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
                 raw = buf.getvalue().decode("utf-8")
                 for w in caught:
                     msg = str(w.message).strip()
-                    if msg and "Glyph" in msg or "Tight layout" in msg or "divide" in msg.lower():
+                    if msg and ("Glyph" in msg or "Tight layout" in msg or "divide" in msg.lower() or "统计真实性" in msg):
                         if msg not in plot_warnings:
                             plot_warnings.append(msg[:120])
 

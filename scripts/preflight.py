@@ -34,7 +34,8 @@ APP_DIR = ROOT / "app"
 WEB_DIR = APP_DIR / "web"
 CSS_DIR = WEB_DIR / "css"
 JS_DIR = WEB_DIR / "js"
-DEFAULT_FIXTURE = pathlib.Path(r"C:\Users\Lenovo\Desktop\项目\项目计划书\v19_重构工程")
+ENV_FIXTURE = os.environ.get("SCIFIGURE_FIXTURE_DIR", "").strip()
+DEFAULT_FIXTURE = pathlib.Path(ENV_FIXTURE) if ENV_FIXTURE else None
 
 sys.path.insert(0, str(APP_DIR))
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -117,7 +118,7 @@ def run_static_layers() -> List[str]:
     if (WEB_DIR / "app.js").exists():
         errs.append("Legacy monolithic app/web/app.js still exists")
 
-    py_files = sorted(APP_DIR.glob("*.py")) + sorted((ROOT / "scripts").glob("*.py"))
+    py_files = sorted(APP_DIR.rglob("*.py")) + sorted((ROOT / "scripts").glob("*.py"))
     js_files = sorted(JS_DIR.glob("*.js"))
     if not js_files:
         errs.append("No modular JS files found in app/web/js/")
@@ -152,7 +153,7 @@ def run_static_layers() -> List[str]:
 
     server_src = (APP_DIR / "server.py").read_text(encoding="utf-8")
     errs.extend(check_route_contract(js_sources, server_src))
-    backend_srcs = {pf.name: pf.read_text(encoding="utf-8") for pf in APP_DIR.glob("*.py")}
+    backend_srcs = {str(pf.relative_to(APP_DIR)): pf.read_text(encoding="utf-8") for pf in APP_DIR.rglob("*.py")}
     catalogs_src = (JS_DIR / "catalogs.js").read_text(encoding="utf-8")
     errs.extend(check_error_code_contract(backend_srcs, catalogs_src))
 
@@ -162,11 +163,12 @@ def run_static_layers() -> List[str]:
     if "allow_reuse_address = True" in server_src:
         errs.append("app/server.py must not set allow_reuse_address = True unconditionally on Windows (causes stale server port hijacking)")
 
-    # Packaging portability guard: zero hardcoded host user paths inside app/
-    for pf in sorted(APP_DIR.glob("*.py")):
+    # Packaging portability guard: zero hardcoded host user paths across app/ and scripts/
+    host_pat = re.compile("C:" + r"\\\\Users\\\\" + "Lenovo|C:" + r"\\Users\\" + "Lenovo", flags=re.I)
+    for pf in sorted(APP_DIR.rglob("*.py")) + sorted((ROOT / "scripts").glob("*.py")):
         src_p = pf.read_text(encoding="utf-8")
-        if re.search(r"C:\\\\Users\\\\Lenovo|C:\\Users\\Lenovo", src_p, flags=re.I):
-            errs.append(f"app/{pf.name} contains hardcoded host user path (must be portable for packaging)")
+        if host_pat.search(src_p):
+            errs.append(f"{pf.relative_to(ROOT)} contains hardcoded host user path (must be portable)")
 
     # Layer 4: Multi-file CSS scan (styles.css + every css/*.css individually AND combined)
     css_files = [WEB_DIR / "styles.css"] + (sorted(CSS_DIR.glob("*.css")) if CSS_DIR.exists() else [])
@@ -215,7 +217,7 @@ def _http_req(url: str, *, payload: object = None, headers: Dict[str, str] | Non
 
 def _prepare_isolated_fixture(tmp_root: pathlib.Path) -> pathlib.Path:
     proj = tmp_root / "isolated_proj"
-    if DEFAULT_FIXTURE.exists():
+    if DEFAULT_FIXTURE is not None and DEFAULT_FIXTURE.exists():
         shutil.copytree(DEFAULT_FIXTURE / "editable", proj / "editable")
         (proj / "drafts").mkdir(parents=True, exist_ok=True)
     else:
@@ -223,11 +225,14 @@ def _prepare_isolated_fixture(tmp_root: pathlib.Path) -> pathlib.Path:
         (proj / "drafts").mkdir(parents=True, exist_ok=True)
         sample_svg = (
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 540" width="900" height="540">'
-            '<g id="plate_1"><rect x="40" y="40" width="820" height="460" rx="12" fill="#f8fafc" stroke="#2563eb"/></g>'
-            '<g id="node_1"><rect x="90" y="120" width="180" height="90" rx="8" fill="#dbeafe" stroke="#1d4ed8"/>'
-            '<text x="180" y="170" font-size="16" text-anchor="middle" fill="#0f172a">样本模块甲</text></g>'
-            '<g id="node_2"><rect x="420" y="120" width="180" height="90" rx="8" fill="#ecfdf5" stroke="#047857"/>'
-            '<text x="510" y="170" font-size="16" text-anchor="middle" fill="#0f172a">目标更新 生效验证</text></g>'
+            '<g id="plate_1"><rect x="40" y="40" width="820" height="460" rx="8" fill="#f8fafc" stroke="#64748b"/></g>'
+            '<g id="node_1"><rect x="90" y="120" width="180" height="90" rx="6" fill="#eef2f7" stroke="#24496e"/>'
+            '<text x="180" y="170" font-size="16" text-anchor="middle" fill="#1c2026">样本感知模块</text></g>'
+            '<g id="node_2"><rect x="420" y="120" width="180" height="90" rx="6" fill="#eef5f3" stroke="#2d7268"/>'
+            '<text x="510" y="170" font-size="16" text-anchor="middle" fill="#1c2026">协同推理输出</text></g>'
+            '<g id="conn_1"><line x1="274" y1="165" x2="416" y2="165" stroke="#24496e" stroke-width="2"/></g>'
+            '<g id="foot_1"><rect x="90" y="300" width="510" height="96" rx="6" fill="#ffffff" stroke="#64748b"/>'
+            '<text x="345" y="354" font-size="15" text-anchor="middle" fill="#1c2026">矢量出版校验单元 (W/m²)</text></g>'
             '</svg>'
         )
         (proj / "editable" / "fig1_sample.svg").write_text(sample_svg, encoding="utf-8")
@@ -262,7 +267,7 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
     if "<rect" not in render_qr_svg("http://192.168.1.88:8788/?pair=TestToken"):
         errs.append("render_qr_svg returned empty QR markup")
 
-    for bp in (".env", "C:\\Users\\Lenovo\\.env.local", "C:\\repo\\.git\\config", "C:\\tmp\\..\\secret.png", "C:\\tmp\\CON.png", "C:\\tmp\\photo.png:$DATA", "C:\\tmp\\cert.pem"):
+    for bp in (".env", "C:\\project\\.env.local", "C:\\repo\\.git\\config", "C:\\tmp\\..\\secret.png", "C:\\tmp\\CON.png", "C:\\tmp\\photo.png:$DATA", "C:\\tmp\\cert.pem"):
         ok, code, _ = validate_safe_path(bp)
         if ok or code != "ERR_PATH_BLOCKED":
             errs.append(f"Path hard wall failed to block {bp}")
@@ -370,18 +375,44 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
             st_p, prev = _http_req(f"{srv_url}/api/ai/preview", payload={"figId": fig_id, "instruction": "对齐三张卡片", "selectedIds": []})
             if st_p != 200 or "对齐三张卡片" not in prev.get("prompt", ""):
                 errs.append("/api/ai/preview failed")
-            st_mat, math_mat = _http_req(f"{srv_url}/api/math/render", payload={"latex": r"A = \begin{pmatrix} a & b \\ c & d \end{pmatrix}", "color": "#0f172a", "fontSize": 16})
+            st_mat, math_mat = _http_req(f"{srv_url}/api/math/render", payload={"latex": r"Y = \begin{pmatrix} a & b \\ c & d \end{pmatrix}\begin{pmatrix} x \\ y \end{pmatrix} + L_{\text{总}}", "color": "#0f172a", "fontSize": 16})
             if st_mat != 200 or "<svg" in math_mat.get("innerGroup", ""):
-                errs.append("Math matrix render failed")
+                errs.append(f"Multi-matrix + CJK math render failed: {st_mat} {math_mat}")
+            st_alg, math_alg = _http_req(f"{srv_url}/api/math/render", payload={"latex": r"\begin{aligned} y_1 &= a x + b \\ y_2 &= c x + d \end{aligned}", "color": "#0f172a", "fontSize": 15})
+            if st_alg != 200 or "<svg" in math_alg.get("innerGroup", ""):
+                errs.append("Aligned multi-line math render failed")
             st_ch, ch_ok = _http_req(f"{srv_url}/api/chart/render", payload={"chartType": "scatter", "title": "相关性", "palette": "okabe_ito", "csvData": "x,y,g\n1,2,A\n2,3.9,A\n3,6.1,A\n1.5,1.2,B\n2.5,2.4,B"})
             if st_ch != 200 or "<svg" in ch_ok.get("innerGroup", ""):
                 errs.append("Chart render failed")
+            # Anti-fake-significance gate: bare summary mean/SD without n or p must NOT fabricate '***'
+            st_bar, bar_ok = _http_req(f"{srv_url}/api/chart/render", payload={"chartType": "bar_err", "showSig": True, "csvData": "组别,均值,误差\n对照组,10.0,5.0\n实验组,10.1,5.0"})
+            if st_bar != 200 or not any("统计真实性" in w for w in (bar_ok.get("warnings") or [])):
+                errs.append(f"Bar chart failed anti-fake-significance guard: {bar_ok.get('warnings')}")
+            # Optimistic concurrency CAS conflict gate on POST /api/scene
+            st_sc1, sc1 = _http_req(f"{srv_url}/api/scene", payload={"figId": fig_id, "scene": boot["scenes"][fig_id], "bump": True})
+            st_cas, cas_res = _http_req(f"{srv_url}/api/scene", payload={"figId": fig_id, "scene": boot["scenes"][fig_id], "bump": True, "baseVersion": 1})
+            if st_sc1 != 200 or st_cas != 409 or cas_res.get("code") != "ERR_VERSION_CONFLICT":
+                errs.append(f"Scene optimistic version CAS guard failed: {st_sc1} {st_cas} {cas_res.get('code')}")
+            # Original SVG save-back with automatic .bak backup
+            clean_svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 540" width="900" height="540"><rect x="20" y="20" width="120" height="60" fill="#eef2f7"/></svg>'
+            st_sb, sb_res = _http_req(f"{srv_url}/api/figures/save-back", payload={"figId": fig_id, "svg": clean_svg})
+            if st_sb != 200 or not sb_res.get("backupPath") or not pathlib.Path(sb_res["backupPath"]).is_file():
+                errs.append(f"Original SVG save-back failed to create .bak backup: {st_sb} {sb_res}")
+            # Restore original sample SVG from backup so browser probes run on clean multi-block figure
+            shutil.copy2(sb_res["backupPath"], sb_res["svgPath"])
+            # Pure-vector PDF export check
+            st_pdf, pdf_res = _http_req(f"{srv_url}/api/export/pdf", payload={"figId": fig_id, "svg": clean_svg})
+            if st_pdf != 200 or not pdf_res.get("pdfPath") or not pathlib.Path(pdf_res["pdfPath"]).read_bytes().startswith(b"%PDF-"):
+                errs.append(f"Pure-vector PDF export failed: {st_pdf} {pdf_res}")
             st_q, q_res = _http_req(f"{srv_url}/api/ai/quick", payload={"figId": fig_id, "action": "fix_halo", "selectedIds": []})
             if st_q != 200 or not q_res.get("ok"):
                 errs.append("/api/ai/quick failed")
-            st_sw, sw_res = _http_req(f"{srv_url}/api/ops", payload={"figId": fig_id, "actor": "ai", "ops": [{"op": "swap_asset", "id": "fake", "asset_path": "C:\\Users\\Lenovo\\.env"}]})
+            st_sw, sw_res = _http_req(f"{srv_url}/api/ops", payload={"figId": fig_id, "actor": "ai", "ops": [{"op": "swap_asset", "id": "fake", "asset_path": "C:\\project\\.env"}]})
             if (sw_res.get("results") or [{}])[0].get("code") != "ERR_PATH_BLOCKED":
                 errs.append("swap_asset failed to block .env")
+            st_xss, xss_res = _http_req(f"{srv_url}/api/ops", payload={"figId": fig_id, "actor": "ai", "ops": [{"op": "add_raw_svg", "svg_markup": '<g onload="alert(1)"><rect width="10" height="10"/></g>'}]})
+            if (xss_res.get("results") or [{}])[0].get("ok") is not False:
+                errs.append("add_raw_svg failed to block inline onload XSS")
 
             mcp_env = dict(env)
             mcp_env["SCI_STUDIO_URL"] = srv_url
@@ -439,6 +470,17 @@ def run_negative_probes() -> List[str]:
             errs.append(f"Negative Probe 6 FAILED: qa_persona_lab self-test failed: {pr.stdout} {pr.stderr}")
     else:
         errs.append("Negative Probe 6 FAILED: missing qa_persona_lab/audit_qa_lab.py")
+
+    # Probe 7: SVG AST sanitizer must reject inline event handlers, foreignObject & javascript: URIs
+    from svg_sanitizer import sanitize_svg_markup
+    for bad_svg in (
+        '<g onmouseover="fetch(\'/api/shutdown\')"><rect width="8" height="8"/></g>',
+        '<foreignObject width="50" height="50"><iframe srcdoc="x"></iframe></foreignObject>',
+        '<use href="javascript:alert(1)"/>',
+    ):
+        ok_s, _ = sanitize_svg_markup(bad_svg)
+        if ok_s:
+            errs.append(f"Negative Probe 7 FAILED: SVG sanitizer allowed unsafe payload {bad_svg[:32]}")
 
     return errs
 

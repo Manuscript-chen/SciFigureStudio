@@ -365,6 +365,18 @@ def run_playwright_probes(
             page.wait_for_timeout(200)
             if page.locator('#mainSvg [data-bid^="add_chart_"]').count() < 1:
                 errs.append("Scientific chart was not inserted onto canvas")
+            # Zero nested <svg> regression guard across formulas AND charts!
+            nested_svgs = page.locator("#mainSvg svg").count()
+            if nested_svgs != 0:
+                errs.append(f"BUG-013/T05-2 regression: found {nested_svgs} nested <svg> elements inside #mainSvg")
+
+            # Explicit Pick Mode & Multi-line Inline Editor tag verification (Ticket 05)
+            if page.evaluate("() => document.getElementById('inlineEditor')?.tagName") != "TEXTAREA":
+                errs.append("Ticket 05 #4a: #inlineEditor must be a multi-line TEXTAREA")
+            page.click("#btnPickMode")
+            page.wait_for_selector("#pickBar.show", state="visible", timeout=3000)
+            page.click('#pickBar [data-pick-act="done"]')
+            page.wait_for_timeout(100)
 
             # U14: 4-Tab Instant-Save Settings Modal (Canvas / Vision / AI / Mobile & Shortcuts)
             page.click("#btnOpenSettings")
@@ -502,6 +514,8 @@ def run_playwright_probes(
             }""")
             if split_geom["drawerW"] < 280 or split_geom["stageRight"] > split_geom["drawerLeft"] + 2 or split_geom["inspDisplay"] != "none" or split_geom["stageW"] < 1000:
                 errs.append(f"U13 AI drawer split / inspector mutual exclusion failed: {split_geom}")
+            if page.locator("#aiSplitInspectorDock:not(.is-hidden)").count() != 1:
+                errs.append("UX-1 wide-screen simultaneous property & lock split dock did not render inside #aiDrawer")
 
             # Open distilled on-demand quick tools popover & run quick fix
             page.click("#btnAiToolsMenu")
@@ -564,8 +578,17 @@ def run_playwright_probes(
                 raise RuntimeError(f"miPubPng timeout: toast={toast_txt!r} failed_reqs={failed_reqs[-3:]} console={console_errs[-3:]} page_errs={page_errs[-3:]}") from exc
             if "600 DPI" not in page.locator("#reviewBody").inner_text():
                 errs.append("600 DPI export modal missing output paths")
-            page.click("#btnSaveLearn")
+            page.click("#btnSkipLearn")
             page.wait_for_timeout(180)
+
+            page.click("#btnExportMenu")
+            page.wait_for_selector("#exportMenu.open", state="visible", timeout=3000)
+            page.click("#miPubPdf")
+            page.wait_for_selector("#reviewModal.open", state="visible", timeout=20000)
+            if "PDF" not in page.locator("#reviewBody").inner_text():
+                errs.append("Pure-vector PDF export modal missing output info")
+            page.click("#btnSkipLearn")
+            page.wait_for_timeout(160)
 
             page.click("#btnExportMenu")
             page.wait_for_selector("#exportMenu.open", state="visible", timeout=3000)

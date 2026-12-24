@@ -194,21 +194,33 @@ def render_live_figure(
                             const placeholderDotWarnings = [];
                             const svgEl = document.getElementById("mainSvg");
                             if (svgEl) {
-                                const textEls = Array.from(svgEl.querySelectorAll("#addedLayer g.kind-text, #addedLayer g.kind-formula"));
+                                const textEls = Array.from(svgEl.querySelectorAll("#contentLayer g.kind-text, #contentLayer g.kind-formula"));
                                 const texts = [];
                                 for (const g of textEls) {
+                                    if (g.getAttribute("data-hidden") === "1") continue;
                                     const bid = g.getAttribute("data-bid") || "";
                                     const hasBg = Boolean(g.querySelector("rect:not([data-hit-pad='1'])") || g.querySelector("text[data-halo='true']") || g.querySelector("text[paint-order='stroke']"));
                                     const tNode = g.querySelector("text") || g;
                                     try {
-                                        const hasRot = (tNode.getAttribute("transform") || g.getAttribute("transform") || "").includes("rotate");
-                                        const b = hasRot ? g.getBBox() : tNode.getBBox();
+                                        const rctm = svgEl.getCTM();
+                                        const b0 = tNode.getBBox();
+                                        const ctm = tNode.getCTM();
+                                        let b = b0;
+                                        if (b0 && ctm && rctm) {
+                                            const m = rctm.inverse().multiply(ctm);
+                                            const pt = (x, y) => ({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f });
+                                            const ps = [pt(b0.x, b0.y), pt(b0.x + b0.width, b0.y), pt(b0.x, b0.y + b0.height), pt(b0.x + b0.width, b0.y + b0.height)];
+                                            const xs = ps.map(p => p.x), ys = ps.map(p => p.y);
+                                            b = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+                                        }
                                         if (b && b.width > 2 && b.height > 2) texts.push({ bid, hasBg, b, txt: (tNode.textContent || "").trim().slice(0, 20) });
                                     } catch (e) {}
                                 }
-                                const connPaths = Array.from(svgEl.querySelectorAll("#addedLayer g.kind-connector path:not([data-hit-pad='1']), #addedLayer g.kind-connector line:not([data-hit-pad='1'])"));
+                                const connPaths = Array.from(svgEl.querySelectorAll("#contentLayer g.kind-connector path:not([data-hit-pad='1']), #contentLayer g.kind-connector line:not([data-hit-pad='1'])"));
                                 for (const p of connPaths) {
-                                    const cid = p.closest("[data-bid]")?.getAttribute("data-bid") || "";
+                                    const gConn = p.closest("[data-bid]");
+                                    if (gConn?.getAttribute("data-hidden") === "1") continue;
+                                    const cid = gConn?.getAttribute("data-bid") || "";
                                     let len = 0;
                                     try { len = p.getTotalLength(); } catch (e) { len = 0; }
                                     if (len < 8) continue;
@@ -223,7 +235,7 @@ def render_live_figure(
                                         }
                                     }
                                 }
-                                const rects = Array.from(svgEl.querySelectorAll("#addedLayer g.kind-plate rect, #addedLayer g.kind-module rect"));
+                                const rects = Array.from(svgEl.querySelectorAll("#contentLayer g.kind-plate rect, #contentLayer g.kind-module rect"));
                                 for (const r of rects) {
                                     const st = (r.getAttribute("stroke") || "").toLowerCase();
                                     if (!st || st === "none" || st === "transparent") continue;
@@ -245,7 +257,7 @@ def render_live_figure(
                                     }
                                 }
                                 // Automated anti-stick-figure & dot-spam microscopy placeholder audit
-                                const vecGroups = Array.from(svgEl.querySelectorAll("#addedLayer g.svg-atom"));
+                                const vecGroups = Array.from(svgEl.querySelectorAll("#contentLayer g.svg-atom"));
                                 for (const g of vecGroups) {
                                     const bid = g.getAttribute("data-bid") || "";
                                     if (!bid.startsWith("add_vec_")) continue;
@@ -311,21 +323,22 @@ def render_live_figure(
         png_path.write_bytes(png_bytes)
         svg_path.write_text(svg_text, encoding="utf-8")
 
-        # Sync real Chromium DOM bounding boxes into scene.json geometry
+        # Sync real Chromium DOM bounding boxes into scene.json geometry under store lock
         bbox_map = geo.get("bboxMap") or {}
         if isinstance(bbox_map, dict) and bbox_map:
-            sc = store.get_scene(fig_id)
-            clean_geo = {}
-            for k, b in bbox_map.items():
-                if isinstance(b, dict):
-                    clean_geo[k] = {
-                        "x": round(float(b.get("x", 0)), 1),
-                        "y": round(float(b.get("y", 0)), 1),
-                        "w": round(float(b.get("width", b.get("w", 0))), 1),
-                        "h": round(float(b.get("height", b.get("h", 0))), 1),
-                    }
-            sc["geometry"] = clean_geo
-            store.save_scene(fig_id, sc, bump_version=False)
+            with store._lock:
+                sc = store.get_scene(fig_id)
+                clean_geo = {}
+                for k, b in bbox_map.items():
+                    if isinstance(b, dict):
+                        clean_geo[k] = {
+                            "x": round(float(b.get("x", 0)), 1),
+                            "y": round(float(b.get("y", 0)), 1),
+                            "w": round(float(b.get("width", b.get("w", 0))), 1),
+                            "h": round(float(b.get("height", b.get("h", 0))), 1),
+                        }
+                sc["geometry"] = clean_geo
+                store.save_scene(fig_id, sc, bump_version=False)
 
         overlaps = geo.get("overlapPairs") or []
         oob_count = 0

@@ -2,6 +2,7 @@
 deterministic canvas auto-fixes for SciFigureStudio."""
 from __future__ import annotations
 
+from chart_fonts import CJK_CHAIN, ensure_cjk_fonts
 import functools
 import hashlib
 import io
@@ -12,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 LOGGER = logging.getLogger("scifigure.math")
 _MPL_LOCK = threading.Lock()
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def _normalize_latex(raw: str) -> str:
@@ -55,9 +57,27 @@ def _render_cached(expr: str, color: str, font_size: float) -> Tuple[str, float,
     from matplotlib.backends.backend_svg import FigureCanvasSVG
     from matplotlib.figure import Figure
 
+    has_cjk = bool(_CJK_RE.search(expr))
     with _MPL_LOCK:
         matplotlib.rcParams["svg.fonttype"] = "path"
-        matplotlib.rcParams["mathtext.fontset"] = "stix"
+        if has_cjk:
+            ensure_cjk_fonts()
+            from matplotlib import font_manager as fm
+            known = {f.name for f in fm.fontManager.ttflist}
+            cjk_fam = next((n for n in CJK_CHAIN if n in known), "Microsoft YaHei")
+            matplotlib.rcParams["font.sans-serif"] = [cjk_fam, "DejaVu Sans"]
+            matplotlib.rcParams["mathtext.fontset"] = "custom"
+            matplotlib.rcParams["mathtext.rm"] = cjk_fam
+            matplotlib.rcParams["mathtext.sf"] = cjk_fam
+            matplotlib.rcParams["mathtext.it"] = "STIXGeneral:italic"
+            matplotlib.rcParams["mathtext.bf"] = "STIXGeneral:bold"
+            matplotlib.rcParams["mathtext.cal"] = "STIXGeneral:italic"
+            try:
+                matplotlib.rcParams["mathtext.fallback"] = "stix"
+            except (KeyError, ValueError) as exc:
+                LOGGER.debug("mathtext.fallback skipped: %s", exc)
+        else:
+            matplotlib.rcParams["mathtext.fontset"] = "stix"
         fig = Figure(figsize=(0.01, 0.01), dpi=100)
         FigureCanvasSVG(fig)
         fig.patch.set_alpha(0.0)
@@ -93,7 +113,37 @@ def _render_cached(expr: str, color: str, font_size: float) -> Tuple[str, float,
     return svg, inner, w, h
 
 
-_ENV_RE = re.compile(r"\\begin\{(pmatrix|bmatrix|vmatrix|Bmatrix|matrix|cases)\}([\s\S]*?)\\end\{\1\}")
+_ENV_RE = re.compile(r"\\begin\{(pmatrix|bmatrix|vmatrix|Bmatrix|matrix|cases|aligned|align\*?)\}([\s\S]*?)\\end\{\1\}")
+
+
+def _split_top_level_newlines(expr: str) -> List[str]:
+    """Split on LaTeX linebreaks \\\\ ONLY at environment nesting depth 0."""
+    lines: List[str] = []
+    depth = 0
+    i = 0
+    start = 0
+    n = len(expr)
+    while i < n:
+        if expr.startswith(r"\begin{", i):
+            depth += 1
+            i += 7
+            continue
+        if expr.startswith(r"\end{", i):
+            depth = max(0, depth - 1)
+            i += 5
+            continue
+        if depth == 0 and expr.startswith(r"\\", i) and not expr.startswith(r"\\[", i):
+            seg = expr[start:i].strip()
+            if seg:
+                lines.append(seg)
+            i += 2
+            start = i
+            continue
+        i += 1
+    tail = expr[start:].strip()
+    if tail:
+        lines.append(tail)
+    return lines
 
 
 def _draw_delim(kind: str, side: str, x: float, y: float, h: float, color: str) -> Tuple[str, float]:
@@ -146,18 +196,36 @@ def _wrap_composed_svg(inner: str, w: float, h: float) -> str:
     )
 
 
-def _render_composite_expr(expr: str, color: str, font_size: float) -> Tuple[str, str, float, float]:
-    """Render matrices (pmatrix/bmatrix/vmatrix/Bmatrix/matrix), piecewise cases, and multi-line formulas."""
+def _render_composite_expr(expr: str, color: str, font_size: float, _depth: int = 0) -> Tuple[str, str, float, float]:
+    """Render matrices (incl. multiple multiplied matrices), piecewise cases, aligned systems, and multi-line formulas."""
+    top_lines = _split_top_level_newlines(expr) if _depth == 0 else [expr]
+    if len(top_lines) >= 2:
+        rendered = []
+        for idx, ln in enumerate(top_lines):
+            _, l_in, lw, lh = _render_composite_expr(ln, color, font_size, _depth + 1)
+            rendered.append((_namespace_svg_ids(l_in, f"ln{idx}"), lw, lh))
+        gap = max(6.0, font_size * 0.42)
+        total_w = round(max(r[1] for r in rendered) + 6.0, 1)
+        total_h = round(sum(r[2] for r in rendered) + gap * max(0, len(rendered) - 1) + 4.0, 1)
+        parts_ln = []
+        cy = 2.0
+        for l_in, _lw, lh in rendered:
+            parts_ln.append(f'<g transform="translate(3.0,{cy:.1f})">{l_in}</g>')
+            cy += lh + gap
+        inner_ln = "".join(parts_ln)
+        return _wrap_composed_svg(inner_ln, total_w, total_h), inner_ln, total_w, total_h
+
     m = _ENV_RE.search(expr)
-    if m:
+    if m and _depth <= 6:
         env = m.group(1)
+        is_aligned = env.startswith("align")
         prefix = expr[:m.start()].strip()
         body = m.group(2).strip()
         suffix = expr[m.end():].strip()
 
         raw_rows = [r.strip() for r in re.split(r"\\\\", body) if r.strip()]
         if not raw_rows:
-            raise ValueError("Empty matrix or cases environment.")
+            raise ValueError("Empty matrix, cases, or aligned environment.")
         grid: List[List[Tuple[str, float, float]]] = []
         max_cols = 1
         for r_idx, row_str in enumerate(raw_rows):
@@ -166,10 +234,12 @@ def _render_composite_expr(expr: str, color: str, font_size: float) -> Tuple[str
             row_rendered: List[Tuple[str, float, float]] = []
             for c_idx, cell_expr in enumerate(cells):
                 if not cell_expr:
-                    row_rendered.append(("", 8.0, font_size))
+                    row_rendered.append(("", 6.0, font_size))
                 else:
+                    if is_aligned and c_idx % 2 == 1 and cell_expr.startswith(("=", "<", ">", r"\le", r"\ge", r"\approx", r"\equiv")):
+                        cell_expr = r"\;" + cell_expr
                     _, c_in, cw, ch = _render_cached(cell_expr, color, font_size)
-                    c_in = _namespace_svg_ids(c_in, f"r{r_idx}c{c_idx}")
+                    c_in = _namespace_svg_ids(c_in, f"d{_depth}r{r_idx}c{c_idx}")
                     row_rendered.append((c_in, cw, ch))
             grid.append(row_rendered)
 
@@ -179,7 +249,7 @@ def _render_composite_expr(expr: str, color: str, font_size: float) -> Tuple[str
 
         col_w = [max(row[c][1] for row in grid) for c in range(max_cols)]
         row_h = [max(cell[2] for cell in row) for row in grid]
-        col_gap = max(10.0, font_size * 0.72)
+        col_gap = 3.5 if is_aligned else max(10.0, font_size * 0.72)
         row_gap = max(5.0, font_size * 0.38)
         mat_w = sum(col_w) + col_gap * max(0, max_cols - 1)
         mat_h = sum(row_h) + row_gap * max(0, len(grid) - 1) + 6.0
@@ -187,11 +257,11 @@ def _render_composite_expr(expr: str, color: str, font_size: float) -> Tuple[str
         pref_in, pw, ph = ("", 0.0, 0.0)
         if prefix:
             _, pref_in, pw, ph = _render_cached(prefix, color, font_size)
-            pref_in = _namespace_svg_ids(pref_in, "pre")
+            pref_in = _namespace_svg_ids(pref_in, f"pre{_depth}")
         suff_in, sw, sh = ("", 0.0, 0.0)
         if suffix:
-            _, suff_in, sw, sh = _render_cached(suffix, color, font_size)
-            suff_in = _namespace_svg_ids(suff_in, "suf")
+            _, suff_in, sw, sh = _render_composite_expr(suffix, color, font_size, _depth + 1)
+            suff_in = _namespace_svg_ids(suff_in, f"suf{_depth}")
 
         total_h = max(mat_h, ph, sh) + 4.0
         parts: List[str] = []
@@ -199,10 +269,10 @@ def _render_composite_expr(expr: str, color: str, font_size: float) -> Tuple[str
         if pref_in:
             py = (total_h - ph) / 2.0
             parts.append(f'<g transform="translate({cur_x:.1f},{py:.1f})">{pref_in}</g>')
-            cur_x += pw + 6.0
+            cur_x += pw + 5.0
 
         mat_y = (total_h - mat_h) / 2.0
-        ld_svg, ld_w = _draw_delim(env, "L", cur_x, mat_y + 1.0, mat_h - 2.0, color)
+        ld_svg, ld_w = ("", 0.0) if is_aligned else _draw_delim(env, "L", cur_x, mat_y + 1.0, mat_h - 2.0, color)
         if ld_svg:
             parts.append(ld_svg)
             cur_x += ld_w + 3.0
@@ -213,44 +283,31 @@ def _render_composite_expr(expr: str, color: str, font_size: float) -> Tuple[str
             rh = row_h[r_idx]
             for c_idx, (c_in, cw, ch) in enumerate(row):
                 if c_in:
-                    align_x = cx if env == "cases" else cx + (col_w[c_idx] - cw) / 2.0
+                    if env == "cases" or (is_aligned and c_idx % 2 == 1):
+                        align_x = cx
+                    elif is_aligned and c_idx % 2 == 0:
+                        align_x = cx + (col_w[c_idx] - cw)
+                    else:
+                        align_x = cx + (col_w[c_idx] - cw) / 2.0
                     align_y = cell_y + (rh - ch) / 2.0
                     parts.append(f'<g transform="translate({align_x:.1f},{align_y:.1f})">{c_in}</g>')
                 cx += col_w[c_idx] + col_gap
             cell_y += rh + row_gap
-        cur_x += mat_w + 3.0
+        cur_x += mat_w + (0.0 if is_aligned else 3.0)
 
-        rd_svg, rd_w = _draw_delim(env, "R", cur_x, mat_y + 1.0, mat_h - 2.0, color)
+        rd_svg, rd_w = ("", 0.0) if is_aligned else _draw_delim(env, "R", cur_x, mat_y + 1.0, mat_h - 2.0, color)
         if rd_svg:
             parts.append(rd_svg)
             cur_x += rd_w + 2.0
 
         if suff_in:
-            cur_x += 4.0
+            cur_x += 3.5
             sy = (total_h - sh) / 2.0
             parts.append(f'<g transform="translate({cur_x:.1f},{sy:.1f})">{suff_in}</g>')
             cur_x += sw
 
         total_w = round(cur_x + 3.0, 1)
         total_h = round(total_h, 1)
-        inner = "".join(parts)
-        return _wrap_composed_svg(inner, total_w, total_h), inner, total_w, total_h
-
-    # Top-level multi-line equation split on \\
-    if r"\\" in expr:
-        lines = [ln.strip() for ln in re.split(r"\\\\", expr) if ln.strip()]
-        rendered = []
-        for idx, ln in enumerate(lines):
-            _, l_in, lw, lh = _render_cached(ln, color, font_size)
-            rendered.append((_namespace_svg_ids(l_in, f"ln{idx}"), lw, lh))
-        gap = max(6.0, font_size * 0.42)
-        total_w = round(max(r[1] for r in rendered) + 6.0, 1)
-        total_h = round(sum(r[2] for r in rendered) + gap * max(0, len(rendered) - 1) + 4.0, 1)
-        parts = []
-        cy = 2.0
-        for l_in, lw, lh in rendered:
-            parts.append(f'<g transform="translate(3.0,{cy:.1f})">{l_in}</g>')
-            cy += lh + gap
         inner = "".join(parts)
         return _wrap_composed_svg(inner, total_w, total_h), inner, total_w, total_h
 

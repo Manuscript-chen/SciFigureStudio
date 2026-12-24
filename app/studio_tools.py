@@ -136,7 +136,7 @@ def main() -> int:
     p_sr = sub.add_parser("search", help="Run SciFigureStudio built-in search (paper OA figures, open visual assets/icons, or real map basemaps)")
     p_sr.add_argument("--mode", default="paper", choices=["paper", "asset", "map_tile"])
     p_sr.add_argument("--query", default="")
-    p_sr.add_argument("--kind", default="all", choices=["all", "icon", "photo", "svg"])
+    p_sr.add_argument("--kind", default="all", choices=["all", "sci_vector", "icon", "photo", "svg", "illustration"])
     p_sr.add_argument("--bbox", default="", help="lon_min,lat_min,lon_max,lat_max for map_tile mode")
     p_sr.add_argument("--style", default="positron_nolabels", help="Basemap style for map_tile mode")
     p_sr.add_argument("--zoom", type=int, default=None)
@@ -353,7 +353,7 @@ def main() -> int:
                 pathlib.Path(args.out_pptx).parent.mkdir(parents=True, exist_ok=True)
                 _sh.copy2(ex_path, args.out_pptx)
                 pptx_out = args.out_pptx
-        out_obj = {"ok": bool(st.get("ok") and ren.get("ok")), "figId": fid_c, "runId": rid, "profile": args.profile, "elapsedSec": round(_t.monotonic() - t0, 1), "ai": st, "render": ren, "pptxPath": pptx_out}
+        out_obj = {"ok": bool(st.get("ok") and ren.get("ok") and int(ren.get("elementCount") or 0) > 0), "figId": fid_c, "runId": rid, "profile": args.profile, "elapsedSec": round(_t.monotonic() - t0, 1), "ai": st, "render": ren, "pptxPath": pptx_out}
         print(json.dumps(out_obj, ensure_ascii=False, indent=2))
         return 0 if out_obj["ok"] else 1
 

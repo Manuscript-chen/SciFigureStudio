@@ -27,6 +27,7 @@ import logging
 import pathlib
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -59,9 +60,20 @@ MIN_RELEVANCE_SCORE = 6
 
 
 def _http_get(url: str, timeout: int = 7, ua: str = BROWSER_UA) -> bytes:
+    if "wikimedia.org" in url:
+        from asset_search import _http_get as _throttled_wm_get  # shared 0.75s Wikimedia throttle + 429 retry
+        return _throttled_wm_get(url, timeout=timeout)
     req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept": "*/*"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 503) and attempt == 0:
+                time.sleep(1.4)
+                continue
+            raise
+    raise urllib.error.URLError("HTTP retry exhausted")
 
 
 def _http_get_json(url: str, timeout: int = 12, ua: str = POLITE_BOT_UA) -> Dict[str, Any]:
@@ -375,7 +387,12 @@ def _try_download_image(
     return None
 
 
+_PMC_STATE = {"down_until": 0.0}
+
+
 def _search_europe_pmc(query: str, max_hits: int = 10, journal_filter: str = "") -> List[Dict[str, Any]]:
+    if time.monotonic() < _PMC_STATE["down_until"]:
+        return []
     q_parts = [f"({query})", "OPEN_ACCESS:Y", "HAS_FT:Y", 'NOT (PUB_TYPE:"Meeting Abstracts" OR TITLE:"Abstracts from" OR TITLE:"Annual Meeting")']
     if journal_filter:
         jf = journal_filter.replace('"', "").strip()
@@ -397,6 +414,8 @@ def _search_europe_pmc(query: str, max_hits: int = 10, journal_filter: str = "")
             )
         ]
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        if isinstance(exc, urllib.error.HTTPError) and exc.code in (429, 503):
+            _PMC_STATE["down_until"] = time.monotonic() + 120.0
         LOGGER.warning("Europe PMC query failed (%s): %s", query, exc)
         return []
 
@@ -629,6 +648,49 @@ def _rerank_candidates_with_builtin_ai(
     return candidates
 
 
+def _append_open_asset_fallback(
+    candidates: List[Dict[str, Any]],
+    channels_used: List[str],
+    topic: str,
+    en_queries: List[str],
+    cache_dir: pathlib.Path,
+    download: bool,
+    max_results: int,
+) -> None:
+    """Cached Wikimedia SVG/bitmap + Openverse diagram search so common topics never come back empty."""
+    have = len([c for c in candidates if c.get("localPath") or not download])
+    if have >= max(2, max_results // 2):
+        return
+    from asset_search import _search_commons_assets, _search_openverse
+    seen = {str(c.get("imageUrl") or "") for c in candidates}
+    base = (en_queries or [topic])[0]
+    plans = [("wikimedia", base, "photo"), ("wikimedia_svg", base, "svg"), ("openverse", base, ""), ("wikimedia", f"{base} diagram", "photo")]
+    for ch_name, q, kind in plans:
+        if len([c for c in candidates if c.get("localPath") or not download]) >= max_results:
+            break
+        try:
+            hits = _search_openverse(cache_dir, q, max_results=4, download=download) if ch_name == "openverse" else _search_commons_assets(cache_dir, q, kind=kind, max_results=4, download=download)
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            LOGGER.warning("Open asset fallback %s failed (%s): %s", ch_name, q, exc)
+            continue
+        if ch_name not in channels_used:
+            channels_used.append(ch_name)
+        for h in hits:
+            url = str(h.get("imageUrl") or "")
+            if not url or url in seen or (download and not h.get("localPath")):
+                continue
+            seen.add(url)
+            title = str(h.get("title") or q)
+            rel = max(3, _score_figure_text(title, [w for w in base.lower().split() if len(w) >= 3], []))
+            candidates.append({
+                "channel": ch_name, "source": h.get("source") or ch_name, "title": title,
+                "journal": h.get("source") or "Open License", "year": "", "doi": "", "pmcid": "",
+                "license": h.get("license") or "CC", "figureLabel": title[:48], "caption": title,
+                "imageUrl": url, "pageUrl": h.get("pageUrl") or "", "localPath": h.get("localPath") or "",
+                "relevanceScore": rel, "score": rel + (3 if h.get("localPath") else 0), "matchedQuery": q,
+            })
+
+
 def run_builtin_ai_search(
     project_dir: pathlib.Path,
     query: str,
@@ -706,6 +768,7 @@ def run_builtin_ai_search(
                     candidates.append(item)
 
     # Trigger Channel 2 (Antigravity Web-Search Fallback) when high-relevance OA hits < 2 OR channel=="web"
+    _append_open_asset_fallback(candidates, channels_used, q_clean, en_queries, cache_dir, download, max_results)
     rel_dl_after = len([c for c in candidates if c.get("localPath") and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
     if (channel == "web" or (use_web_fallback and rel_dl_after < 2)) and agy_bin:
         channels_used.append("agy_web_fallback")

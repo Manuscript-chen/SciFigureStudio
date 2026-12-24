@@ -1,7 +1,7 @@
 /* Publication-Grade WYSIWYG Scientific Templates + Persistent User Custom Templates Studio */
 
 import { APP, apiGet, apiPost, commitChange, escAttr, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
-import { serializeCleanSvg } from "/js/svg-render.js";
+import { hydrateTemplateThumbs } from "/js/template-thumbs.js";
 
 const TPL_CATS = [
   { id: "all", name: "全部视觉模板" },
@@ -24,6 +24,27 @@ let _loadedBuiltins = false;
 let _curCat = "all";
 let _applyMode = "new_canvas"; // "new_canvas" | "current"
 let _onAiGenTpl = () => {};
+const SEARCH_SYNONYMS = {
+  flow: ["流程", "流", "步骤", "pipeline"], flowchart: ["流程"], pipeline: ["流程", "管线"], workflow: ["流程"],
+  network: ["网络", "神经"], neural: ["神经", "网络"], arch: ["架构"], architecture: ["架构", "框架"], framework: ["框架"],
+  roadmap: ["路线", "技术路线"], route: ["路线"], loop: ["循环", "闭环"], cycle: ["循环"], radial: ["环形", "辐射"],
+  layer: ["层", "分层"], stack: ["层叠", "堆叠"], model: ["模型", "建模"], compare: ["对比"], lens: ["放大"],
+  nsfc: ["国自然", "基金"], mcm: ["美赛"], cumcm: ["国赛", "数模"], nature: ["Nature", "顶刊"], grid: ["电网", "微电网"],
+  microgrid: ["微电网"], uav: ["无人机", "低空"], twin: ["孪生"], medical: ["医学", "医疗"], venn: ["韦恩", "集合"],
+};
+
+function _searchTokens(q) {
+  const base = q.trim().toLowerCase();
+  if (!base) return [];
+  const toks = new Set([base]);
+  base.split(/[\s,，]+/).forEach((w) => {
+    if (!w) return;
+    toks.add(w);
+    (SEARCH_SYNONYMS[w] || []).forEach((s2) => toks.add(s2.toLowerCase()));
+    Object.entries(SEARCH_SYNONYMS).forEach(([k, arr]) => { if (arr.some((a) => a.toLowerCase() === w)) toks.add(k); });
+  });
+  return [...toks];
+}
 let _onCreateBlankFig = async () => null;
 
 export function registerTemplateStudioCallbacks(cbs) {
@@ -62,12 +83,12 @@ async function ensureBuiltinTemplates() {
   } catch (err) { console.warn("Failed loading built-in templates:", err); }
 }
 
-export async function openTemplateStudio(initialCat = "all") {
+export async function openTemplateStudio(initialCat = "all", opts = {}) {
   _curCat = initialCat || "all";
   const m = document.getElementById("templateModal");
   if (!m) return;
   const search = document.getElementById("tplSearchInp");
-  if (search) search.value = "";
+  if (search) search.value = String(opts.query || "");
   document.getElementById("tplSaveBar")?.classList.add("is-hidden");
   m.classList.add("open");
   m.setAttribute("aria-hidden", "false");
@@ -119,50 +140,24 @@ function renderTemplateStudio() {
   });
 
   const q = (document.getElementById("tplSearchInp")?.value || "").trim().toLowerCase();
+  const toks = _searchTokens(q);
+  const hit = (t) => {
+    if (!toks.length) return true;
+    const hay = `${t.name || ""} ${t.desc || ""} ${t.venue || ""} ${t.cat || ""} ${(t.tags || []).join(" ")}`.toLowerCase();
+    return toks.some((k) => hay.includes(k));
+  };
   const builtIns = _curCat === "custom" ? [] : _builtinTemplates.filter((t) => {
     if (_curCat === "benchmark" && !t.benchmark) return false;
     if (_curCat !== "all" && _curCat !== "benchmark" && t.cat !== _curCat) return false;
-    if (q) return `${t.name || ""} ${t.desc || ""} ${t.venue || ""} ${(t.tags || []).join(" ")}`.toLowerCase().includes(q);
-    return true;
+    return hit(t);
   });
-  const customs = (_curCat === "all" || _curCat === "custom")
-    ? _customTemplates.filter((t) => !q || `${t.name || ""} ${t.venue || ""} ${t.desc || ""} ${(t.tags || []).join(" ")}`.toLowerCase().includes(q))
-    : [];
-
-  const renderCustomThumb = (t) => {
-    if (t.thumbSvg) return t.thumbSvg;
-    const fw = Math.max(t.width || 900, 1), fh = Math.max(t.height || 540, 1);
-    const els = (t.items || []).slice(0, 120).map((it) => {
-      const rx = ((it.x || 0) / fw) * 180, ry = ((it.y || 0) / fh) * 110;
-      const rw = Math.max(3, ((it.w ?? it.width ?? 60) / fw) * 180);
-      const rh = Math.max(2.5, ((it.h ?? it.height ?? 20) / fh) * 110);
-      if (it.addType === "connector") {
-        const x2 = ((it.x2 ?? (it.x || 0) + 40) / fw) * 180, y2 = ((it.y2 ?? (it.y || 0)) / fh) * 110;
-        return `<line x1="${rx.toFixed(1)}" y1="${ry.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${escAttr(it.colorHex || "#475569")}" stroke-width="0.9"/>`;
-      }
-      if (it.addType === "image" && it.dataUri) {
-        return `<image href="${escAttr(it.dataUri)}" x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" preserveAspectRatio="xMidYMid slice"/>`;
-      }
-      if (it.addType === "chart" && it.svgMarkup) {
-        const inner = it.svgMarkup.replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
-        const ow = Math.max(it.origW || it.w || 280, 1), oh = Math.max(it.origH || it.h || 195, 1);
-        return `<svg x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" viewBox="0 0 ${ow} ${oh}" preserveAspectRatio="xMidYMid meet">${inner}</svg>`;
-      }
-      if (it.addType === "raw_svg" && it.svgMarkup) {
-        const sx = 180 / fw, sy = 110 / fh;
-        return `<g transform="scale(${sx.toFixed(4)},${sy.toFixed(4)})">${it.svgMarkup}</g>`;
-      }
-      if (it.addType === "text") return `<rect x="${rx.toFixed(1)}" y="${(ry + rh * 0.3).toFixed(1)}" width="${Math.min(rw, 42).toFixed(1)}" height="${Math.max(2.2, Math.min(5, rh * 0.35)).toFixed(1)}" rx="1" fill="${escAttr(it.colorHex || "#334155")}" opacity="0.65"/>`;
-      return `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" rx="2" fill="${escAttr(it.fillHex || "#f1f5f9")}" fill-opacity="${Math.min(0.85, Math.max(0.2, it.fillOpacity ?? 0.5))}" stroke="${escAttr(it.strokeHex || "#64748b")}" stroke-width="0.7"/>`;
-    }).join("");
-    return `<svg viewBox="0 0 180 110"><rect width="180" height="110" fill="#ffffff"/>${els}</svg>`;
-  };
+  const customs = (_curCat === "all" || _curCat === "custom") ? _customTemplates.filter(hit) : [];
 
   const cardsHtml = [
     ...customs.map((t) => `
       <div class="tpl-card">
         <button type="button" class="tpl-card-main" data-apply-utpl="${escAttr(t.id)}">
-          <div class="tpl-thumb">${renderCustomThumb(t)}</div>
+          <div class="tpl-thumb"><img class="tpl-thumb-img" data-tpl-thumb="${escAttr(t.id)}" alt="${escAttr(t.name)}"/></div>
           <div class="tpl-card-head"><strong>${escAttr(t.name)}</strong><span class="tpl-venue-tag">${escAttr(t.venue || "复现模板")}</span></div>
           <span class="tpl-desc">${escAttr(t.desc || `${(t.items || []).length} 个可拆改矢量组件`)}</span>
         </button>
@@ -171,14 +166,18 @@ function renderTemplateStudio() {
     ...builtIns.map((t) => `
       <div class="tpl-card">
         <button type="button" class="tpl-card-main" data-apply-btpl="${escAttr(t.id)}">
-          <div class="tpl-thumb">${t.thumb || renderCustomThumb(t)}</div>
+          <div class="tpl-thumb"><img class="tpl-thumb-img" data-tpl-thumb="${escAttr(t.id)}" alt="${escAttr(t.name)}"/></div>
           <div class="tpl-card-head"><strong>${escAttr(t.name)}</strong><span class="tpl-venue-tag">${escAttr(t.venue || "顶刊")}</span></div>
           <span class="tpl-desc">${escAttr(t.desc)}</span>
         </button>
       </div>`),
   ].join("");
 
-  gridHost.innerHTML = cardsHtml || `<div class="wps-empty-hint" style="grid-column:1/-1;padding:28px;">${_curCat === "custom" ? "暂无自定义模板，点上方“保存当前图为模板”即可复用你的精排版式" : "正在加载顶刊模板库..."}</div>`;
+  const emptyMsg = _curCat === "custom" && !q
+    ? "暂无自定义模板，点上方“保存当前图为模板”即可复用你的版式"
+    : (!_loadedBuiltins && !q ? "正在加载模板库..." : `没有找到与“${escAttr(q)}”相关的模板，可以换个词试试，比如 流程、架构、路线、循环、国自然、美赛`);
+  gridHost.innerHTML = cardsHtml || `<div class="wps-empty-hint" style="grid-column:1/-1;padding:28px;">${emptyMsg}</div>`;
+  hydrateTemplateThumbs(gridHost, (tid) => _builtinTemplates.find((x) => x.id === tid) || _customTemplates.find((x) => x.id === tid));
 
   gridHost.querySelectorAll("[data-apply-btpl]").forEach((b) => {
     b.onclick = () => {
@@ -210,11 +209,13 @@ async function applyTemplateItems(rawItems, title, tplW = 900, tplH = 540) {
   if (_applyMode === "new_canvas" && hasExisting) {
     const created = await _onCreateBlankFig(title, tw, th);
     if (created) fig = created;
-  } else if (fig && !hasExisting && (fig.width !== tw || fig.height !== th)) {
+  } else if (fig && !hasExisting) {
+    const rename = /^新建(科研)?画布/.test(fig.name || "") ? String(title || "").slice(0, 40) : "";
     fig.width = tw;
     fig.height = th;
     fig.viewBox = `0 0 ${tw} ${th}`;
-    apiPost("/api/ops", { figId: fig.id, actor: "human", note: `适配模板画布 ${tw}×${th}`, ops: [{ op: "set_canvas", width: tw, height: th }] }).catch((err) => { console.warn("template set_canvas skipped:", err); });
+    if (rename) fig.name = rename;
+    apiPost("/api/ops", { figId: fig.id, actor: "human", note: `套用模板 ${title}`, ops: [{ op: "set_canvas", width: tw, height: th, name: rename }] }).catch((err) => { console.warn("template set_canvas skipped:", err); });
   }
   if (!fig) return;
   const sc = getScene(fig.id);
@@ -228,29 +229,11 @@ async function applyTemplateItems(rawItems, title, tplW = 900, tplH = 540) {
     sc.addedItems.push(copy);
     newIds.push(copy.id);
   });
-  APP.selectedIds = newIds;
+  APP.selectedIds = [];
   closeTemplateModal();
   commitChange();
   requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("sfs:fit-viewport")));
-  showToast(`已套用“${title}”（${newIds.length} 个独立可拆改矢量组件，双击文字直接改）`);
-}
-
-function buildLiveThumbSvg(items, fig) {
-  // Prefer compact schematic thumbnail of the saved editable items
-  const fw = fig.width || 900, fh = fig.height || 540;
-  if (items.length <= 40) {
-    const rects = items.slice(0, 32).map((it) => {
-      const rx = ((it.x || 0) / fw) * 180;
-      const ry = ((it.y || 0) / fh) * 110;
-      const rw = Math.max(8, ((it.w ?? it.width ?? 80) / fw) * 180);
-      const rh = Math.max(6, ((it.h ?? it.height ?? 28) / fh) * 110);
-      const fill = it.fillHex || it.boxFill || "#f1f5f9";
-      const stroke = it.strokeHex || it.boxStroke || "#64748b";
-      return `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" rx="2" fill="${escAttr(fill)}" stroke="${escAttr(stroke)}" stroke-width="0.9"/>`;
-    }).join("");
-    return `<svg viewBox="0 0 180 110"><rect x="0" y="0" width="180" height="110" fill="#ffffff"/>${rects}</svg>`;
-  }
-  return serializeCleanSvg().slice(0, 48000);
+  showToast(`已套用“${title}”，共 ${newIds.length} 个可单独修改的元素，双击文字可直接改`);
 }
 
 export function initTemplateStudio() {
@@ -286,8 +269,7 @@ export function initTemplateStudio() {
         fillMode: "solid", fillHex: "#f8fafc", fillOpacity: 0.96, strokeMode: "solid", strokeHex: "#94a3b8", strokeWidth: 1.2, rx: 6, fontSize: 12,
       }));
     }
-    const thumbSvg = buildLiveThumbSvg(items, fig);
-    const res = await apiPost("/api/templates", { name, category: "custom", width: fig.width || 900, height: fig.height || 540, items, thumbSvg });
+    const res = await apiPost("/api/templates", { name, category: "custom", width: fig.width || 900, height: fig.height || 540, items, thumbSvg: "" });
     if (res.ok) {
       _customTemplates = res.templates || [];
       document.getElementById("tplSaveBar")?.classList.add("is-hidden");

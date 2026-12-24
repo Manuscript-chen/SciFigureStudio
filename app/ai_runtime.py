@@ -103,6 +103,24 @@ class AIJobTracker:
             if run_id in self._jobs:
                 self._jobs[run_id]["stage"] = stage
 
+    def mark_cancelled(self, fig_id: str = "", run_id: str = "") -> List[str]:
+        marked: List[str] = []
+        with self._lock:
+            for rid, j in self._jobs.items():
+                if not j.get("running"):
+                    continue
+                if run_id and rid != run_id:
+                    continue
+                if fig_id and j.get("figId") != fig_id:
+                    continue
+                j["cancelled"] = True
+                marked.append(rid)
+        return marked
+
+    def is_cancelled(self, run_id: str) -> bool:
+        with self._lock:
+            return bool(self._jobs.get(run_id, {}).get("cancelled"))
+
     def finish(self, run_id: str, *, ok: bool, cancelled: bool, reply: str, exit_code: int) -> None:
         with self._lock:
             if run_id in self._jobs:

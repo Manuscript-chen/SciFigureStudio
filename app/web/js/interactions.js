@@ -5,11 +5,16 @@ import { registerTransformOpsCallbacks } from "/js/canvas-transform-ops.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { closeContextMenu, openContextMenu, updateFloatBar } from "/js/context-menu.js";
 import { openMathModal } from "/js/math-modal.js";
-import { APP, bindImeGuard, commitChange, expandWithGroups, findItem, getBc, getCurFig, getScene, hexRgba, isImeEvent, isLocked, pushHistory, showToast } from "/js/state.js";
+import { addConnectorWaypointAt, clearConnectorGuides, registerConnectorEditCallbacks, snapConnectorEnd, snapConnectorStart } from "/js/connector-edit.js";
+import { isPickSelectable, syncPickBar, togglePickMember } from "/js/pick-mode.js";
+import { APP, commitChange, expandWithGroups, findItem, getBc, getCurFig, getScene, hexRgba, isLocked, pushHistory, showToast } from "/js/state.js";
 import { composeTransform, renderCanvas } from "/js/svg-render.js";
 import { buildConnectorItem, buildShapeItem, renderConnectorMarkup, renderShapeMarkup } from "/js/svg-shapes.js";
 import { buildCustomTextboxItem } from "/js/textbox-wordart.js";
+import { openInlineTextEditor } from "/js/text-inline-editor.js";
 import { checkTouchDoubleTap, isMultiTouchActive } from "/js/touch-gestures.js";
+export { closeInlineTextEditor, isInlineEditorOpen, openInlineTextEditor } from "/js/text-inline-editor.js";
+export { startConnectorHandleDrag } from "/js/connector-edit.js";
 import { applyBrushTo, duplicateSelected, hitTestStackAtPoint, setTool } from "/js/wps-commands.js";
 
 let _renderSidebar = () => {};
@@ -86,6 +91,7 @@ export function bindElementEvents(g, item) {
 
   g.addEventListener("dblclick", (e) => {
     if (APP.tool !== "select" || APP.spaceDown || isLocked(item.id)) return;
+    if (item.addType === "connector") { e.stopPropagation(); addConnectorWaypointAt(item, e.clientX, e.clientY); return; }
     if (item.kind === "text" || item.addType === "shape") { e.stopPropagation(); openInlineTextEditor(item); }
     else if (item.addType === "formula") { e.stopPropagation(); openMathModal(item); }
     else if (item.addType === "chart") { e.stopPropagation(); openChartModal(item); }
@@ -99,6 +105,8 @@ export function bindElementEvents(g, item) {
 
     if (APP.brushMode > 0) { e.stopPropagation(); applyBrushTo(item.id); return; }
     if (APP.tool !== "select") return;
+    // Big backdrop panels: let the stage start a marquee unless the panel is already selected
+    if (g.classList.contains("is-backdrop") && !APP.selectedIds.includes(item.id) && !e.altKey) return;
     e.stopPropagation();
     const tag = document.getElementById("hoverTag");
     if (tag) tag.style.display = "none";
@@ -136,7 +144,15 @@ export function bindElementEvents(g, item) {
       return;
     }
 
-    if (e.shiftKey) {
+    if (APP.pickMode) {
+      if (!isPickSelectable(item.id)) return;
+      const wasSel = APP.selectedIds.includes(item.id);
+      if (!wasSel) { togglePickMember(item.id); renderCanvas(); _renderSidebar(); syncPickBar(); }
+      startMoveDrag(e, null, wasSel ? () => { togglePickMember(item.id); renderCanvas(); _renderSidebar(); syncPickBar(); } : null);
+      return;
+    }
+
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
       const grpIds = expandWithGroups([item.id]);
       const allIn = grpIds.every((gid) => APP.selectedIds.includes(gid));
       if (allIn) APP.selectedIds = APP.selectedIds.filter((sid) => !grpIds.includes(sid));
@@ -160,7 +176,7 @@ export function cancelActiveMoveDrag() {
   if (_activeMoveCancel) _activeMoveCancel();
 }
 
-export function startMoveDrag(e, narrowClickId = null) {
+export function startMoveDrag(e, narrowClickId = null, onClickNoMove = null) {
   const fig = getCurFig();
   if (!fig || !APP.selectedIds.length) return;
   const startSvg = clientToSvg(e.clientX, e.clientY);
@@ -216,6 +232,7 @@ export function startMoveDrag(e, narrowClickId = null) {
     if (APP.dragMode === "move") APP.dragMode = null;
     if (commit && moved) commitChange();
     else if (!commit && moved) renderCanvas();
+    else if (commit && !moved && onClickNoMove) onClickNoMove();
     else if (commit && !moved && narrowClickId) {
       const narrowed = expandWithGroups([narrowClickId]);
       if (narrowed.length !== APP.selectedIds.length) {
@@ -235,92 +252,10 @@ export function startMoveDrag(e, narrowClickId = null) {
   window.addEventListener("pointercancel", onCancel);
 }
 
-export function startConnectorHandleDrag(e, item, endWhich) {
-  e.stopPropagation();
-  let changed = false;
-  APP.dragMode = "conn_end";
-  document.getElementById("floatBar")?.classList.remove("show");
-  function onMove(ev) {
-    const pt = clientToSvg(ev.clientX, ev.clientY);
-    if (!changed) { pushHistory(); changed = true; }
-    if (endWhich === "start") { item.x = Math.round(pt.x); item.y = Math.round(pt.y); if (Array.isArray(item.waypoints) && item.waypoints.length) item.waypoints[0] = [item.x, item.y]; }
-    else if (endWhich === "end") { item.x2 = Math.round(pt.x); item.y2 = Math.round(pt.y); if (Array.isArray(item.waypoints) && item.waypoints.length) item.waypoints[item.waypoints.length - 1] = [item.x2, item.y2]; }
-    else if (String(endWhich).startsWith("wp_") && Array.isArray(item.waypoints)) { const wi = Number(endWhich.slice(3)); if (item.waypoints[wi]) item.waypoints[wi] = [Math.round(pt.x), Math.round(pt.y)]; }
-    else if (endWhich === "mid") {
-      if (item.connStyle === "elbow") {
-        const dx = Math.abs(item.x2 - item.x), dy = Math.abs(item.y2 - item.y);
-        item.midRatio = dx >= dy
-          ? Math.max(0.08, Math.min(0.92, (pt.x - item.x) / (item.x2 - item.x || 1)))
-          : Math.max(0.08, Math.min(0.92, (pt.y - item.y) / (item.y2 - item.y || 1)));
-      } else if (item.connStyle === "curved") {
-        const len = Math.max(Math.hypot(item.x2 - item.x, item.y2 - item.y), 1);
-        const mx = (item.x + item.x2) / 2, my = (item.y + item.y2) / 2;
-        const nx = -(item.y2 - item.y) / len, ny = (item.x2 - item.x) / len;
-        item.curveOffset = Math.round(((pt.x - mx) * nx + (pt.y - my) * ny) * 2);
-      }
-    }
-    renderCanvas();
-  }
-  function onUp() {
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", onUp);
-    APP.dragMode = null;
-    if (changed) commitChange();
-  }
-  window.addEventListener("pointermove", onMove);
-  window.addEventListener("pointerup", onUp);
-}
-
-let _activeInlineFinish = null;
-export function isInlineEditorOpen() { const inp = document.getElementById("inlineEditor"); return Boolean(inp && inp.style.display === "block"); }
-export function closeInlineTextEditor(ok = false) { if (_activeInlineFinish) _activeInlineFinish(ok); }
-
-export function openInlineTextEditor(item) {
-  const fig = getCurFig();
-  if (!fig) return;
-  const isShapeTxt = item.addType === "shape";
-  const node = isShapeTxt
-    ? document.querySelector(`.svg-atom[data-bid="${item.id}"]`)
-    : document.querySelector(`.svg-atom[data-bid="${item.id}"] text`);
-  if (!node) return;
-  const r = node.getBoundingClientRect();
-  const inp = document.getElementById("inlineEditor");
-  bindImeGuard(inp);
-  const bc = item.isAdded ? null : getBc(fig.id, item.id);
-  const curVal = isShapeTxt ? (item.innerText || "") : (item.isAdded ? item.text : (bc.textEdit != null ? bc.textEdit : (item.origText || item.label)));
-  inp.value = curVal;
-  inp.style.left = `${Math.max(8, isShapeTxt ? (r.left + r.width / 2 - 70) : (r.left - 14))}px`;
-  inp.style.top = `${Math.max(8, isShapeTxt ? (r.top + r.height / 2 - 15) : (r.top - 6))}px`;
-  inp.style.width = `${Math.max(120, Math.min(260, r.width + 42))}px`;
-  inp.style.fontSize = window.innerWidth <= 820 ? "16px" : `${Math.max(12, Math.min(20, isShapeTxt ? 13 : Math.round(r.height * 0.85)))}px`;
-  inp.style.display = "block";
-  inp.focus(); inp.select();
-
-  let done = false;
-  function finish(ok) {
-    if (done) return;
-    done = true; _activeInlineFinish = null;
-    inp.style.display = "none"; inp.onkeydown = null; inp.onblur = null;
-    if (ok && inp.value !== curVal) {
-      pushHistory();
-      if (isShapeTxt) { item.innerText = inp.value; if (inp.value.trim()) item.label = inp.value.trim().slice(0, 14); }
-      else if (item.isAdded) { item.text = inp.value; item.label = inp.value.slice(0, 16) || "文本框"; }
-      else bc.textEdit = inp.value;
-      commitChange();
-    }
-  }
-  _activeInlineFinish = finish;
-  inp.onkeydown = (ev) => {
-    if (isImeEvent(ev, inp)) return;
-    if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
-    else if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
-  };
-  inp.onblur = () => finish(true);
-}
-
 export function initStageEvents() {
   const stage = document.getElementById("canvasStage");
   registerTransformOpsCallbacks({ clientToSvg, renderCanvas });
+  registerConnectorEditCallbacks({ clientToSvg, renderCanvas });
   let suppressNextCtx = false;
 
   function beginPanDrag(ev, deferRightBtn = false) {
@@ -394,6 +329,7 @@ export function initStageEvents() {
     APP.panX = (APP.panX - (e.clientX - cx)) * ratio + (e.clientX - cx);
     APP.panY = (APP.panY - (e.clientY - cy)) * ratio + (e.clientY - cy);
     APP.zoom = nextZoom;
+    APP.userZoomed = true;
     applyCanvasTransform(); updateFloatBar();
   }, { passive: false });
 
@@ -418,8 +354,13 @@ export function initStageEvents() {
     const startPt = clientToSvg(e.clientX, e.clientY);
 
     if (APP.tool === "select") {
-      if (e.target.closest(".svg-atom") || e.target.closest(".sel-handle") || e.target.closest(".rot-handle") || e.target.closest(".conn-handle")) return;
-      if (APP.selectedIds.length) { APP.selectedIds = []; renderCanvas(); _renderSidebar(); }
+      const hitAtom = e.target.closest(".svg-atom");
+      const backdrop = hitAtom && hitAtom.classList.contains("is-backdrop") ? hitAtom : null;
+      if ((hitAtom && !backdrop) || e.target.closest(".sel-handle") || e.target.closest(".rot-handle") || e.target.closest(".conn-handle")) return;
+      if (backdrop && APP.selectedIds.includes(backdrop.dataset.bid)) return;
+      const additive = APP.pickMode || e.shiftKey || e.ctrlKey || e.metaKey;
+      const baseSel = additive ? [...APP.selectedIds] : [];
+      if (!additive && APP.selectedIds.length) { APP.selectedIds = []; renderCanvas(); _renderSidebar(); }
       // When zoomed in, left-dragging gray stage margin outside the paper pans smoothly
       if (e.pointerType === "mouse" && APP.zoom > 1.05 && !e.target.closest("#artboard")) {
         beginPanDrag(e, false);
@@ -460,18 +401,21 @@ export function initStageEvents() {
       const ou = () => {
         window.removeEventListener("pointermove", om); window.removeEventListener("pointerup", ou);
         if (draft) draft.innerHTML = ""; APP.dragMode = null;
-        if (!dragged) return;
+        if (!dragged) {
+          if (backdrop && !APP.pickMode) { APP.selectedIds = expandWithGroups([backdrop.dataset.bid]); renderCanvas(); _renderSidebar(); }
+          return;
+        }
         const x0 = Math.min(startPt.x, curPt.x), y0 = Math.min(startPt.y, curPt.y);
         const x1 = Math.max(startPt.x, curPt.x), y1 = Math.max(startPt.y, curPt.y);
         const hits = [];
         for (const [id, b] of Object.entries(APP.bboxMap)) {
           if (isLocked(id, fig)) continue;
-          const it = findItem(id, fig);
-          if (it && it.kind === "plate" && b.width > 300 && b.height > 200) continue;
+          const node = document.querySelector(`.svg-atom[data-bid="${id}"]`);
+          if (!node || node.classList.contains("is-backdrop") || node.getAttribute("data-hidden") === "1") continue;
           if (b.x + b.width >= x0 && b.x <= x1 && b.y + b.height >= y0 && b.y <= y1) hits.push(id);
         }
-        APP.selectedIds = expandWithGroups(hits);
-        renderCanvas(); _renderSidebar();
+        APP.selectedIds = Array.from(new Set([...baseSel, ...expandWithGroups(hits)]));
+        renderCanvas(); _renderSidebar(); syncPickBar();
       };
       window.addEventListener("pointermove", om); window.addEventListener("pointerup", ou);
       return;
@@ -509,10 +453,13 @@ export function initStageEvents() {
     }
 
     APP.dragMode = "create";
+    const connStart = APP.tool === "connector" ? snapConnectorStart(startPt) : null;
+    if (connStart) { startPt.x = connStart.x; startPt.y = connStart.y; }
     let curPt = startPt;
     const draft = document.getElementById("draftLayer");
     const om = (ev) => {
       curPt = clientToSvg(ev.clientX, ev.clientY);
+      if (connStart) curPt = snapConnectorEnd(startPt, curPt, ev);
       const isSym = ["circle", "donut", "pie_wedge", "op_plus", "op_mul", "op_sigma", "no_symbol", "flow_sum", "star4", "star5", "star6"].includes(APP.activeShape);
       if (APP.tool === "shape" && (ev.shiftKey || isSym)) {
         const s = Math.max(Math.abs(curPt.x - startPt.x), Math.abs(curPt.y - startPt.y));
@@ -532,6 +479,7 @@ export function initStageEvents() {
     const ou = () => {
       window.removeEventListener("pointermove", om); window.removeEventListener("pointerup", ou);
       APP.dragMode = null; if (draft) draft.innerHTML = "";
+      if (connStart) clearConnectorGuides();
       const dist = Math.hypot(curPt.x - startPt.x, curPt.y - startPt.y);
 
       if (APP.tool === "shape" && dist < 10) {
@@ -549,7 +497,10 @@ export function initStageEvents() {
       pushHistory();
       if (APP.tool === "connector") {
         const nid = `add_conn_${Date.now().toString(36)}`;
-        sc.addedItems.push(buildConnectorItem(nid, startPt.x, startPt.y, curPt.x, curPt.y));
+        const connItem = buildConnectorItem(nid, startPt.x, startPt.y, curPt.x, curPt.y);
+        if (connStart?.portId) connItem.fromBind = { id: connStart.portId, side: connStart.side || "auto" };
+        if (curPt?.portId) connItem.toBind = { id: curPt.portId, side: curPt.side || "auto" };
+        sc.addedItems.push(connItem);
         setTool("select"); APP.selectedIds = [nid]; commitChange();
       } else if (APP.tool === "shape") {
         const nid = `add_shp_${Date.now().toString(36)}`;
@@ -588,5 +539,6 @@ export function fitViewport() {
   const pad = window.innerWidth <= 820 ? 20 : 44;
   APP.zoom = Math.max(0.2, Math.min((st.clientWidth - pad) / vw, (st.clientHeight - pad) / vh, 1.05));
   APP.panX = 0; APP.panY = 0;
+  APP.userZoomed = false;
   applyCanvasTransform(); updateFloatBar();
 }

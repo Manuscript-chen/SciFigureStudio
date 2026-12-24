@@ -2,7 +2,7 @@
 
 import {
   cancelInAppAi, clearCurrentLocalAiSession, closeLearningReviewModal, connectLiveEvents,
-  createNewLocalAiSession, disconnectLiveEvents, dlBlob, doExportFastPng, doExportPublication,
+  createNewLocalAiSession, disconnectLiveEvents, doExportFastPng, doExportPublication, doExportSvg,
   isReviewModalOpen, openAiChatWithPrompt, openLearningReviewModal, refreshAiContextPreview,
   registerCopilotCallbacks, renderAiDrawerMeta, runInAppAi, runQuickLocalFix, setAiBusyUi,
   toggleAiChatWide, toggleAiDrawer,
@@ -10,11 +10,12 @@ import {
 import { applyAiConfigSnapshot, fetchAiConfig, initAiConfigUi } from "/js/ai-config-ui.js";
 import { initAiRefSearch } from "/js/ai-ref-search.js";
 import { cropSelectionToAiRef, searchSimilarForSelection } from "/js/ai-region-tools.js";
-import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
+import { CONNECTOR_STYLES } from "/js/catalogs.js";
 import { closeChartModal, initChartModal, insertAutoSubfigBadge, isChartModalOpen, openChartModal } from "/js/chart-modal.js";
 import { closeQuickDropdown, initQuickDropdowns, isQuickDropOpen } from "/js/color-dropdown.js";
 import { closeColorStudio, initColorStudio, isColorStudioOpen, pickColorWithEyedropper } from "/js/color-studio.js";
 import { closeContextMenu, isContextMenuOpen, registerContextMenuCallbacks, updateFloatBar } from "/js/context-menu.js";
+import { registerDockPopoverCallbacks, renderShapePicker, renderTextboxDropdown } from "/js/dock-popovers.js";
 import { closeIconModal, ensureIconPacksLoaded, initIconStudio, isIconModalOpen, openIconStudio, registerIconStudioCallbacks } from "/js/icon-library.js";
 import { registerSwapCallbacks } from "/js/inspector-swap.js";
 import { registerInspectorCallbacks, renderSidebar } from "/js/inspector.js";
@@ -28,21 +29,25 @@ import {
   closePairModal, initMobileUI, isPairModalOpen, openPairModal,
   registerMobileUiCallbacks, setMobileSheetOpen, updateMobilePairBanner, updateMobileSelectionBar,
 } from "/js/mobile-ui.js";
-import { FULL_SHAPE_SECTIONS, SMARTART_PRESETS, insertSmartArt } from "/js/shapes-extended.js";
+import { registerOnboardingCallbacks, syncOnboardingCard } from "/js/onboarding.js";
+import { registerPickModeCallbacks, syncPickBar, togglePickMode } from "/js/pick-mode.js";
 import { initGlobalShortcuts, registerShortcutCallbacks } from "/js/shortcuts.js";
 import {
-  APP, apiGet, apiPost, bindImeGuard, commitChange, escAttr, findItem, flushSyncScene,
+  APP, apiGet, apiPost, bindImeGuard, commitChange, findItem, flushSyncScene,
   getBc, getCurFig, getScene, humanError, initMotionScale, isImeEvent, isLatestSeq,
   isLocked, nextSeq, pushHistory, redo, registerHooks, showToast, undo, updateHistoryButtons,
 } from "/js/state.js";
+import {
+  doSaveBackOriginalSvg, initCollabUi, registerCollabUiCallbacks,
+  renderAiSplitPropertyDock, renderLiveRulers,
+} from "/js/studio-collab-ui.js";
 import { registerRenderCallbacks, renderCanvas, serializeCleanSvg } from "/js/svg-render.js";
 import { closeTemplateModal, initTemplateStudio, isTemplateModalOpen, openTemplateStudio, registerTemplateStudioCallbacks } from "/js/template-studio.js";
-import { TEXTBOX_PRESETS, WORDART_PRESETS, insertTextboxPreset, insertWordArtPreset, renderWordArtSwatchSvg } from "/js/textbox-wordart.js";
 import { initTouchGestures, registerTouchCallbacks } from "/js/touch-gestures.js";
 import { closeCustomDropdowns, isCustomDropdownOpen, mountCustomDropdown } from "/js/ui-dropdown.js";
 import {
   activateFormatPainter, alignDistributeSelected, deleteSelected,
-  exitFormatPainter, setTool,
+  exitFormatPainter, groupSelected, setTool,
 } from "/js/wps-commands.js";
 import {
   closeSettingsModal, initWpsChrome, isSettingsModalOpen, registerWpsChromeCallbacks,
@@ -50,7 +55,6 @@ import {
 } from "/js/wps-ribbon.js";
 
 let _mobFigDrop = null;
-let _shapeCatFilter = "all";
 
 function syncMobileFigDropdown() {
   const host = document.getElementById("mobFigDropWrap");
@@ -75,6 +79,19 @@ function renderSidebarAll() {
   renderWpsDocTabs();
   renderLeftSlidePane();
   syncMobileFigDropdown();
+  syncPickBar();
+  syncOnboardingCard();
+  renderAiSplitPropertyDock();
+}
+
+function switchRightTab(tab) {
+  if (tab === "ai") {
+    toggleAiDrawer(true);
+    return;
+  }
+  APP.sideTab = tab;
+  if (APP.aiDrawerOpen) toggleAiDrawer(false);
+  renderSidebarAll();
 }
 
 function switchFigureById(figId) {
@@ -171,110 +188,22 @@ function togglePopover(menuId, btnId) {
   }
 }
 
-function getShapeCellIcon(item) {
-  if (item.icon) return item.icon;
-  const found = SHAPES_CATALOG.find((x) => x.id === item.id);
-  if (found?.icon) return found.icon.replace(/#2563eb/gi, "#334155").replace(/#eff6ff|#dbeafe|#bfdbfe|#93c5fd/gi, "#f1f5f9");
-  return `<svg viewBox="0 0 32 22"><rect x="5" y="4" width="22" height="14" rx="2" fill="#f1f5f9" stroke="#334155" stroke-width="1.3"/></svg>`;
-}
-
-function renderShapePicker() {
-  const host = document.getElementById("shapeGalleryHost");
-  const saHost = document.getElementById("smartArtHost");
-  const pillsHost = document.getElementById("shapeCatPills");
-  if (!host) return;
-
-  if (pillsHost) {
-    const cats = [{ id: "all", name: "全部" }, ...FULL_SHAPE_SECTIONS.map((s) => ({ id: s.name, name: s.name }))];
-    pillsHost.innerHTML = cats.map((c) => `<button type="button" class="ic-tab ${_shapeCatFilter === c.id ? "active" : ""}" data-shcat="${escAttr(c.id)}">${escAttr(c.name)}</button>`).join("");
-    pillsHost.querySelectorAll("[data-shcat]").forEach((b) => {
-      b.onclick = (ev) => { ev.stopPropagation(); _shapeCatFilter = b.dataset.shcat; renderShapePicker(); };
-    });
-  }
-
-  const q = (document.getElementById("shapeSearchInp")?.value || "").trim().toLowerCase();
-  const visibleSections = FULL_SHAPE_SECTIONS.map((sec) => {
-    if (_shapeCatFilter !== "all" && sec.name !== _shapeCatFilter) return null;
-    const items = q ? sec.items.filter((it) => (it.name + " " + it.id + " " + sec.name).toLowerCase().includes(q)) : sec.items;
-    return items.length ? { ...sec, items } : null;
-  }).filter(Boolean);
-
-  host.innerHTML = visibleSections.length
-    ? visibleSections.map((sec) => `
-      <div class="sh-sec">
-        <div class="sh-sec-title">${escAttr(sec.name)}（${sec.items.length}）</div>
-        <div class="sh-dense-grid">
-          ${sec.items.map((it) => `<button type="button" class="sh-cell ${sec.kind === "shape" && APP.activeShape === it.id ? "active" : ""}" data-shkind="${sec.kind}" data-shid="${escAttr(it.id)}" aria-label="${escAttr(it.name)}">
-            ${getShapeCellIcon(it)}
-            <span class="sh-cell-lbl">${escAttr(it.name)}</span>
-          </button>`).join("")}
-        </div>
-      </div>`).join("")
-    : `<div class="sec-sub" style="padding:18px;text-align:center;">未找到匹配形状，换个关键词试试</div>`;
-
-  host.querySelectorAll(".sh-cell").forEach((b) => {
-    b.onclick = () => {
-      const kind = b.dataset.shkind, id = b.dataset.shid;
-      const lbl = b.getAttribute("aria-label") || "形状";
-      closeAllPopovers();
-      if (APP.mobileSheetOpen) setMobileSheetOpen(false);
-      if (kind === "connector") {
-        const sec = FULL_SHAPE_SECTIONS[0];
-        const cObj = sec.items.find((x) => x.id === id) || {};
-        const baseConn = cObj.conn || "straight";
-        APP.activeConn = baseConn;
-        APP.activeConnCfg = {
-          conn: baseConn === "bi_arrow" || baseConn === "dashed_arrow" ? "straight" : baseConn,
-          startM: cObj.startM || (baseConn === "bi_arrow" ? "arrow" : "none"),
-          endM: cObj.endM ?? "arrow",
-          dash: cObj.dash || (baseConn === "dashed_arrow" ? "6,4" : "none"),
-          name: cObj.name || lbl,
-        };
-        setTool("connector");
-        showToast(`已选“${APP.activeConnCfg.name}”，在画布拖拽绘制`);
-      } else {
-        APP.activeShape = id;
-        setTool("shape");
-        showToast(`已选“${lbl}”，点击或拖拽画布绘制`);
-      }
-    };
-  });
-
-  if (saHost) {
-    const saItems = q ? SMARTART_PRESETS.filter((p) => (p.name + " 智能图形 结构").toLowerCase().includes(q)) : SMARTART_PRESETS;
-    saHost.classList.toggle("is-hidden", !saItems.length);
-    saHost.innerHTML = `<div class="sa-hd">智能图形（一键生成可拆改结构）</div>
-      <div class="sa-grid">${saItems.map((p) => `<button type="button" class="sa-btn" data-sa="${p.id}">${p.icon}<span>${p.name}</span></button>`).join("")}</div>`;
-    saHost.querySelectorAll("[data-sa]").forEach((b) => {
-      b.onclick = () => { closeAllPopovers(); insertSmartArt(b.dataset.sa); };
-    });
-  }
-  const shapeMenuEl = document.getElementById("shapeMenu");
-  const shapeBtnEl = document.getElementById("btnShapeTool");
-  if (shapeMenuEl?.classList.contains("open") && shapeBtnEl) {
-    requestAnimationFrame(() => positionPopover(shapeMenuEl, shapeBtnEl, true));
-  }
-}
-
-function renderTextboxDropdown() {
-  const tbHost = document.getElementById("textboxPresetGrid");
-  const waHost = document.getElementById("wordArtPresetGrid");
-  if (tbHost) {
-    tbHost.innerHTML = TEXTBOX_PRESETS.map((p) => `<button type="button" class="tb-preset-card" data-ins-tb="${p.id}"><strong>${escAttr(p.name)}</strong><span>${escAttr(p.desc)}</span></button>`).join("");
-    tbHost.querySelectorAll("[data-ins-tb]").forEach((b) => {
-      b.onclick = () => { closeAllPopovers(); insertTextboxPreset(b.dataset.insTb); };
-    });
-  }
-  if (waHost) {
-    waHost.innerHTML = WORDART_PRESETS.map((w) => `<button type="button" class="wa-card" data-ins-wa="${w.id}">
-      ${renderWordArtSwatchSvg(w, "drop")}
-      <span class="wa-lbl">${escAttr(w.name)}</span>
-    </button>`).join("");
-    waHost.querySelectorAll("[data-ins-wa]").forEach((b) => {
-      b.onclick = () => { closeAllPopovers(); insertWordArtPreset(b.dataset.insWa); };
-    });
-  }
-}
+registerDockPopoverCallbacks({ closeAllPopovers, positionPopover });
+registerPickModeCallbacks({
+  renderCanvas,
+  renderSidebar: renderSidebarAll,
+  groupSelected,
+  alignDistributeSelected,
+  cropToAi: () => cropSelectionToAiRef({ openDrawer: true, focusPrompt: true }),
+});
+registerOnboardingCallbacks({
+  openTemplateStudio,
+  openAiDrawer: toggleAiDrawer,
+  renderCanvas,
+  renderSidebar: renderSidebarAll,
+  fitViewport,
+});
+registerCollabUiCallbacks({ switchRightTab, serializeCleanSvg });
 
 async function bootApp() {
   const seq = nextSeq("boot");
@@ -312,6 +241,7 @@ async function bootApp() {
 registerCopilotCallbacks({
   bootApp,
   onFitViewport: fitViewport,
+  renderSidebar: renderSidebarAll,
   onCropRegion: () => cropSelectionToAiRef({ openDrawer: true, focusPrompt: true }),
   onSearchSimilar: () => searchSimilarForSelection(),
 });
@@ -321,7 +251,7 @@ registerMobileUiCallbacks({
 });
 
 function initUI() {
-  initMotionScale(); initWpsChrome(); initQuickDropdowns();
+  initMotionScale(); initWpsChrome(); initQuickDropdowns(); initCollabUi();
   renderShapePicker(); renderTextboxDropdown();
   initIconStudio(); initTemplateStudio(); initMathModal(); initChartModal();
   initColorStudio(); initAiConfigUi(); initAiRefSearch();
@@ -425,9 +355,9 @@ function initUI() {
     else if (!r.cancelled) showToast(humanError(r, "切换目录失败"));
   };
   document.getElementById("btnQuickSvg")?.addEventListener("click", () => {
-    dlBlob(new Blob([serializeCleanSvg()], { type: "image/svg+xml;charset=utf-8" }), `${getCurFig()?.name || "fig"}_edited.svg`);
-    showToast("已保存 SVG");
+    doExportSvg();
   });
+  document.getElementById("btnPickMode")?.addEventListener("click", () => togglePickMode());
   document.getElementById("btnUndo").onclick = undo;
   document.getElementById("btnRedo").onclick = redo;
 
@@ -435,11 +365,11 @@ function initUI() {
   cmp?.addEventListener("pointerdown", () => { APP.compareOrig = true; renderCanvas(); });
   window.addEventListener("pointerup", () => { if (APP.compareOrig) { APP.compareOrig = false; renderCanvas(); } });
 
-  document.getElementById("btnZoomOut").onclick = () => { APP.zoom = Math.max(0.25, APP.zoom - 0.12); applyCanvasTransform(); updateFloatBar(); };
-  document.getElementById("btnZoomIn").onclick = () => { APP.zoom = Math.min(4.0, APP.zoom + 0.12); applyCanvasTransform(); updateFloatBar(); };
-  document.getElementById("zoomVal").onclick = () => { APP.zoom = 1.0; APP.panX = 0; APP.panY = 0; applyCanvasTransform(); updateFloatBar(); };
-  document.getElementById("btnZoomFit").onclick = fitViewport;
-  document.getElementById("btnMobileFit").onclick = fitViewport;
+  document.getElementById("btnZoomOut").onclick = () => { APP.zoom = Math.max(0.25, APP.zoom - 0.12); APP.userZoomed = true; applyCanvasTransform(); updateFloatBar(); renderLiveRulers(); };
+  document.getElementById("btnZoomIn").onclick = () => { APP.zoom = Math.min(4.0, APP.zoom + 0.12); APP.userZoomed = true; applyCanvasTransform(); updateFloatBar(); renderLiveRulers(); };
+  document.getElementById("zoomVal").onclick = () => { APP.zoom = 1.0; APP.panX = 0; APP.panY = 0; APP.userZoomed = true; applyCanvasTransform(); updateFloatBar(); renderLiveRulers(); };
+  document.getElementById("btnZoomFit").onclick = () => { fitViewport(); renderLiveRulers(); };
+  document.getElementById("btnMobileFit").onclick = () => { fitViewport(); renderLiveRulers(); };
 
   document.getElementById("btnOverlapBadge").onclick = () => {
     if (!APP.overlapPairs.length) { showToast("当前没有文字或公式重叠"); return; }
@@ -447,7 +377,7 @@ function initUI() {
     else { APP.showOverlaps = true; renderCanvas(); showToast(`已标红 ${APP.overlapPairs.length} 处重叠，再点一次自动散开`); }
   };
 
-  document.querySelectorAll("[data-stab]").forEach((t) => t.onclick = () => { APP.sideTab = t.dataset.stab; renderSidebarAll(); });
+  document.querySelectorAll("[data-stab]").forEach((t) => t.onclick = () => switchRightTab(t.dataset.stab));
   document.getElementById("btnToggleAiDrawer").onclick = () => { closeAllPopovers(); closeContextMenu(); toggleAiDrawer(); };
   document.getElementById("btnCloseAiDrawer").onclick = () => toggleAiDrawer(false);
   document.getElementById("btnAiWideToggle")?.addEventListener("click", () => toggleAiChatWide());
@@ -478,9 +408,11 @@ function initUI() {
     navigator.clipboard?.writeText(cmd).then(() => showToast("已复制指令"));
   };
 
+  document.getElementById("miPubPdf")?.addEventListener("click", () => { closeAllPopovers(); doExportPublication("pdf"); });
   document.getElementById("miPubPng").onclick = () => { closeAllPopovers(); doExportPublication("png"); };
   document.getElementById("miPubPptx").onclick = () => { closeAllPopovers(); doExportPublication("pptx"); };
-  document.getElementById("miFastSvg").onclick = () => { closeAllPopovers(); dlBlob(new Blob([serializeCleanSvg()], { type: "image/svg+xml;charset=utf-8" }), `${getCurFig()?.name || "fig"}_edited.svg`); showToast("已保存 SVG"); };
+  document.getElementById("miSaveBackSvg")?.addEventListener("click", () => { closeAllPopovers(); doSaveBackOriginalSvg(); });
+  document.getElementById("miFastSvg").onclick = () => { closeAllPopovers(); doExportSvg(); };
   document.getElementById("miFastPng").onclick = () => { closeAllPopovers(); doExportFastPng(); };
   document.getElementById("miLearnReview").onclick = async () => {
     closeSettingsModal(); await flushSyncScene(false);
@@ -536,6 +468,7 @@ function initUI() {
       if (isReviewModalOpen()) { closeLearningReviewModal(); return true; }
       if (isContextMenuOpen()) { closeContextMenu(); return true; }
       if (closeAllPopovers()) return true;
+      if (APP.pickMode) { togglePickMode(false); return true; }
       return false;
     },
     closeAiDrawer: () => { if (APP.aiDrawerOpen) { toggleAiDrawer(false); return true; } return false; },
@@ -543,7 +476,13 @@ function initUI() {
   });
   initGlobalShortcuts();
 
-  window.addEventListener("resize", () => { closeAllPopovers(); fitViewport(); });
+  window.addEventListener("resize", () => {
+    closeAllPopovers();
+    const actTag = (document.activeElement?.tagName || "").toUpperCase();
+    if (!APP.userZoomed && actTag !== "INPUT" && actTag !== "TEXTAREA") fitViewport();
+    renderLiveRulers();
+    renderAiSplitPropertyDock();
+  });
   window.addEventListener("sfs:fit-viewport", fitViewport);
   window.addEventListener("beforeunload", () => {
     disconnectLiveEvents();

@@ -551,6 +551,25 @@
     width: 100%;
     height: 100%;
   }
+  .tpl-thumb:not(.is-ready) {
+    background: linear-gradient(100deg, var(--inset) 30%, var(--chrome) 50%, var(--inset) 70%) 0 0 / 220% 100%;
+    animation: tplThumbShimmer 1.2s linear infinite;
+  }
+  .tpl-thumb-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+  .tpl-thumb:not(.is-ready) .tpl-thumb-img {
+    visibility: hidden;
+  }
+  @keyframes tplThumbShimmer {
+    to { background-position: -220% 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tpl-thumb:not(.is-ready) { animation: none; }
+  }
   .tpl-card-head {
     display: flex;
     align-items: center;
@@ -1161,14 +1180,67 @@
 
   /* Export Review & Pair Modals */
   .export-result-box {
-    padding: 10px 12px;
+    padding: 12px 14px;
     border-radius: var(--r-md);
     background: var(--ai-bg);
     border: 1px solid var(--ai-bd);
     font-size: 12px;
-    line-height: 1.6;
+    line-height: 1.55;
+    color: var(--ink);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .exp-hd {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ai);
+  }
+  .exp-files {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .exp-files li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 8px;
+    border-radius: var(--r-xs);
+    background: var(--chrome);
+    border: 1px solid var(--line);
+  }
+  .exp-kind {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-2);
+    flex-shrink: 0;
+  }
+  .exp-name {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
     color: var(--ink);
     word-break: break-all;
+    text-align: right;
+  }
+  .exp-note {
+    font-size: 11.5px;
+    color: var(--ink-2);
+    word-break: break-word;
+  }
+  .exp-venue-bar {
+    padding: 6px 8px 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .exp-venue-seg button {
+    font-size: 11px;
+    padding: 4px 6px;
   }
   .lesson-card {
     padding: 10px 12px;

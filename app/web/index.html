@@ -121,8 +121,14 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
         <span>对比原图</span>
       </button>
+      <button type="button" class="hud-btn" id="btnPickMode" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke-dasharray="3 2"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14.5 17.5l2.2 2.2 4.3-4.5"/></svg>
+        <span>选件</span>
+      </button>
       <span class="hud-sep is-hidden" id="overlapHudSep" aria-hidden="true"></span>
       <button type="button" class="hud-btn is-hidden" id="btnOverlapBadge">重叠 0</button>
+      <span class="hud-sep is-hidden" id="fontWarnHudSep" aria-hidden="true"></span>
+      <button type="button" class="hud-btn is-hidden" id="btnFontPtWarn">字号偏小</button>
       <span class="hud-sep hud-desk-extra" aria-hidden="true"></span>
       <button type="button" class="hud-btn hud-desk-extra" id="btnFormatPainter">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.37 2.63L14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3z"/><path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7"/></svg>
@@ -217,20 +223,27 @@
     </div>
   </section>
 
-  <!-- Right Unified Inspector (Format Props + Same-Type Swap — Hidden when AI Co-Working Split Opens) -->
+  <!-- Right Unified 3-Tab Workspace (Format Props | Same-Type Swap | AI Co-Working) -->
   <aside class="right-inspector" id="rightInspector" aria-label="属性与同型互换">
     <div class="side-tabs" role="tablist">
       <button type="button" class="side-tab active" data-stab="props" role="tab" aria-selected="true">格式属性</button>
       <button type="button" class="side-tab" data-stab="swap" role="tab" aria-selected="false">同型互换</button>
+      <button type="button" class="side-tab" data-stab="ai" role="tab" aria-selected="false">AI 共绘</button>
     </div>
     <div class="side-body" id="sideBody"></div>
   </aside>
 
-  <!-- Calm Single-Column AI Co-Working Panel (Mutually Exclusive with Right Inspector — 3 Pure Zones) -->
+  <!-- Calm Single-Column AI Co-Working Panel (Shares 3-Tab Navigation + >=1440px Upper Split Property Dock) -->
   <aside class="ai-drawer" id="aiDrawer" aria-label="AI 共绘工作区" aria-hidden="true">
+    <div class="side-tabs ai-top-tabs" role="tablist" aria-label="右侧工作区切换">
+      <button type="button" class="side-tab" data-ai-nav="props" role="tab" aria-selected="false">格式属性</button>
+      <button type="button" class="side-tab" data-ai-nav="swap" role="tab" aria-selected="false">同型互换</button>
+      <button type="button" class="side-tab active" data-ai-nav="ai" role="tab" aria-selected="true">AI 共绘</button>
+    </div>
     <div class="ai-hd">
       <strong>AI 共绘</strong>
       <div class="row">
+        <button type="button" class="btn-sm btn-xs desk-only active" id="btnAiToggleSplitProps" aria-pressed="true">同屏属性</button>
         <button type="button" class="tb-btn tb-icon-only" id="btnAiNewSession" title="新建对话" aria-label="新建对话">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
         </button>
@@ -278,6 +291,9 @@
       <div class="ai-search-results" id="aiSearchResults"></div>
     </div>
 
+    <!-- Wide-Screen (>=1440px) Simultaneous Upper Property & Lock Split Dock -->
+    <div class="ai-split-props is-hidden" id="aiSplitInspectorDock" aria-label="当前选中元素快捷属性与锁定"></div>
+
     <div class="ai-chat-feed" id="aiChatFeed"></div>
 
     <!-- Unified Single-Card Composer (Cursor / Claude Style) -->
@@ -286,7 +302,7 @@
       <div class="ai-composer-card">
         <div class="ai-ctx-strip">
           <span class="ai-scope-tag" id="aiTargetHint">整图</span>
-          <button type="button" class="ai-scope-tag" id="aiStyleProfilePill" aria-label="切换场景风格包" style="cursor:pointer;border:1px solid var(--border);background:var(--surface);">自动风格</button>
+          <button type="button" class="ai-scope-tag" id="aiStyleProfilePill" aria-label="切换场景风格包" style="cursor:pointer;border:1px solid var(--line-strong);background:var(--panel);">自动风格</button>
           <span class="ai-ref-chip is-hidden" id="aiRefPill"></span>
           <button type="button" class="ai-ref-x is-hidden" id="btnClearAiRef" title="移除参考图" aria-label="移除参考图">×</button>
         </div>
@@ -430,16 +446,27 @@
   <div id="aiSessionsBar"></div>
   <div class="drop-sep"></div>
   <button type="button" class="drop-item" id="btnAiClearSession"><strong>清空当前对话记录</strong></button>
-  <button type="button" class="drop-item" id="btnCopyExtAi"><strong>复制 MCP 连接指令</strong><span>粘贴到外部 Antigravity 对话中使用</span></button>
+  <button type="button" class="drop-item" id="btnCopyExtAi"><strong>复制给外部 AI 的连接指令</strong><span>粘贴到外部 Antigravity 对话中继续改图</span></button>
 </div>
 
 <!-- Export Popover -->
 <div class="pop-menu" id="exportMenu" role="menu" aria-hidden="true">
-  <button type="button" class="drop-item" id="miPubPng"><strong>600 DPI 出版彩稿与灰稿</strong><span>自动生成投稿级彩图与黑白打印校验图</span></button>
-  <button type="button" class="drop-item" id="miPubPptx"><strong>原生可拆改 PPTX</strong><span>零嵌套矢量，PowerPoint 中可直接改字改色</span></button>
+  <div class="exp-venue-bar">
+    <span class="sec-sub">目标版式栏宽</span>
+    <div class="seg exp-venue-seg" id="exportVenueSeg">
+      <button type="button" data-venue="nature_1col">单栏 89mm</button>
+      <button type="button" class="active" data-venue="nsfc_a4">通栏 154mm</button>
+      <button type="button" data-venue="nature_2col">双栏 183mm</button>
+    </div>
+  </div>
   <div class="drop-sep"></div>
-  <button type="button" class="drop-item" id="miFastPng"><strong>快速下载高清 PNG</strong><span>3 倍分辨率直接保存到浏览器下载目录</span></button>
-  <button type="button" class="drop-item" id="miFastSvg"><strong>保存纯净矢量 SVG</strong><span>保留完整矢量路径供 Illustrator 或 Inkscape 使用</span></button>
+  <button type="button" class="drop-item" id="miPubPdf"><strong>纯矢量出版 PDF（LaTeX 推荐）</strong><span>无限放大不失真，可直接插入 Overleaf 与期刊稿</span></button>
+  <button type="button" class="drop-item" id="miPubPng"><strong>600 DPI 出版彩稿与灰稿</strong><span>自动生成投稿级彩图与黑白打印校验图</span></button>
+  <button type="button" class="drop-item" id="miPubPptx"><strong>原生可拆改 PPTX</strong><span>保留原字体斜体与矢量连线，PowerPoint 直接改字改线</span></button>
+  <div class="drop-sep"></div>
+  <button type="button" class="drop-item" id="miSaveBackSvg"><strong>写回原项目 SVG（自动留备份）</strong><span>更新原项目目录同名 SVG，并保存 .bak 历史备份</span></button>
+  <button type="button" class="drop-item" id="miFastPng"><strong>快速导出高清 PNG</strong><span>3 倍分辨率保存到项目导出目录</span></button>
+  <button type="button" class="drop-item" id="miFastSvg"><strong>导出纯净矢量 SVG</strong><span>保存独立矢量文件供 Illustrator 或 Inkscape 使用</span></button>
 </div>
 
 <!-- Align & Distribute Popover -->
@@ -654,11 +681,11 @@
               <label class="toggle-chip"><input type="checkbox" id="chartChkSpines" checked /><span>去顶右框</span></label>
               <label class="toggle-chip"><input type="checkbox" id="chartChkGrid" checked /><span>网格线</span></label>
               <label class="toggle-chip"><input type="checkbox" id="chartChkLegend" checked /><span>图例</span></label>
-              <label class="toggle-chip"><input type="checkbox" id="chartChkSig" checked /><span>显著性标注</span></label>
+              <label class="toggle-chip"><input type="checkbox" id="chartChkSig" /><span>显著性标注</span></label>
               <label class="toggle-chip"><input type="checkbox" id="chartChkTrans" /><span>透明底</span></label>
               <label class="toggle-chip"><input type="checkbox" id="chartChkBorderless" /><span>无白边微标本</span></label>
             </div>
-            <div class="row is-hidden" id="chartProParams" style="gap:6px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);"></div>
+            <div class="row is-hidden" id="chartProParams" style="gap:6px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--panel);"></div>
             <div class="chart-data-head">
               <div class="ic-mode-seg" id="chartDataModeSeg">
                 <button type="button" class="ic-mode-btn active" data-cdmode="sheet">表格编辑</button>
@@ -844,10 +871,10 @@
             </div>
             <div class="set-item set-item-wrap">
               <div class="set-item-txt">
-                <strong>Antigravity 画布联动 (MCP)</strong>
-                <span>注册后，外部 Antigravity 对话也能直接读写当前打开的画布</span>
+                <strong>让外部 Antigravity 直接改这张图</strong>
+                <span>连接后，外部 Antigravity 对话窗口也能实时读写当前画布</span>
               </div>
-              <button type="button" class="btn-sm btn-xs" id="btnRegisterMcp">一键注册 MCP</button>
+              <button type="button" class="btn-sm btn-xs" id="btnRegisterMcp">一键连接</button>
             </div>
           </div>
           <div class="set-group">
@@ -949,7 +976,7 @@
 </div>
 
 <div class="ctx-menu" id="ctxMenu" role="menu" aria-hidden="true"></div>
-<input type="text" class="inline-editor" id="inlineEditor" aria-label="编辑画布文字" />
+<textarea class="inline-editor" id="inlineEditor" rows="1" aria-label="编辑画布文字"></textarea>
 <div class="hover-tag" id="hoverTag" aria-hidden="true"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <input id="assetUploadInput" type="file" accept="image/*" class="sr-only" />

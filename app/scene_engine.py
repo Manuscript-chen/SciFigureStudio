@@ -5,11 +5,14 @@ from __future__ import annotations
 import base64
 import copy
 import datetime
+import hashlib
 import logging
 import os
 import pathlib
 import re
+import shutil
 import sys
+import threading
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -20,7 +23,8 @@ from learning_memory import (
     save_learning_decisions as _save_learning_decisions,
 )
 from math_renderer import render_latex_svg
-from scene_ops_extra import exec_extra_op
+from scene_inspector import inspect_scene_impl, save_back_original_svg_impl
+from scene_ops_extra import _prune_groups, exec_extra_op
 from storage_guard import (
     append_custom_figure,
     atomic_write_json,
@@ -83,6 +87,7 @@ class SceneStore:
     """Manages one active project's figures, live scenes, atomic AI ops, and 3-tier learning memory."""
 
     def __init__(self, project_dir: pathlib.Path):
+        self._lock = threading.RLock()
         self.project_dir = project_dir.resolve()
         self.scenes_dir = self.project_dir / "editable" / ".studio_scenes"
         self.scenes_dir.mkdir(parents=True, exist_ok=True)
@@ -125,17 +130,22 @@ class SceneStore:
         for cfig in load_custom_figures(self.scenes_dir):
             if isinstance(cfig, dict) and cfig.get("id") and not any(f.get("id") == cfig["id"] for f in self.payload["figures"]):
                 self.payload["figures"].append(cfig)
-        self.scenes = {}
-        for fig in self.payload["figures"]:
-            fid = fig["id"]
-            self.scenes[fid] = self._load_scene(fid)
-        return self.payload
+        with self._lock:
+            self.scenes = {}
+            for fig in self.payload["figures"]:
+                fid = fig["id"]
+                src_p = self.project_dir / "editable" / str(fig.get("fileName") or "")
+                if src_p.is_file():
+                    fig["sourceSha256"] = hashlib.sha256(src_p.read_bytes()).hexdigest()[:16]
+                self.scenes[fid] = self._load_scene(fid)
+            return self.payload
 
     def create_blank_figure(self, name: str = "新建科研画布", width: int = 900, height: int = 540) -> Dict[str, Any]:
-        fig = append_custom_figure(self.scenes_dir, name=name, width=width, height=height)
-        self.payload.setdefault("figures", []).append(fig)
-        self.scenes[fig["id"]] = self._load_scene(fig["id"])
-        return fig
+        with self._lock:
+            fig = append_custom_figure(self.scenes_dir, name=name, width=width, height=height)
+            self.payload.setdefault("figures", []).append(fig)
+            self.scenes[fig["id"]] = self._load_scene(fig["id"])
+            return fig
 
     def _scene_path(self, fig_id: str) -> pathlib.Path:
         safe = re.sub(r"[^a-zA-Z0-9_\-]", "_", fig_id)
@@ -150,23 +160,47 @@ class SceneStore:
         return base
 
     def get_scene(self, fig_id: str) -> Dict[str, Any]:
-        if fig_id not in self.scenes:
-            self.scenes[fig_id] = self._load_scene(fig_id)
-        return self.scenes[fig_id]
+        with self._lock:
+            if fig_id not in self.scenes:
+                self.scenes[fig_id] = self._load_scene(fig_id)
+            return self.scenes[fig_id]
 
-    def save_scene(self, fig_id: str, new_scene: Dict[str, Any], bump_version: bool = True) -> Dict[str, Any]:
-        cur = self.get_scene(fig_id)
-        merged = empty_scene(fig_id)
-        merged.update(cur)
-        if isinstance(new_scene, dict):
-            merged.update(new_scene)
-        merged["figId"] = fig_id
-        if bump_version:
-            merged["version"] = int(cur.get("version", 1)) + 1
-        merged["updatedAt"] = _now_iso()
-        self.scenes[fig_id] = merged
-        atomic_write_json(self._scene_path(fig_id), merged)
-        return merged
+    def save_scene(self, fig_id: str, new_scene: Dict[str, Any], bump_version: bool = True, expected_version: Optional[int] = None) -> Dict[str, Any]:
+        with self._lock:
+            cur = self.get_scene(fig_id)
+            cur_ver = int(cur.get("version", 1))
+            if expected_version is not None and int(expected_version) > 0 and int(expected_version) < cur_ver:
+                return {"_conflict": True, "version": cur_ver, "scene": copy.deepcopy(cur)}
+            merged = empty_scene(fig_id)
+            merged.update(cur)
+            if isinstance(new_scene, dict):
+                keep_cps = cur.get("checkpoints", [])
+                merged.update(new_scene)
+                if not new_scene.get("checkpoints") and keep_cps:
+                    merged["checkpoints"] = keep_cps
+            merged["figId"] = fig_id
+            if bump_version:
+                merged["version"] = cur_ver + 1
+            else:
+                merged["version"] = cur_ver
+            merged["updatedAt"] = _now_iso()
+            self.scenes[fig_id] = merged
+            atomic_write_json(self._scene_path(fig_id), merged)
+            return merged
+
+    def create_turn_checkpoint(self, fig_id: str, run_id: str, note: str = "AI 修改前快照") -> str:
+        with self._lock:
+            sc = self.get_scene(fig_id)
+            snap = copy.deepcopy({k: sc.get(k) for k in ("paletteId", "canvasBgId", "blocks", "addedItems", "groups", "aiRegions")})
+            cps = sc.setdefault("checkpoints", [])
+            cps.append({"ts": _now_iso(), "actor": "turn", "runId": run_id, "version": sc.get("version", 1), "note": note, "state": snap})
+            if len(cps) > 30:
+                del cps[:-30]
+            atomic_write_json(self._scene_path(fig_id), sc)
+            return run_id
+
+    def save_back_original_svg(self, fig_id: str, svg_text: str) -> Dict[str, Any]:
+        return save_back_original_svg_impl(self, fig_id, svg_text)
 
     def get_figure_meta(self, fig_id: str) -> Optional[Dict[str, Any]]:
         for f in self.payload.get("figures", []):
@@ -229,114 +263,37 @@ class SceneStore:
     # AI Perception: inspect_scene (Exact Geometry + Collision/Alignment Diagnostics)
     # ------------------------------------------------------------------
     def inspect_scene(self, fig_id: str) -> Dict[str, Any]:
-        fig = self.get_figure_meta(fig_id)
-        if not fig:
-            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Unknown figId: {fig_id}"}
-        sc = self.get_scene(fig_id)
-        vw, vh = float(fig.get("width", 900)), float(fig.get("height", 540))
-
-        elements: List[Dict[str, Any]] = []
-        text_boxes: List[Tuple[str, str, Dict[str, float]]] = []
-        ai_tasks: List[Dict[str, Any]] = []
-
-        for blk in fig.get("blocks", []):
-            bid = blk["id"]
-            bc = sc.get("blocks", {}).get(bid) or {}
-            if bc.get("hidden"):
-                continue
-            bb = self._get_bbox(sc, bid)
-            cur_text = bc.get("textEdit") if bc.get("textEdit") is not None else blk.get("origText") or blk.get("label", "")
-            rec = {
-                "id": bid, "source": "orig", "kind": blk.get("kind"),
-                "label": blk.get("label", ""), "group": blk.get("group", ""),
-                "text": cur_text if blk.get("kind") == "text" else "",
-                "bbox": bb, "locked": bool(bc.get("locked")),
-                "whiteHalo": bool(bc.get("whiteHalo")),
-                "dx": bc.get("dx", 0), "dy": bc.get("dy", 0), "scale": bc.get("scale", 1.0),
-            }
-            elements.append(rec)
-            if blk.get("kind") == "text" and bb:
-                text_boxes.append((bid, cur_text, bb))
-            if (bc.get("aiSearch") or {}).get("enabled"):
-                ai_tasks.append({"id": bid, "label": blk.get("label"), "type": "search", **bc["aiSearch"], "bbox": bb})
-            if (bc.get("aiCreate") or {}).get("enabled"):
-                ai_tasks.append({"id": bid, "label": blk.get("label"), "type": "create", **bc["aiCreate"], "bbox": bb})
-
-        for it in sc.get("addedItems", []):
-            if it.get("hidden"):
-                continue
-            bb = self._get_bbox(sc, it["id"])
-            rec = {
-                "id": it["id"], "source": "added", "kind": it.get("kind"), "addType": it.get("addType"),
-                "label": it.get("label", ""), "text": it.get("text", ""),
-                "bbox": bb, "locked": bool(it.get("locked")),
-            }
-            elements.append(rec)
-            if it.get("addType") == "text" and bb:
-                text_boxes.append((it["id"], it.get("text", ""), bb))
-
-        for reg in sc.get("aiRegions", []):
-            bc = sc.get("blocks", {}).get(reg["id"]) or {}
-            ai_tasks.append({
-                "id": reg["id"], "label": reg.get("label"), "type": "region",
-                "bbox": reg.get("rect"),
-                "search": bc.get("aiSearch"), "create": bc.get("aiCreate"),
-            })
-
-        issues: List[Dict[str, Any]] = []
-        for i in range(len(text_boxes)):
-            id1, t1, b1 = text_boxes[i]
-            if re.search(r"[\u4e00-\u9fff]{2,}[ \t]+[\u4e00-\u9fff]{2,}", t1) and len(t1) >= 8:
-                issues.append({"code": "SPACE_PUNCT_ZH", "id": id1, "text": t1, "hint": "Use Chinese '、' or '，' instead of spaces."})
-            if b1["x"] < 2 or b1["y"] < 2 or b1["x"] + b1["w"] > vw - 2 or b1["y"] + b1["h"] > vh - 2:
-                issues.append({"code": "OUT_OF_BOUNDS", "id": id1, "text": t1, "bbox": b1})
-            for j in range(i + 1, len(text_boxes)):
-                id2, t2, b2 = text_boxes[j]
-                ox = min(b1["x"] + b1["w"], b2["x"] + b2["w"]) - max(b1["x"], b2["x"])
-                oy = min(b1["y"] + b1["h"], b2["y"] + b2["h"]) - max(b1["y"], b2["y"])
-                if ox > 2.5 and oy > 2.5:
-                    issues.append({"code": "TEXT_OVERLAP", "ids": [id1, id2], "texts": [t1[:16], t2[:16]], "overlap": [round(ox, 1), round(oy, 1)]})
-
-        return {
-            "ok": True,
-            "project": str(self.project_dir),
-            "figId": fig_id, "figName": fig.get("name"), "viewBox": fig.get("viewBox"),
-            "width": vw, "height": vh, "version": sc.get("version", 1),
-            "aiDirection": sc.get("aiDirection"), "aiSize": sc.get("aiSize"),
-            "elementCount": len(elements),
-            "elements": elements,
-            "groups": sc.get("groups", []),
-            "aiTasks": ai_tasks,
-            "diagnostics": issues,
-            "memories": self.get_relevant_memories(),
-        }
+        return inspect_scene_impl(self, fig_id)
 
     # ------------------------------------------------------------------
     # 12 WPS-Isomorphic Atomic Canvas Operations
     # ------------------------------------------------------------------
     def apply_ops(self, fig_id: str, ops: List[Dict[str, Any]], actor: str = "ai", note: str = "", force: bool = False) -> Dict[str, Any]:
-        sc = self.get_scene(fig_id)
-        snap = copy.deepcopy({k: sc[k] for k in ("paletteId", "canvasBgId", "blocks", "addedItems", "groups", "aiRegions")})
-        cps = sc.setdefault("checkpoints", [])
-        cps.append({"ts": _now_iso(), "actor": actor, "note": note or f"{actor} 批量修改", "state": snap})
-        if len(cps) > 25:
-            del cps[:-25]
+        with self._lock:
+            sc = self.get_scene(fig_id)
+            is_pure_rollback = len(ops) == 1 and str(ops[0].get("op") or "").strip().lower() == "rollback"
+            if not is_pure_rollback:
+                snap = copy.deepcopy({k: sc.get(k) for k in ("paletteId", "canvasBgId", "blocks", "addedItems", "groups", "aiRegions")})
+                cps = sc.setdefault("checkpoints", [])
+                cps.append({"ts": _now_iso(), "actor": actor, "version": sc.get("version", 1), "note": note or f"{actor} 批量修改", "state": snap})
+                if len(cps) > 30:
+                    del cps[:-30]
 
-        results: List[Dict[str, Any]] = []
-        for idx, op in enumerate(ops):
-            act = (op.get("op") or "").strip().lower()
-            try:
-                res = self._exec_single_op(fig_id, sc, act, op, force=force)
-                results.append({"index": idx, "op": act, **res})
-            except (KeyError, TypeError, ValueError, OSError) as exc:
-                LOGGER.warning("Op %s failed at index %d: %s", act, idx, exc)
-                results.append({"index": idx, "op": act, "ok": False, "code": "ERR_INVALID_OP", "error": str(exc)})
+            results: List[Dict[str, Any]] = []
+            for idx, op in enumerate(ops):
+                act = (op.get("op") or "").strip().lower()
+                try:
+                    res = self._exec_single_op(fig_id, sc, act, op, force=force)
+                    results.append({"index": idx, "op": act, **res})
+                except (KeyError, TypeError, ValueError, OSError) as exc:
+                    LOGGER.warning("Op %s failed at index %d: %s", act, idx, exc)
+                    results.append({"index": idx, "op": act, "ok": False, "code": "ERR_INVALID_OP", "error": str(exc)})
 
-        sc.setdefault("aiHistory", []).append({
-            "ts": _now_iso(), "actor": actor, "note": note or f"{len(ops)} 项操作", "opsCount": len(ops),
-        })
-        saved = self.save_scene(fig_id, sc, bump_version=True)
-        return {"ok": all(r.get("ok") for r in results), "version": saved["version"], "note": note, "results": results}
+            sc.setdefault("aiHistory", []).append({
+                "ts": _now_iso(), "actor": actor, "note": note or f"{len(ops)} 项操作", "opsCount": len(ops),
+            })
+            saved = self.save_scene(fig_id, sc, bump_version=True)
+            return {"ok": all(r.get("ok") for r in results), "version": saved["version"], "note": note, "results": results}
 
     def _ensure_bc(self, sc: Dict[str, Any], bid: str) -> Dict[str, Any]:
         bcs = sc.setdefault("blocks", {})
@@ -375,6 +332,12 @@ class SceneStore:
                 if it.get("addType") == "connector":
                     it["x2"] = round(it.get("x2", 0) + dx, 1)
                     it["y2"] = round(it.get("y2", 0) + dy, 1)
+                    if isinstance(it.get("waypoints"), list):
+                        it["waypoints"] = [[round(float(p[0]) + dx, 1), round(float(p[1]) + dy, 1)] for p in it["waypoints"]]
+                    if it.get("ctrlX") is not None:
+                        it["ctrlX"] = round(float(it["ctrlX"]) + dx, 1)
+                    if it.get("ctrlY") is not None:
+                        it["ctrlY"] = round(float(it["ctrlY"]) + dy, 1)
                 return {"ok": True, "id": tid}
             if kind == "block":
                 bc = self._ensure_bc(sc, tid)
@@ -707,10 +670,17 @@ class SceneStore:
 
         if act == "swap_asset":
             tid = op["id"]
-            bc = self._ensure_bc(sc, tid)
+            kind, tit = self._find_item(fig_id, tid)
             if op.get("asset_id"):
-                bc["assetId"] = str(op["asset_id"])
-                bc["assetName"] = str(op.get("asset_name") or op["asset_id"])
+                aid = str(op["asset_id"])
+                aname = str(op.get("asset_name") or aid)
+                if kind == "added" and tit is not None:
+                    tit["assetId"] = aid
+                    tit["label"] = aname[:28]
+                    return {"ok": True, "id": tid, "assetId": aid}
+                bc = self._ensure_bc(sc, tid)
+                bc["assetId"] = aid
+                bc["assetName"] = aname
                 bc["customAssetUri"] = ""
                 return {"ok": True, "id": tid, "assetId": bc["assetId"]}
             if op.get("asset_path"):
@@ -731,6 +701,12 @@ class SceneStore:
                 else:
                     mime = "image/svg+xml" if ap.suffix.lower() == ".svg" else ("image/webp" if ap.suffix.lower() == ".webp" else "image/png")
                     uri = f"data:{mime};base64," + base64.b64encode(ap.read_bytes()).decode("ascii")
+                if kind == "added" and tit is not None:
+                    tit["addType"] = "image"
+                    tit["dataUri"] = uri
+                    tit["label"] = str(op.get("asset_name") or ap.stem)[:28]
+                    return {"ok": True, "id": tid, "assetName": tit["label"]}
+                bc = self._ensure_bc(sc, tid)
                 bc["customAssetUri"] = uri
                 bc["assetId"] = "file_" + ap.stem
                 bc["assetName"] = str(op.get("asset_name") or ap.stem)
@@ -758,6 +734,7 @@ class SceneStore:
             kind, _ = self._find_item(fig_id, tid)
             if kind == "added":
                 sc["addedItems"] = [x for x in sc.get("addedItems", []) if x.get("id") != tid]
+                _prune_groups(self, fig_id, sc)
                 return {"ok": True, "id": tid}
             if kind == "region":
                 sc["aiRegions"] = [x for x in sc.get("aiRegions", []) if x.get("id") != tid]
@@ -765,6 +742,7 @@ class SceneStore:
                 return {"ok": True, "id": tid}
             if kind == "block":
                 self._ensure_bc(sc, tid)["hidden"] = True
+                _prune_groups(self, fig_id, sc)
                 return {"ok": True, "id": tid}
             return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Item not found: {tid}"}
 
@@ -779,11 +757,18 @@ class SceneStore:
 
         if act == "rollback":
             cps = sc.get("checkpoints", [])
-            if len(cps) < 2:
+            if not cps:
                 return {"ok": False, "code": "ERR_NOT_FOUND", "error": "No prior checkpoint to rollback."}
-            cps.pop()
+            target_rid = str(op.get("run_id") or "").strip()
+            if target_rid:
+                hit_idx = next((i for i, c in enumerate(cps) if c.get("runId") == target_rid), -1)
+                if hit_idx >= 0:
+                    prev = cps[hit_idx]["state"]
+                    del cps[hit_idx:]
+                    sc.update(copy.deepcopy(prev))
+                    return {"ok": True, "restored": True, "runId": target_rid}
             prev = cps.pop()["state"]
-            sc.update(prev)
+            sc.update(copy.deepcopy(prev))
             return {"ok": True, "restored": True}
 
         return {"ok": False, "code": "ERR_UNSUPPORTED_OP", "error": f"Unsupported op: {act}"}

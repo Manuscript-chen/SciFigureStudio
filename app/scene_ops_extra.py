@@ -21,6 +21,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from storage_guard import atomic_write_json, load_json_checked, validate_safe_path
+from svg_sanitizer import sanitize_svg_markup
 
 LOGGER = logging.getLogger("scifigure.ops_extra")
 
@@ -75,12 +76,14 @@ def _load_photos() -> List[Dict[str, Any]]:
     return _PHOTOS_CACHE
 
 
-def _persist_figure_dims(store: Any, fig_id: str, w: int, h: int) -> None:
+def _persist_figure_dims(store: Any, fig_id: str, w: int, h: int, name: str = "") -> None:
     fig = store.get_figure_meta(fig_id)
     if fig is not None:
         fig["width"] = w
         fig["height"] = h
         fig["viewBox"] = f"0 0 {w} {h}"
+        if name:
+            fig["name"] = name
     cpath = store.scenes_dir / "_custom_figures.json"
     if cpath.exists():
         items = load_json_checked(cpath, [], LOGGER)
@@ -91,6 +94,8 @@ def _persist_figure_dims(store: Any, fig_id: str, w: int, h: int) -> None:
                     it["width"] = w
                     it["height"] = h
                     it["viewBox"] = f"0 0 {w} {h}"
+                    if name:
+                        it["name"] = name
                     changed = True
             if changed:
                 atomic_write_json(cpath, items)
@@ -101,19 +106,32 @@ def _sha256_bytes(data: bytes) -> str:
 
 
 def _sanitize_raw_svg(markup: str) -> Tuple[bool, str]:
-    """Strip unsafe tags and block <image> reference-pasting inside raw_svg."""
-    cleaned = str(markup or "").strip()
-    if not cleaned:
-        return False, "svg_markup is empty"
-    if re.search(r"<script\b", cleaned, flags=re.I):
-        return False, "script tags are forbidden in raw_svg"
-    if re.search(r"<image\b", cleaned, flags=re.I):
-        return False, "embedded <image> inside add_raw_svg is forbidden (use pure vectors)"
-    cleaned = re.sub(r"^<\?xml[^>]*\?>\s*", "", cleaned, flags=re.I)
-    if cleaned.lower().startswith("<svg"):
-        cleaned = re.sub(r"^<svg[^>]*>", "", cleaned, count=1, flags=re.I)
-        cleaned = re.sub(r"</svg>\s*$", "", cleaned, count=1, flags=re.I)
-    return True, cleaned.strip()
+    """Validate pure vector SVG via AST XML whitelist, blocking event handlers, foreignObject, scripts & <image>."""
+    return sanitize_svg_markup(markup, allow_image=False)
+
+
+def _prune_groups(store: Any, fig_id: str, sc: Dict[str, Any]) -> None:
+    groups = sc.get("groups")
+    if not isinstance(groups, list) or not groups:
+        return
+    live: Set[str] = set()
+    fig = store.get_figure_meta(fig_id) or {}
+    for blk in fig.get("blocks", []):
+        bid = blk.get("id")
+        if bid and not (sc.get("blocks", {}).get(bid) or {}).get("hidden"):
+            live.add(bid)
+    for it in sc.get("addedItems", []):
+        iid = it.get("id")
+        if iid and not it.get("hidden"):
+            live.add(iid)
+    cleaned = []
+    for g in groups:
+        if not isinstance(g, dict):
+            continue
+        mems = [m for m in (g.get("memberIds") or g.get("ids") or []) if m in live]
+        if len(mems) >= 2:
+            cleaned.append({**g, "memberIds": mems})
+    sc["groups"] = cleaned
 
 
 def exec_extra_op(
@@ -128,7 +146,7 @@ def exec_extra_op(
     if act == "set_canvas":
         w = max(320, min(2400, int(round(float(op.get("width", 900))))))
         h = max(240, min(2400, int(round(float(op.get("height", 540))))))
-        _persist_figure_dims(store, fig_id, w, h)
+        _persist_figure_dims(store, fig_id, w, h, str(op.get("name") or "").strip()[:40])
         if op.get("clear_added"):
             sc["addedItems"] = []
         if op.get("hide_orig_blocks"):
@@ -148,6 +166,7 @@ def exec_extra_op(
     if act == "clear_added":
         keep = set(op.get("keep_ids") or [])
         sc["addedItems"] = [x for x in sc.get("addedItems", []) if x.get("id") in keep]
+        _prune_groups(store, fig_id, sc)
         return {"ok": True, "remaining": len(sc["addedItems"])}
 
     if act == "batch_delete":
@@ -158,6 +177,7 @@ def exec_extra_op(
             kind, _ = store._find_item(fig_id, bid)
             if kind == "block":
                 store._ensure_bc(sc, bid)["hidden"] = True
+        _prune_groups(store, fig_id, sc)
         return {"ok": True, "removedAdded": before - len(sc["addedItems"])}
 
     if act == "update_item":
@@ -207,9 +227,16 @@ def exec_extra_op(
                 return {"ok": False, "code": code_sf, "error": f"Invalid svg_file: {svg_file}"}
             raw_markup = sfp.read_text(encoding="utf-8", errors="replace")
             if not raw_vb:
-                vbm = re.search(r'viewBox="([^"]+)"', raw_markup)
+                svg_open = re.search(r"<svg\b[^>]*>", raw_markup, flags=re.I)
+                head = svg_open.group(0) if svg_open else ""
+                vbm = re.search(r'\bviewBox="([^"]+)"', head, flags=re.I)
                 if vbm:
                     raw_vb = vbm.group(1)
+                else:
+                    wm = re.search(r'\bwidth="([0-9.]+)', head, flags=re.I)
+                    hm = re.search(r'\bheight="([0-9.]+)', head, flags=re.I)
+                    if wm and hm:
+                        raw_vb = f"0 0 {wm.group(1)} {hm.group(1)}"
         ok_s, clean_s = _sanitize_raw_svg(raw_markup)
         if not ok_s:
             return {"ok": False, "code": "ERR_INVALID_OP", "error": clean_s}
@@ -220,6 +247,15 @@ def exec_extra_op(
         w, h = round(max(8.0, float(op.get("w", 100))), 1), round(max(8.0, float(op.get("h", 80))), 1)
         uid_pref = f"rv_{uuid.uuid4().hex[:6]}_"
         clean_s = clean_s.replace("__P__", uid_pref)
+        if svg_file:
+            # Namespace defs/gradient/clip IDs in imported Bioicons/Wikimedia SVGs to prevent cross-item collisions
+            def_ids = set(re.findall(r'\bid="([^"]+)"', clean_s))
+            for oid in sorted(def_ids, key=len, reverse=True):
+                if oid.startswith(uid_pref):
+                    continue
+                clean_s = clean_s.replace(f'id="{oid}"', f'id="{uid_pref}{oid}"')
+                clean_s = clean_s.replace(f"url(#{oid})", f"url(#{uid_pref}{oid})")
+                clean_s = clean_s.replace(f'href="#{oid}"', f'href="#{uid_pref}{oid}"')
         item: Dict[str, Any] = {
             "id": nid, "isAdded": True, "addType": "raw_svg", "kind": str(op.get("kind") or "module"),
             "label": str(op.get("label") or (pathlib.Path(svg_file).stem if svg_file else "矢量图元"))[:28],
@@ -457,6 +493,10 @@ def exec_extra_op(
         if op.get("ctrl_x") is not None and op.get("ctrl_y") is not None:
             item["ctrlX"] = round(float(op["ctrl_x"]), 1)
             item["ctrlY"] = round(float(op["ctrl_y"]), 1)
+        if op.get("from_id") and b1:
+            item["fromBind"] = {"id": str(op["from_id"]), "side": fp or "auto"}
+        if op.get("to_id") and b2:
+            item["toBind"] = {"id": str(op["to_id"]), "side": tp or "auto"}
         if isinstance(wps, list) and len(wps) >= 2:
             item["waypoints"] = [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in wps]
             item["cornerRadius"] = float(op.get("corner_radius", 6))

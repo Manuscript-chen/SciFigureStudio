@@ -22,6 +22,10 @@ export function getActiveStyleProfile() {
   return PROFILE_LABEL_MAP[v] ? v : "auto";
 }
 
+export function setStyleProfile(val) {
+  syncProfileUi(val);
+}
+
 function syncProfileUi(val) {
   const clean = PROFILE_LABEL_MAP[val] ? val : "auto";
   APP.aiStyleProfile = clean;
@@ -345,11 +349,11 @@ export function initAiConfigUi() {
   document.getElementById("btnRegisterMcp")?.addEventListener("click", async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;
-    btn.textContent = "注册中...";
+    btn.textContent = "连接中...";
     const r = await apiPost("/api/ai/mcp-register", {});
     btn.disabled = false;
-    btn.textContent = r.ok ? "已注册 MCP" : "一键注册 MCP";
-    showToast(r.ok ? (r.message || "已注册到 Antigravity MCP") : humanError(r, "MCP 注册失败"));
+    btn.textContent = r.ok ? "已连接" : "一键连接";
+    showToast(r.ok ? (r.message || "已连接到本机 Antigravity") : humanError(r, "连接失败，请确认本机已安装 Antigravity"));
   });
   renderSessionDisplays();
 }

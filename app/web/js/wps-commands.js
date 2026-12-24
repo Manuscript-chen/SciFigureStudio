@@ -7,11 +7,38 @@ import {
   getBc,
   getCurFig,
   getScene,
+  groupMemberIds,
   isLocked,
   pushHistory,
   showToast,
 } from "/js/state.js";
 export { canExplodeBlock, explodeSelectedBlock } from "/js/svg-explode.js";
+
+export function translateConnectorItem(it, dx, dy) {
+  it.x = Math.round(((Number(it.x) || 0) + dx) * 10) / 10;
+  it.y = Math.round(((Number(it.y) || 0) + dy) * 10) / 10;
+  it.x2 = Math.round(((Number(it.x2) || 0) + dx) * 10) / 10;
+  it.y2 = Math.round(((Number(it.y2) || 0) + dy) * 10) / 10;
+  if (Array.isArray(it.waypoints)) {
+    it.waypoints = it.waypoints.map((p) => [Math.round((Number(p[0]) + dx) * 10) / 10, Math.round((Number(p[1]) + dy) * 10) / 10]);
+  }
+  if (it.ctrlX != null) it.ctrlX = Math.round((Number(it.ctrlX) + dx) * 10) / 10;
+  if (it.ctrlY != null) it.ctrlY = Math.round((Number(it.ctrlY) + dy) * 10) / 10;
+}
+
+export function pruneSceneGroups(sc, fig = getCurFig()) {
+  if (!sc || !Array.isArray(sc.groups)) return;
+  const live = new Set();
+  for (const b of (fig?.blocks || [])) {
+    if (!sc.blocks?.[b.id]?.hidden) live.add(b.id);
+  }
+  for (const a of (sc.addedItems || [])) {
+    if (!a.hidden) live.add(a.id);
+  }
+  sc.groups = sc.groups
+    .map((g) => ({ ...g, memberIds: groupMemberIds(g).filter((id) => live.has(id)) }))
+    .filter((g) => g.memberIds.length >= 2);
+}
 
 export function exitFormatPainter() {
   APP.brushMode = 0;
@@ -124,19 +151,89 @@ export function hitTestStackAtPoint(svgPt) {
   return hits;
 }
 
+function _boxesOverlap(a, b) {
+  if (!a || !b) return false;
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+// Reorders a bottom-to-top stack in place. "up"/"down" jump past the nearest overlapping neighbour so the change is visible.
+function _reorderStack(list, isSel, mode) {
+  const before = list.map((x) => x.id).join("|");
+  if (mode === "front" || mode === "back") {
+    const picked = list.filter(isSel), rest = list.filter((x) => !isSel(x));
+    list.splice(0, list.length, ...(mode === "front" ? [...rest, ...picked] : [...picked, ...rest]));
+  } else {
+    const up = mode === "up";
+    const picks = list.filter(isSel);
+    if (up) picks.reverse();
+    for (const me of picks) {
+      const i = list.indexOf(me);
+      const myBox = APP.bboxMap[me.id];
+      let target = -1;
+      for (let j = up ? i + 1 : i - 1; up ? j < list.length : j >= 0; j += up ? 1 : -1) {
+        if (isSel(list[j])) break;
+        if (target < 0) target = j;
+        if (_boxesOverlap(myBox, APP.bboxMap[list[j].id])) { target = j; break; }
+      }
+      if (target < 0) continue;
+      list.splice(i, 1);
+      list.splice(target, 0, me);
+    }
+  }
+  return list.map((x) => x.id).join("|") !== before;
+}
+
 export function nudgeZOrder(idsOrMode, maybeMode) {
   const fig = getCurFig();
   const ids = typeof idsOrMode === "string" ? APP.selectedIds : (Array.isArray(idsOrMode) ? idsOrMode : APP.selectedIds);
   const mode = typeof idsOrMode === "string" ? idsOrMode : maybeMode;
   if (!fig || !ids.length || !mode) return;
+  const sel = new Set(ids.filter((id) => !isLocked(id, fig)));
+  if (!sel.size) { showToast("选中对象已锁定"); return; }
+  const sc = getScene(fig.id);
   pushHistory();
-  for (const id of ids) {
-    const it = findItem(id, fig);
-    if (!it || it.isAiRegion) continue;
-    const target = it.isAdded ? it : getBc(fig.id, id);
-    if (mode === "front") target.zOffset = 45;
-    else if (mode === "back") target.zOffset = -45;
-    else target.zOffset = (target.zOffset || 0) + (mode === "up" ? 2 : -2);
+  const added = (sc.addedItems || []).map((it, i) => ({ it, i }))
+    .sort((a, b) => ((a.it.zOffset || 0) - (b.it.zOffset || 0)) || (a.i - b.i)).map((x) => x.it);
+  let addedChanged = _reorderStack(added, (it) => sel.has(it.id), mode);
+  if (addedChanged) {
+    const negCount = added.filter((it) => Number(it.zOffset || 0) < 0).length;
+    added.forEach((it, k) => {
+      it.zOffset = k < negCount ? -(negCount - k) : Math.round((k - negCount) * 100) / 10000;
+    });
+  }
+  // Allow sending added shapes/backdrops directly behind original SVG blocks (#underAtomsLayer, zOffset < 0)
+  const hasOrigOverlap = (fig.blocks || []).some((b) => !sc.blocks?.[b.id]?.hidden && [...sel].some((sid) => _boxesOverlap(APP.bboxMap[sid], APP.bboxMap[b.id])));
+  if ((mode === "back" || (!addedChanged && mode === "down")) && hasOrigOverlap) {
+    let crossed = false;
+    for (const it of (sc.addedItems || [])) {
+      if (sel.has(it.id) && Number(it.zOffset || 0) >= 0) {
+        it.zOffset = -10;
+        crossed = true;
+      }
+    }
+    if (crossed) addedChanged = true;
+  } else if ((mode === "front" || (!addedChanged && mode === "up")) && [...sel].some((sid) => {
+    const it = (sc.addedItems || []).find((x) => x.id === sid);
+    return it && Number(it.zOffset || 0) < 0;
+  })) {
+    for (const it of (sc.addedItems || [])) {
+      if (sel.has(it.id) && Number(it.zOffset || 0) < 0) it.zOffset = mode === "front" ? 45 : 1;
+    }
+    addedChanged = true;
+  }
+  const rank = (b) => (b.kind === "plate" ? 0 : (b.kind === "text" || b.kind === "formula" ? 200 : 100));
+  const blocks = (fig.blocks || []).map((b, i) => ({ b, i }))
+    .sort((a, c) => ((rank(a.b) + (sc.blocks[a.b.id]?.zOffset || 0) * 10) - (rank(c.b) + (sc.blocks[c.b.id]?.zOffset || 0) * 10)) || (a.i - c.i))
+    .map((x) => x.b);
+  const blocksChanged = _reorderStack(blocks, (b) => sel.has(b.id), mode);
+  if (blocksChanged) blocks.forEach((b, k) => { getBc(fig.id, b.id).zOffset = (k - rank(b)) / 10; });
+  for (const id of sel) {
+    const reg = (sc.aiRegions || []).find((r) => r.id === id);
+    if (reg) getBc(fig.id, id).zOffset = mode === "front" || mode === "up" ? 45 : -45;
+  }
+  if (!addedChanged && !blocksChanged) {
+    showToast(mode === "up" || mode === "front" ? "已经在最上层了" : "已经在最底层了");
+    return;
   }
   commitChange();
   showToast({ front: "已置顶", up: "已上移一层", down: "已下移一层", back: "已置底" }[mode] || "已调整层级");
@@ -150,8 +247,8 @@ export function alignDistributeSelected(mode) {
   pushHistory();
   const moveBy = (rec, dx, dy) => {
     if (rec.it.isAdded) {
-      rec.it.x = Math.round(rec.it.x + dx); rec.it.y = Math.round(rec.it.y + dy);
-      if (rec.it.addType === "connector") { rec.it.x2 = Math.round(rec.it.x2 + dx); rec.it.y2 = Math.round(rec.it.y2 + dy); }
+      if (rec.it.addType === "connector") translateConnectorItem(rec.it, dx, dy);
+      else { rec.it.x = Math.round((rec.it.x + dx) * 10) / 10; rec.it.y = Math.round((rec.it.y + dy) * 10) / 10; }
     } else if (!rec.it.isAiRegion) {
       const bc = getBc(fig.id, rec.id);
       bc.dx = Math.round(((bc.dx || 0) + dx) * 10) / 10;
@@ -224,7 +321,8 @@ export function duplicateSelected(offset = true) {
     if (it.isAdded) {
       const cp = JSON.parse(JSON.stringify(it));
       cp.id = `add_cp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-      cp.x += d; cp.y += d; if (cp.addType === "connector") { cp.x2 += d; cp.y2 += d; }
+      if (cp.addType === "connector") translateConnectorItem(cp, d, d);
+      else { cp.x += d; cp.y += d; }
       cp.locked = false;
       sc.addedItems.push(cp); newIds.push(cp.id);
     } else if (it.kind === "text") {
@@ -237,6 +335,21 @@ export function duplicateSelected(offset = true) {
         text: bc.textEdit ?? (it.origText || it.label),
         fontFamily: bc.fontFamily || "Noto Sans SC, Microsoft YaHei, sans-serif", fontSize: 13, bold: Boolean(bc.boldToggle),
         textAlign: "middle", colorHex: bc.colorHex || "#0f172a", whiteHalo: Boolean(bc.whiteHalo), locked: false,
+      });
+      newIds.push(nid);
+    } else if (it.svg) {
+      const bb = APP.bboxMap[id] || APP.rawBboxMap[id] || { x: 140, y: 140, width: 120, height: 80 };
+      const rbb = APP.rawBboxMap[id] || bb;
+      const bc = getBc(fig.id, id);
+      const nid = `add_vec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      sc.addedItems.push({
+        id: nid, isAdded: true, addType: "raw_svg", kind: it.kind || "module",
+        label: (it.label || "复制元件").slice(0, 24),
+        x: Math.round((bb.x + d) * 10) / 10, y: Math.round((bb.y + d) * 10) / 10,
+        w: Math.max(12, Math.round(bb.width * 10) / 10), h: Math.max(12, Math.round(bb.height * 10) / 10),
+        rawViewBox: `${rbb.x.toFixed(1)} ${rbb.y.toFixed(1)} ${Math.max(1, rbb.width).toFixed(1)} ${Math.max(1, rbb.height).toFixed(1)}`,
+        svgMarkup: it.svg, colorHex: bc.colorHex || "", strokeHex: bc.strokeHex || "",
+        fillOpacity: bc.fillOpacity, rotate: bc.rotate || 0, zOffset: 18, locked: false,
       });
       newIds.push(nid);
     }
@@ -258,6 +371,7 @@ export function deleteSelected() {
     else if (it.isAiRegion) { sc.aiRegions = sc.aiRegions.filter((x) => x.id !== id); delete sc.blocks[id]; }
     else getBc(fig.id, id).hidden = true;
   }
+  pruneSceneGroups(sc, fig);
   APP.selectedIds = [];
   commitChange(); showToast("已删除");
 }

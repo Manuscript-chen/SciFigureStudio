@@ -6,6 +6,7 @@ driven entirely by editable CSV data and JSON styleSpec. Zero single-figure hard
 """
 from __future__ import annotations
 
+from chart_fonts import font_kwargs
 import math
 from typing import Any, Callable, Dict, List, Tuple
 
@@ -204,7 +205,7 @@ def draw_surface3d_custom(
 
     fs = float(opts.get("fontSize", 9.0))
     ff = spec.get("fontFamily") or opts.get("fontFamily") or ""
-    kw_f = {"fontfamily": ff} if ff else {}
+    kw_f = font_kwargs(ff)
     if opts.get("borderless"):
         ax.set_axis_off()
         ax.view_init(elev=float(spec.get("elev", 28)), azim=float(spec.get("azim", -52)))
