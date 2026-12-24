@@ -179,7 +179,7 @@ def main() -> int:
         }
         if args.zoom is not None:
             payload_s["zoom"] = args.zoom
-        res = _http_json(f"{srv}/api/ai/search", payload_s, timeout=120)
+        res = _http_json(f"{srv}/api/ai/search", payload_s, timeout=240)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 

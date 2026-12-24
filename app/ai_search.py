@@ -149,6 +149,82 @@ def _deterministic_expand(topic: str, journal_hint: str, fig_type_hint: str) -> 
          ["metro", "subway", "transit map", "roadmap", "route map", "metro map"],
          ["pathway", "station", "line", "timeline", "pipeline", "milestone"],
          ["subway map style diagram roadmap"]),
+        ("架构", "deep learning neural network framework architecture overview diagram",
+         ["architecture", "framework", "overview", "pipeline", "module"],
+         ["layer", "encoder", "decoder", "diagram", "schematic"],
+         ["neural network architecture framework diagram"]),
+        ("框架", "computational methodology workflow framework schematic overview",
+         ["framework", "workflow", "overview", "schematic", "pipeline"],
+         ["stage", "module", "architecture", "model", "diagram"],
+         ["scientific research framework workflow diagram"]),
+        ("流程", "stepwise workflow pipeline flowchart methodology diagram",
+         ["workflow", "pipeline", "flowchart", "protocol", "schematic"],
+         ["step", "stage", "process", "diagram", "overview"],
+         ["scientific workflow pipeline flowchart"]),
+        ("多模态", "multimodal fusion transformer cross-attention architecture diagram",
+         ["multimodal", "fusion", "attention", "transformer", "encoder"],
+         ["alignment", "embedding", "cross-modal", "architecture", "framework"],
+         ["multimodal neural network fusion diagram"]),
+        ("注意力", "self-attention transformer encoder decoder architecture diagram",
+         ["attention", "transformer", "encoder", "decoder", "multi-head"],
+         ["token", "embedding", "architecture", "layer", "schematic"],
+         ["transformer self attention architecture diagram"]),
+        ("神经", "deep neural network representation learning architecture schematic",
+         ["neural network", "encoder", "layer", "architecture", "deep learning"],
+         ["feature", "module", "loss", "training", "diagram"],
+         ["deep neural network architecture diagram"]),
+        ("医疗", "clinical medicine digital health diagnostic workflow diagram",
+         ["clinical", "patient", "diagnostic", "cohort", "workflow"],
+         ["medical", "hospital", "prediction", "imaging", "overview"],
+         ["clinical trial medical workflow diagram"]),
+        ("临床", "clinical cohort study design patient screening workflow diagram",
+         ["cohort", "clinical", "screening", "trial", "protocol"],
+         ["patient", "outcome", "baseline", "follow-up", "flowchart"],
+         ["clinical study cohort flowchart diagram"]),
+        ("微电网", "microgrid smart grid renewable energy dispatch topology schematic",
+         ["microgrid", "renewable", "grid", "energy", "dispatch"],
+         ["photovoltaic", "storage", "battery", "control", "architecture"],
+         ["smart microgrid renewable energy diagram"]),
+        ("能源", "renewable energy system storage conversion schematic diagram",
+         ["energy", "power", "storage", "grid", "conversion"],
+         ["efficiency", "battery", "solar", "thermal", "schematic"],
+         ["renewable energy system schematic"]),
+        ("无人机", "unmanned aerial vehicle UAV low-altitude swarm trajectory schematic",
+         ["uav", "drone", "aerial", "trajectory", "network"],
+         ["swarm", "communication", "sensing", "control", "architecture"],
+         ["UAV drone network architecture diagram"]),
+        ("材料", "nanomaterial layered heterostructure synthesis characterization schematic",
+         ["material", "synthesis", "microstructure", "heterostructure", "layer"],
+         ["catalyst", "characterization", "surface", "mechanism", "schematic"],
+         ["layered material heterostructure schematic"]),
+        ("热力", "spatial heatmap matrix correlation visualization figure",
+         ["heatmap", "spatial", "distribution", "matrix", "intensity"],
+         ["map", "grid", "gradient", "correlation", "cluster"],
+         ["scientific heatmap visualization diagram"]),
+        ("三维", "3D surface isometric layered spatial visualization diagram",
+         ["3d", "surface", "isometric", "layered", "spatial"],
+         ["topology", "contour", "volume", "architecture", "schematic"],
+         ["3D layered scientific schematic"]),
+        ("通路", "biological signaling pathway molecular mechanism schematic",
+         ["pathway", "signaling", "mechanism", "receptor", "molecular"],
+         ["protein", "gene", "activation", "inhibition", "diagram"],
+         ["biological signaling pathway diagram"]),
+        ("机制", "mechanistic schematic illustration interaction pathway diagram",
+         ["mechanism", "schematic", "interaction", "pathway", "process"],
+         ["dynamics", "regulation", "model", "illustration", "overview"],
+         ["scientific mechanism schematic diagram"]),
+        ("实验", "experimental setup apparatus workflow schematic diagram",
+         ["experimental", "setup", "apparatus", "protocol", "workflow"],
+         ["measurement", "sample", "sensor", "calibration", "schematic"],
+         ["experimental apparatus setup diagram"]),
+        ("国自然", "layered scientific architecture technical roadmap framework schematic",
+         ["framework", "architecture", "roadmap", "layered", "mechanism"],
+         ["module", "feedback", "evaluation", "workflow", "schematic"],
+         ["layered system architecture framework diagram"]),
+        ("技术路线", "multi-stage technical roadmap research workflow schematic",
+         ["roadmap", "workflow", "framework", "milestone", "pipeline"],
+         ["stage", "objective", "validation", "architecture", "diagram"],
+         ["research methodology roadmap diagram"]),
     ]
     for zh, en, skw, fkw, cq in kw_map:
         if zh in t:
@@ -186,8 +262,8 @@ def _expand_query_with_builtin_ai(
         return {**fallback, "mode": "deterministic_fallback", "promptVersion": PROMPT_VERSION}
     try:
         proc = subprocess.run(
-            [agy_bin, "-p", prompt, "--output-format", "text", "--disable-slash-commands", "--print-timeout", "45s"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=55,
+            [agy_bin, "-p", prompt, "--output-format", "text", "--effort", "low", "--disable-slash-commands", "--print-timeout", "30s"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=38,
         )
         raw = (proc.stdout or "").strip()
         m = re.search(r"\{.*\}", raw, flags=re.S)
@@ -344,10 +420,13 @@ def _search_wikimedia_commons(
         for p in sorted(pages.values(), key=lambda x: int(x.get("index", 999))):
             ii = (p.get("imageinfo") or [{}])[0]
             meta = ii.get("extmetadata") or {}
-            thumb = ii.get("thumburl") or ii.get("url") or ""
-            if not thumb or thumb.lower().endswith((".pdf", ".djvu", ".ogg", ".webm", ".tif", ".tiff")):
-                continue
+            mime = str(ii.get("mime") or "").lower()
             title = str(p.get("title") or "").replace("File:", "")
+            thumb = ii.get("thumburl") or ii.get("url") or ""
+            if not thumb or not any(m in mime for m in ("image/jpeg", "image/png", "image/svg", "image/webp")):
+                continue
+            if title.lower().endswith((".pdf", ".djvu", ".ogg", ".webm", ".tif", ".tiff")):
+                continue
             cap = _clean_html((meta.get("ImageDescription") or {}).get("value", ""))[:260]
             rel = _score_figure_text(f"{title} {cap}", structural_kw, fig_kw)
             out.append({
@@ -388,8 +467,16 @@ def _search_agy_web_fallback(
     prompt = build_web_search_fallback_prompt(topic, journal_hint, fig_type_hint)
     try:
         proc = subprocess.run(
-            [agy_bin, "-p", prompt, "--output-format", "text", "--disable-slash-commands", "--print-timeout", "90s"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=105,
+            [
+                agy_bin, "-p", prompt,
+                "--output-format", "text",
+                "--mode", "auto",
+                "--dangerously-skip-permissions",
+                "--effort", "low",
+                "--disable-slash-commands",
+                "--print-timeout", "75s",
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
         )
         raw = (proc.stdout or "").strip()
         m = re.search(r"\{.*\}", raw, flags=re.S)
@@ -514,8 +601,8 @@ def _rerank_candidates_with_builtin_ai(
     prompt = build_search_rerank_prompt(topic, fig_type_hint, json.dumps(brief, ensure_ascii=False))
     try:
         proc = subprocess.run(
-            [agy_bin, "-p", prompt, "--output-format", "text", "--disable-slash-commands", "--print-timeout", "35s"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45,
+            [agy_bin, "-p", prompt, "--output-format", "text", "--effort", "low", "--disable-slash-commands", "--print-timeout", "28s"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=35,
         )
         m = re.search(r"\{.*\}", (proc.stdout or "").strip(), flags=re.S)
         if m:
@@ -587,10 +674,10 @@ def run_builtin_ai_search(
                     seen_pmc.add(pmcid)
                     raw_arts.append((art, eq))
 
-        with ThreadPoolExecutor(max_workers=4) as ex:
+        with ThreadPoolExecutor(max_workers=6) as ex:
             futs = [
                 ex.submit(_process_pmc_article, art, structural_kw, fig_keywords, cache_dir, download, mq)
-                for art, mq in raw_arts[: max(12, max_results * 3)]
+                for art, mq in raw_arts[: max(8, min(12, max_results * 2))]
             ]
             for fut in as_completed(futs):
                 try:
