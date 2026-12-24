@@ -73,8 +73,10 @@ function refreshWideFigureThumb() {
 export function toggleAiDrawer(force) {
   APP.aiDrawerOpen = typeof force === "boolean" ? force : !APP.aiDrawerOpen;
   const dr = document.getElementById("aiDrawer");
+  const ws = document.getElementById("workspaceGrid");
   const btn = document.getElementById("btnToggleAiDrawer");
   if (!APP.aiDrawerOpen) toggleAiChatWide(false);
+  ws?.classList.toggle("ai-split-open", APP.aiDrawerOpen);
   dr?.classList.toggle("open", APP.aiDrawerOpen);
   dr?.setAttribute("aria-hidden", String(!APP.aiDrawerOpen));
   btn?.classList.toggle("active", APP.aiDrawerOpen);
@@ -105,7 +107,11 @@ export function toggleAiChatWide(force) {
   ws?.classList.toggle("ai-wide-active", next);
   document.body.classList.toggle("ai-wide-open", next);
   const btn = document.getElementById("btnAiWideToggle");
-  if (btn) btn.textContent = next ? "分屏对照" : "宽屏对话";
+  if (btn) {
+    btn.classList.toggle("active", next);
+    btn.title = next ? "回到分屏对照" : "切换宽屏对话";
+    btn.setAttribute("aria-label", next ? "回到分屏对照" : "切换宽屏对话");
+  }
   if (next) refreshWideFigureThumb();
   else requestAnimationFrame(() => _onFitViewport());
 }
@@ -122,39 +128,41 @@ function appendChatMsg(role, text, meta = {}) {
   renderAiChatFeed();
 }
 
+export function createNewLocalAiSession() {
+  const st = loadStore();
+  const n = st.sessions.length + 1;
+  const id = `s_${Date.now().toString(36)}`;
+  st.sessions.push({ id, title: `会话 ${n}`, msgs: [] });
+  if (st.sessions.length > 8) st.sessions.shift();
+  st.activeId = id;
+  saveStore(st);
+  renderAiChatFeed();
+  showToast("已新建本地对话");
+}
+
+export function clearCurrentLocalAiSession() {
+  const st = loadStore();
+  const cur = getActiveSession(st);
+  cur.msgs = [];
+  saveStore(st);
+  renderAiChatFeed();
+  showToast("已清空当前对话");
+}
+
 function renderSessionBar(store) {
   const bar = document.getElementById("aiSessionsBar");
   if (!bar) return;
-  const sessHtml = store.sessions.map((s) => `<button type="button" class="ai-sess-pill ${s.id === store.activeId ? "active" : ""}" data-aisess="${escAttr(s.id)}">${escAttr(s.title)}</button>`).join("");
-  bar.innerHTML = `${sessHtml}
-    <button type="button" class="ai-sess-pill" id="btnAiNewSession">+ 新对话</button>
-    <button type="button" class="ai-sess-pill" id="btnAiClearSession">清空</button>`;
-
+  bar.innerHTML = store.sessions.map((s) => `<button type="button" class="ai-sess-item ${s.id === store.activeId ? "active" : ""}" data-aisess="${escAttr(s.id)}"><span>${escAttr(s.title)}</span><span>${(s.msgs || []).length} 条</span></button>`).join("");
   bar.querySelectorAll("[data-aisess]").forEach((b) => {
     b.onclick = () => {
       const st = loadStore();
       st.activeId = b.dataset.aisess;
       saveStore(st);
       renderAiChatFeed();
+      document.getElementById("aiMoreMenu")?.classList.remove("open");
+      document.getElementById("aiMoreMenu")?.setAttribute("aria-hidden", "true");
+      document.getElementById("btnAiMoreMenu")?.setAttribute("aria-expanded", "false");
     };
-  });
-  document.getElementById("btnAiNewSession")?.addEventListener("click", () => {
-    const st = loadStore();
-    const n = st.sessions.length + 1;
-    const id = `s_${Date.now().toString(36)}`;
-    st.sessions.push({ id, title: `会话 ${n}`, msgs: [] });
-    if (st.sessions.length > 8) st.sessions.shift();
-    st.activeId = id;
-    saveStore(st);
-    renderAiChatFeed();
-  });
-  document.getElementById("btnAiClearSession")?.addEventListener("click", () => {
-    const st = loadStore();
-    const cur = getActiveSession(st);
-    cur.msgs = [];
-    saveStore(st);
-    renderAiChatFeed();
-    showToast("已清空当前会话");
   });
 }
 
@@ -168,12 +176,11 @@ export function renderAiChatFeed() {
   if (!msgs.length) {
     host.innerHTML = `
       <div class="chat-welcome">
-        <div class="chat-w-title">AI 共绘对话</div>
-        <p>直接说你想怎么改图，我会读取当前画布坐标与选中项，在左侧实时动手修改；每轮改动都支持撤回，对话记录自动保存在本地。</p>
+        <div class="chat-w-title">描述你想怎么改这张图</div>
+        <p>直接读取当前画布坐标与选中项，在左侧实时修改，每步改动均可撤回。</p>
         <div class="chat-suggests">
           <button type="button" class="chat-sug-btn" data-chat-q="fix_overlap">自动散开重叠文字与公式</button>
-          <button type="button" class="chat-sug-btn" data-chat-q="fix_align">对齐选中元件并统一间距</button>
-          <button type="button" class="chat-sug-btn" data-chat-p="请按国自然/Nature 实物图鉴风格优化当前图：去掉多余圆角文字框与重色顶栏，改用无框炭墨宋体标注、羽化透视薄面与底层外绕连线，严禁穿框压字。">切换国自然实物图鉴质感</button>
+          <button type="button" class="chat-sug-btn" data-chat-p="请按国自然/Nature 实物图鉴风格优化当前图：去掉多余圆角文字框与重色顶栏，改用无框炭墨宋体标注、羽化透视薄面与底层外绕连线，严禁穿框压字。">切换国自然实物图鉴风格</button>
           <button type="button" class="chat-sug-btn" data-chat-p="请基于当前课题搭建三层轻薄透视架构（羽化薄台 + 精干工程器件 + 无白边科学微标本 + 走廊外绕回流线），保证零压线零重叠。">搭建三层轻薄透视架构</button>
         </div>
       </div>`;
@@ -242,7 +249,7 @@ export function renderAiDrawerMeta() {
   const sc = getScene(fig.id);
   const tgt = document.getElementById("aiTargetHint");
   const n = APP.selectedIds.length;
-  const targetStr = n ? `已关联选中 ${n} 项` : ((sc.aiRegions || []).length ? `已圈选 ${sc.aiRegions.length} 处区域` : "当前作用范围：整图");
+  const targetStr = n ? `已选 ${n} 项` : ((sc.aiRegions || []).length ? `已圈选 ${sc.aiRegions.length} 处` : "整图");
   if (tgt) tgt.textContent = targetStr;
 
   const badge = document.getElementById("topAiBadge");
@@ -342,13 +349,13 @@ export function connectLiveEvents() {
   if (_sseSource) _sseSource.close();
   if (isOfflineApp() && !getRemoteHost()) {
     const live = document.getElementById("sbLiveStatus");
-    if (live) live.textContent = "● 离线独立模式";
+    if (live) { live.textContent = "● 离线模式"; live.classList.remove("is-hidden"); }
     return;
   }
   _sseSource = new EventSource(`${getRemoteHost()}/api/events`);
   const live = document.getElementById("sbLiveStatus");
-  _sseSource.onopen = () => { if (live) live.textContent = "● 已连接"; };
-  _sseSource.onerror = () => { if (live) live.textContent = "○ 重连中"; };
+  _sseSource.onopen = () => { if (live) live.classList.add("is-hidden"); };
+  _sseSource.onerror = () => { if (live) { live.textContent = "○ 重连中"; live.classList.remove("is-hidden"); } };
   _sseSource.addEventListener("scene_update", (ev) => {
     try {
       const d = JSON.parse(ev.data);

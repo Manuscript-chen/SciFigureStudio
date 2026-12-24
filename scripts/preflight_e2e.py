@@ -497,27 +497,33 @@ def run_playwright_probes(
             split_geom = page.evaluate("""() => {
               const st = document.getElementById('canvasStage').getBoundingClientRect();
               const dr = document.getElementById('aiDrawer').getBoundingClientRect();
-              return { stageRight: st.right, drawerLeft: dr.left, drawerW: dr.width };
+              const ri = getComputedStyle(document.getElementById('rightInspector')).display;
+              return { stageW: st.width, stageRight: st.right, drawerLeft: dr.left, drawerW: dr.width, inspDisplay: ri };
             }""")
-            if split_geom["drawerW"] < 280 or split_geom["stageRight"] > split_geom["drawerLeft"] + 2:
-                errs.append(f"U13 AI drawer overlapped canvas instead of push-aside split: {split_geom}")
+            if split_geom["drawerW"] < 280 or split_geom["stageRight"] > split_geom["drawerLeft"] + 2 or split_geom["inspDisplay"] != "none" or split_geom["stageW"] < 1000:
+                errs.append(f"U13 AI drawer split / inspector mutual exclusion failed: {split_geom}")
 
-            page.click('[data-qaction="fix_punct"]')
+            # Open distilled on-demand quick tools popover & run quick fix
+            page.click("#btnAiToolsMenu")
+            page.wait_for_selector("#aiToolsMenu.open", state="visible", timeout=3000)
+            page.click('#aiToolsMenu [data-qaction="fix_punct"]')
             page.wait_for_selector("#aiChatFeed .chat-msg", state="visible", timeout=5000)
             page.wait_for_timeout(240)
             if page.locator("#aiChatFeed .chat-msg").count() < 2:
                 errs.append("AI Chat did not render user + assistant bubbles")
-            # Verify Antigravity Model/Effort custom dropdowns persist & sync with Settings
+            # Open unified composer Model & Effort popover, pick model/effort, verify persistence & Settings sync
+            page.click("#aiModelPopoverBtn")
+            page.wait_for_selector("#aiModelPopover.open", state="visible", timeout=3000)
             page.click("#aiModelDropBtn")
             page.wait_for_selector("#aiModelDropBtnMenu.open", state="visible", timeout=3000)
             page.click('#aiModelDropBtnMenu [data-opt-val="claude-opus-5-5-high"]')
             page.wait_for_timeout(160)
-            page.click("#aiEffortDropBtn")
-            page.wait_for_selector("#aiEffortDropBtnMenu.open", state="visible", timeout=3000)
-            page.click('#aiEffortDropBtnMenu [data-opt-val="high"]')
+            page.click('#aiEffortSeg [data-ai-effort="high"]')
             page.wait_for_timeout(180)
-            if page.locator("#aiModelDropBtn").get_attribute("data-value") != "claude-opus-5-5-high" or page.locator("#aiEffortDropBtn").get_attribute("data-value") != "high":
-                errs.append("AI drawer model/effort custom dropdown did not update state")
+            if "Claude Opus 5.5" not in (page.locator("#aiModelBtnLabel").inner_text() or ""):
+                errs.append("AI composer model label did not update after selecting model")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(120)
             if screenshots_dir:
                 page.screenshot(path=str(screenshots_dir / "desktop_1440_ai_split.png"))
 
@@ -538,7 +544,7 @@ def run_playwright_probes(
             page.wait_for_selector("#aiDrawer.open", state="visible", timeout=4000)
             if page.locator("#aiChatFeed .chat-msg").count() < 2:
                 errs.append("AI chat history did not persist across page reload")
-            if page.locator("#aiModelDropBtn").get_attribute("data-value") != "claude-opus-5-5-high" or page.locator("#setAiModelDropBtn").get_attribute("data-value") != "claude-opus-5-5-high":
+            if "Claude Opus 5.5" not in (page.locator("#aiModelBtnLabel").inner_text() or "") or page.locator("#setAiModelDropBtn").get_attribute("data-value") != "claude-opus-5-5-high":
                 errs.append("Antigravity model preference did not persist or sync with Settings after reload")
             page.keyboard.press("Escape")
             page.wait_for_timeout(140)

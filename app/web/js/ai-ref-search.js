@@ -65,8 +65,14 @@ export function initAiRefSearch() {
   });
 
   btnToggleSearch?.addEventListener("click", () => {
-    searchPanel?.classList.toggle("is-hidden");
-    if (!searchPanel?.classList.contains("is-hidden")) searchInp?.focus();
+    document.getElementById("aiToolsMenu")?.classList.remove("open");
+    document.getElementById("aiToolsMenu")?.setAttribute("aria-hidden", "true");
+    document.getElementById("btnAiToolsMenu")?.setAttribute("aria-expanded", "false");
+    searchPanel?.classList.remove("is-hidden");
+    searchInp?.focus();
+  });
+  document.getElementById("btnCloseAiSearch")?.addEventListener("click", () => {
+    searchPanel?.classList.add("is-hidden");
   });
 
   async function doAcademicSearch() {

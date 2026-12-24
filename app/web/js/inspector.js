@@ -58,32 +58,39 @@ export function renderSidebar() {
 function renderPropsTab(body, fig) {
   const sc = getScene(fig.id);
 
-  // 1. Canvas unselected -> Sleek Swiss Paper Chips, Journal Palette Strips & Live Document Colors
+  // 1. Canvas unselected -> Calm Editorial Paper Chips, Palette Dropdown & Pure Color Tiles
   if (!APP.selectedIds.length) {
     const docCols = extractDocumentColors(12);
     const curBg = sc.canvasBgHex || (CANVAS_STYLES.find((c) => c.id === sc.canvasBgId)?.bg || "#FFFFFF");
     body.innerHTML = `
       <div class="sec">
-        <div class="sec-hd"><span>画布纸底</span><button type="button" class="btn-sm btn-xs ${sc.canvasTransparent ? "active" : ""}" id="btnSideTransBg">透明底</button></div>
-        ${renderColorChipHtml("btnSideBgHex", sc.canvasTransparent ? "" : curBg, "背景色")}
+        <div class="sec-hd">
+          <span>画布背景</span>
+          <div class="row" style="gap:5px;">
+            <button type="button" class="bg-dot-btn ${sc.canvasTransparent ? "is-none" : ""}" id="btnSideBgHex" title="自定义背景色" aria-label="自定义背景色" ${sc.canvasTransparent ? "" : `style="background:${curBg};"`}></button>
+            <button type="button" class="btn-sm btn-xs ${sc.canvasTransparent ? "active" : ""}" id="btnSideTransBg">透明底</button>
+          </div>
+        </div>
         <div class="paper-chip-grid">${CANVAS_STYLES.map((c) => `<button type="button" class="paper-chip ${!sc.canvasBgHex && !sc.canvasTransparent && sc.canvasBgId === c.id ? "active" : ""}" data-cbg="${c.id}"><span class="paper-sw" style="background:${c.sw || c.bg}"></span><span>${c.name}</span></button>`).join("")}</div>
       </div>
       <div class="sec">
-        <div class="sec-hd"><span>顶刊主题配色</span><span class="sec-sub">一键换色</span></div>
-        <div class="pal-list">${GLOBAL_PALETTES.map((p) => `<button type="button" class="pal-row ${sc.paletteId === p.id ? "active" : ""}" data-pal="${p.id}"><span class="pal-strip">${p.dots.map((d) => `<i style="background:${d}"></i>`).join("")}</span><span class="pal-row-name">${p.name}</span><span class="pal-row-dot" aria-hidden="true"></span></button>`).join("")}</div>
+        <div class="sec-hd"><span>主题配色</span><span class="sec-sub">一键换色</span></div>
+        <div id="sidePaletteDropHost"></div>
       </div>
       <div class="sec">
-        <div class="sec-hd"><span>国自然 / 顶刊精排模式</span></div>
-        <div class="row">
-          <button type="button" class="btn-sm ${APP.scholarlyMode ? "active" : ""}" id="btnScholarlyMode" style="flex:1;">全图书卷宋体</button>
-          <button type="button" class="btn-sm" id="btnUnderlayWires" style="flex:1;">连线置底层网</button>
-        </div>
-      </div>
-      <div class="sec">
-        <div class="sec-hd"><span>本图已用色</span><span class="sec-sub">点击批量替换 · ${docCols.length} 色</span></div>
+        <div class="sec-hd"><span>本图已用色</span><span class="sec-sub">点选批量替换</span></div>
         <div class="doc-color-grid">${docCols.length
-          ? docCols.map((d) => `<button type="button" class="doc-sw" data-docrep="${d.hex}" data-color-trigger="1" aria-label="批量替换 ${d.hex}"><span class="doc-sw-dot" style="background:${d.hex}"></span><span>${d.hex.slice(1)}</span></button>`).join("")
+          ? docCols.map((d) => `<button type="button" class="doc-sw" data-docrep="${d.hex}" data-color-trigger="1" title="批量替换 ${d.hex}" aria-label="批量替换 ${d.hex}" style="background:${d.hex};"></button>`).join("")
           : `<span class="sec-sub">暂未检测到可替换颜色</span>`}</div>
+      </div>
+      <div class="sec">
+        <details class="side-disclosure">
+          <summary>顶刊精排工具</summary>
+          <div class="row" style="padding-top:8px;">
+            <button type="button" class="btn-sm ${APP.scholarlyMode ? "active" : ""}" id="btnScholarlyMode" style="flex:1;">全图书卷宋体</button>
+            <button type="button" class="btn-sm" id="btnUnderlayWires" style="flex:1;">连线置底层网</button>
+          </div>
+        </details>
       </div>`;
 
     document.getElementById("btnSideTransBg").onclick = () => { pushHistory(); sc.canvasTransparent = !sc.canvasTransparent; commitChange(); };
@@ -94,7 +101,14 @@ function renderPropsTab(body, fig) {
     body.querySelectorAll("[data-cbg]").forEach((el) => el.onclick = () => {
       pushHistory(); sc.canvasBgId = el.dataset.cbg; sc.canvasBgHex = ""; sc.canvasTransparent = false; commitChange();
     });
-    body.querySelectorAll("[data-pal]").forEach((el) => el.onclick = () => { pushHistory(); sc.paletteId = el.dataset.pal; commitChange(); });
+    const palDrop = mountCustomDropdown(document.getElementById("sidePaletteDropHost"), {
+      id: "sidePaletteDropBtn",
+      ariaLabel: "选择主题配色",
+      options: GLOBAL_PALETTES.map((p) => ({ value: p.id, label: p.name, swatches: p.dots })),
+      value: sc.paletteId || "original",
+      onChange: (pid) => { pushHistory(); sc.paletteId = pid; commitChange(); },
+    });
+    if (palDrop) _activePropDrops.push(palDrop);
     document.getElementById("btnScholarlyMode").onclick = () => applyScholarlyTypographyMode(fig);
     document.getElementById("btnUnderlayWires").onclick = () => sendConnectorsToUnderlay(fig, false);
     body.querySelectorAll("[data-docrep]").forEach((btn) => btn.onclick = (e) => {
@@ -533,19 +547,14 @@ function renderPropsTab(body, fig) {
 
   bindCommonHeader(); bindZRow(body);
   const stxt = document.getElementById("inShapeTxt");
-  if (stxt) {
-    bindImeGuard(stxt);
-    stxt.oninput = () => { it.innerText = stxt.value; it.text = stxt.value; commitChange(true); };
-    stxt.onchange = () => commitChange(false);
-  }
+  if (stxt) { bindImeGuard(stxt); stxt.oninput = () => { it.innerText = stxt.value; it.text = stxt.value; commitChange(true); }; stxt.onchange = () => commitChange(false); }
   document.getElementById("btnShapeTxtCol")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
     title: "图形内文字色", hex: it.textColor || "#0F172A",
     onApply: (hex) => { pushHistory(); it.textColor = hex || "#0F172A"; commitChange(); },
   }));
   body.querySelectorAll("[data-fmode]").forEach((b) => b.onclick = () => {
     pushHistory();
-    if (it.isAdded) { it.fillMode = b.dataset.fmode; it.gradient = b.dataset.fmode === "gradient"; }
-    else if (bc) bc.fillMode = b.dataset.fmode;
+    if (it.isAdded) { it.fillMode = b.dataset.fmode; it.gradient = b.dataset.fmode === "gradient"; } else if (bc) bc.fillMode = b.dataset.fmode;
     commitChange();
   });
   document.getElementById("btnFill1")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
@@ -568,26 +577,20 @@ function renderPropsTab(body, fig) {
   document.getElementById("slFillOp")?.addEventListener("input", (e) => {
     const v = Number(e.target.value) / 100;
     if (it.isAdded) it.fillOpacity = v; else if (bc) bc.fillOpacity = v;
-    const lbl = e.target.parentElement?.querySelector(".val");
-    if (lbl) lbl.textContent = `${Math.round(v * 100)}%`;
+    const lbl = e.target.parentElement?.querySelector(".val"); if (lbl) lbl.textContent = `${Math.round(v * 100)}%`;
     commitChange(true);
   });
   document.getElementById("btnNoStroke")?.addEventListener("click", () => {
-    pushHistory();
-    const next = curStrokeMode === "none" ? "solid" : "none";
-    if (it.isAdded) it.strokeMode = next; else if (bc) bc.strokeMode = next;
-    commitChange();
+    pushHistory(); const next = curStrokeMode === "none" ? "solid" : "none";
+    if (it.isAdded) it.strokeMode = next; else if (bc) bc.strokeMode = next; commitChange();
   });
   document.getElementById("btnStrokeCol")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {
     title: "描边颜色", hex: curStrokeHex || "#1E56C5", allowNone: true,
     onApply: (hex) => { pushHistory(); if (it.isAdded) { it.strokeMode = hex ? "solid" : "none"; if (hex) it.strokeHex = hex; } else if (bc) { bc.strokeMode = hex ? "solid" : "none"; bc.strokeHex = hex; } commitChange(); },
   }));
   document.getElementById("slSw")?.addEventListener("input", (e) => {
-    const v = Number(e.target.value);
-    if (it.isAdded) it.strokeWidth = v; else if (bc) bc.strokeWidth = v;
-    const lbl = e.target.parentElement?.querySelector(".val");
-    if (lbl) lbl.textContent = `${v}px`;
-    commitChange(true);
+    const v = Number(e.target.value); if (it.isAdded) it.strokeWidth = v; else if (bc) bc.strokeWidth = v;
+    const lbl = e.target.parentElement?.querySelector(".val"); if (lbl) lbl.textContent = `${v}px`; commitChange(true);
   });
   body.querySelectorAll("[data-sdash]").forEach((b) => b.onclick = () => { pushHistory(); if (it.isAdded) it.strokeDash = b.dataset.sdash; else if (bc) bc.strokeDash = b.dataset.sdash; commitChange(); });
   body.querySelectorAll("[data-eff]").forEach((b) => b.onclick = () => { pushHistory(); it.effect = b.dataset.eff; commitChange(); });

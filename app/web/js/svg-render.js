@@ -478,12 +478,13 @@ export function renderCanvas() {
   document.getElementById("origBanner")?.classList.toggle("show", APP.compareOrig);
   document.getElementById("fpBanner")?.classList.toggle("show", APP.brushMode > 0);
 
-  const dims = document.getElementById("sbDims");
-  if (dims) dims.textContent = `${vw} × ${vh} · 选中 ${APP.selectedIds.length}`;
   const ovBtn = document.getElementById("btnOverlapBadge");
+  const ovSep = document.getElementById("overlapHudSep");
   if (ovBtn) {
     const n = APP.overlapPairs.length;
-    ovBtn.textContent = n > 0 ? `重叠 ${n}` : "无重叠";
+    ovBtn.textContent = `重叠 ${n}`;
+    ovBtn.classList.toggle("is-hidden", n <= 0);
+    ovSep?.classList.toggle("is-hidden", n <= 0);
     ovBtn.classList.toggle("has-warn", n > 0);
     ovBtn.classList.toggle("active", Boolean(APP.showOverlaps && n > 0));
   }

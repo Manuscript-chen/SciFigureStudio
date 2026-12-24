@@ -1,4 +1,4 @@
-/* Antigravity Model/Effort Selector & Live Bound Session ID Sync (AI Drawer + Settings Modal, Zero Native <select>) */
+/* Antigravity Model/Effort Selector & Live Bound Session ID Sync (Composer Popover + Settings Modal) */
 
 import { APP, apiGet, apiPost, humanError, isLatestSeq, nextSeq, showToast } from "/js/state.js";
 import { mountCustomDropdown } from "/js/ui-dropdown.js";
@@ -13,9 +13,9 @@ const DEFAULT_EFFORTS = [
   { value: "max", label: "最高 · 极限思考 (max)" },
   { value: "none", label: "关闭思考 (none)" },
 ];
+const SHORT_EFFORT_TAG = { low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高", none: "关" };
 
 let _drawerModelDrop = null;
-let _drawerEffortDrop = null;
 let _setModelDrop = null;
 let _setEffortDrop = null;
 let _refreshing = false;
@@ -27,7 +27,7 @@ function shortCid(cid) {
 }
 
 function modelLabelFor(modelId, models) {
-  if (!modelId) return "Antigravity 默认";
+  if (!modelId) return "默认模型";
   const found = (models || []).find((m) => m.id === modelId);
   return found ? found.label : modelId;
 }
@@ -37,23 +37,9 @@ function toModelOptions(models) {
   return list.map((m) => ({ value: m.id ?? "", label: m.label || m.id || "跟随 Antigravity 默认" }));
 }
 
-const DRAWER_EFFORT_LABELS = {
-  "": "思考：自动",
-  low: "思考：低",
-  medium: "思考：中",
-  high: "思考：高",
-  xhigh: "思考：极高",
-  max: "思考：最高",
-  none: "思考：关闭",
-};
-
-function toEffortOptions(efforts, compact = false) {
+function toEffortOptions(efforts) {
   const list = Array.isArray(efforts) && efforts.length ? efforts : DEFAULT_EFFORTS;
-  return list.map((e) => {
-    const val = e.value ?? "";
-    const lbl = compact ? (DRAWER_EFFORT_LABELS[val] || e.label || val || "思考：自动") : (e.label || val || "自动");
-    return { value: val, label: lbl };
-  });
+  return list.map((e) => ({ value: e.value ?? "", label: e.label || e.value || "自动" }));
 }
 
 function renderSessionDisplays() {
@@ -61,11 +47,23 @@ function renderSessionDisplays() {
   const cid = String(cfg.sessionId || "").trim();
   const shortId = shortCid(cid);
 
+  const triggerLbl = document.getElementById("aiModelBtnLabel");
+  if (triggerLbl) {
+    let base = modelLabelFor(cfg.model || "", cfg.models);
+    const effTag = SHORT_EFFORT_TAG[cfg.effort || ""];
+    if (effTag) base = base.replace(/\s*\((High|Medium|Low|XHigh|Max)\)\s*$/i, "").trim();
+    triggerLbl.textContent = effTag ? `${base} · ${effTag}` : base;
+  }
+
+  document.querySelectorAll("#aiEffortSeg [data-ai-effort]").forEach((b) => {
+    b.classList.toggle("active", (b.dataset.aiEffort || "") === (cfg.effort || ""));
+  });
+
   const badge = document.getElementById("aiAgySessionBadge");
   if (badge) {
-    badge.textContent = cid ? `Antigravity 会话：${shortId}` : "Antigravity 会话：未绑定（首轮自动创建）";
+    badge.textContent = cid ? shortId : "未绑定（首轮自动创建）";
     badge.title = cid
-      ? `完整会话 ID：${cid}（可在 Antigravity 会话列表或 agy conversations list 中查找）`
+      ? `完整会话 ID：${cid}（可在 Antigravity 会话列表中按此 ID 查找）`
       : "发送首条 AI 指令后自动生成并绑定当前图稿的 Antigravity 会话 ID";
     badge.classList.toggle("is-bound", Boolean(cid));
   }
@@ -79,20 +77,6 @@ function renderSessionDisplays() {
   }
   document.getElementById("btnSetCopyCid")?.classList.toggle("is-hidden", !cid);
   document.getElementById("btnSetResetCid")?.classList.toggle("is-hidden", !cid);
-
-  const sub = document.getElementById("aiSubbar");
-  if (sub && APP.boot) {
-    const isPaired = Boolean(APP.boot.isLoopback || APP.boot.mobilePaired || APP.boot.aiAuthorized);
-    if (!isPaired) {
-      sub.textContent = "请先输入电脑配对码解锁";
-    } else if (APP.boot.agyAvailable) {
-      const mLbl = modelLabelFor(cfg.model || "", cfg.models);
-      const eff = cfg.effort ? ` · ${cfg.effort}` : "";
-      sub.textContent = `当前模型：${mLbl}${eff}`;
-    } else {
-      sub.textContent = "本机快捷优化就绪";
-    }
-  }
 }
 
 export function applyAiConfigSnapshot(cfg) {
@@ -105,15 +89,13 @@ export function applyAiConfigSnapshot(cfg) {
     efforts: Array.isArray(cfg.efforts) && cfg.efforts.length ? cfg.efforts : (prev.efforts || DEFAULT_EFFORTS),
   };
   const mOpts = toModelOptions(APP.aiConfig.models);
-  const eOptsDrawer = toEffortOptions(APP.aiConfig.efforts, true);
-  const eOptsSet = toEffortOptions(APP.aiConfig.efforts, false);
+  const eOpts = toEffortOptions(APP.aiConfig.efforts);
   const mVal = String(APP.aiConfig.model || "");
   const eVal = String(APP.aiConfig.effort || "");
 
   _drawerModelDrop?.setOptions(mOpts, mVal);
   _setModelDrop?.setOptions(mOpts, mVal);
-  _drawerEffortDrop?.setOptions(eOptsDrawer, eVal);
-  _setEffortDrop?.setOptions(eOptsSet, eVal);
+  _setEffortDrop?.setOptions(eOpts, eVal);
   renderSessionDisplays();
 }
 
@@ -181,8 +163,7 @@ async function resetBoundSessionId() {
 
 export function initAiConfigUi() {
   const mOpts = toModelOptions(APP.aiConfig?.models);
-  const eOptsDrawer = toEffortOptions(APP.aiConfig?.efforts, true);
-  const eOptsSet = toEffortOptions(APP.aiConfig?.efforts, false);
+  const eOpts = toEffortOptions(APP.aiConfig?.efforts);
   const mVal = String(APP.aiConfig?.model || "");
   const eVal = String(APP.aiConfig?.effort || "");
 
@@ -201,13 +182,6 @@ export function initAiConfigUi() {
     value: mVal,
     onChange: onModelChange,
   });
-  _drawerEffortDrop = mountCustomDropdown(document.getElementById("aiEffortDropHost"), {
-    id: "aiEffortDropBtn",
-    ariaLabel: "选择思考强度",
-    options: eOptsDrawer,
-    value: eVal,
-    onChange: onEffortChange,
-  });
   _setModelDrop = mountCustomDropdown(document.getElementById("setAiModelDropHost"), {
     id: "setAiModelDropBtn",
     ariaLabel: "默认调用模型",
@@ -218,12 +192,22 @@ export function initAiConfigUi() {
   _setEffortDrop = mountCustomDropdown(document.getElementById("setAiEffortDropHost"), {
     id: "setAiEffortDropBtn",
     ariaLabel: "推理思考强度",
-    options: eOptsSet,
+    options: eOpts,
     value: eVal,
     onChange: onEffortChange,
   });
 
-  document.getElementById("btnRefreshAiModels")?.addEventListener("click", () => fetchAiConfig({ refresh: true }));
+  document.querySelectorAll("#aiEffortSeg [data-ai-effort]").forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      onEffortChange(b.dataset.aiEffort || "");
+    };
+  });
+
+  document.getElementById("btnRefreshAiModels")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    fetchAiConfig({ refresh: true });
+  });
   document.getElementById("btnSetRefreshModels")?.addEventListener("click", () => fetchAiConfig({ refresh: true }));
   document.getElementById("btnCopyAgyCid")?.addEventListener("click", copyBoundSessionId);
   document.getElementById("btnSetCopyCid")?.addEventListener("click", copyBoundSessionId);

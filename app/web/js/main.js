@@ -1,10 +1,11 @@
 /* SciFigureStudio v4.0 Bootstrap: Direction A Floating-Dock Studio, Crafted Sub-Windows, Split AI & Same-Type Swap */
 
 import {
-  cancelInAppAi, closeLearningReviewModal, connectLiveEvents, disconnectLiveEvents, dlBlob,
-  doExportFastPng, doExportPublication, isReviewModalOpen, openAiChatWithPrompt,
-  openLearningReviewModal, refreshAiContextPreview, registerCopilotCallbacks,
-  renderAiDrawerMeta, runInAppAi, runQuickLocalFix, setAiBusyUi, toggleAiChatWide, toggleAiDrawer,
+  cancelInAppAi, clearCurrentLocalAiSession, closeLearningReviewModal, connectLiveEvents,
+  createNewLocalAiSession, disconnectLiveEvents, dlBlob, doExportFastPng, doExportPublication,
+  isReviewModalOpen, openAiChatWithPrompt, openLearningReviewModal, refreshAiContextPreview,
+  registerCopilotCallbacks, renderAiDrawerMeta, runInAppAi, runQuickLocalFix, setAiBusyUi,
+  toggleAiChatWide, toggleAiDrawer,
 } from "/js/ai-copilot.js";
 import { applyAiConfigSnapshot, fetchAiConfig, initAiConfigUi } from "/js/ai-config-ui.js";
 import { initAiRefSearch } from "/js/ai-ref-search.js";
@@ -111,6 +112,9 @@ const POPOVERS = [
   { menuId: "connMenu", btnId: "btnConnTool", preferUp: true },
   { menuId: "alignMenu", btnId: "btnAlignMenu", preferUp: false },
   { menuId: "exportMenu", btnId: "btnExportMenu", preferUp: false },
+  { menuId: "aiModelPopover", btnId: "aiModelPopoverBtn", preferUp: true },
+  { menuId: "aiToolsMenu", btnId: "btnAiToolsMenu", preferUp: true },
+  { menuId: "aiMoreMenu", btnId: "btnAiMoreMenu", preferUp: false },
 ];
 
 function closeAllPopovers() {
@@ -310,24 +314,13 @@ registerMobileUiCallbacks({
 });
 
 function initUI() {
-  initMotionScale();
-  initWpsChrome();
-  initQuickDropdowns();
-  renderShapePicker();
-  renderTextboxDropdown();
-  initIconStudio();
-  initTemplateStudio();
-  initMathModal();
-  initChartModal();
-  initColorStudio();
-  initAiConfigUi();
-  initAiRefSearch();
+  initMotionScale(); initWpsChrome(); initQuickDropdowns();
+  renderShapePicker(); renderTextboxDropdown();
+  initIconStudio(); initTemplateStudio(); initMathModal(); initChartModal();
+  initColorStudio(); initAiConfigUi(); initAiRefSearch();
 
   const shapeSearch = document.getElementById("shapeSearchInp");
-  if (shapeSearch) {
-    bindImeGuard(shapeSearch);
-    shapeSearch.addEventListener("input", renderShapePicker);
-  }
+  if (shapeSearch) { bindImeGuard(shapeSearch); shapeSearch.addEventListener("input", renderShapePicker); }
 
   document.getElementById("connPickerGrid").innerHTML = CONNECTOR_STYLES.map((c) => `<button type="button" class="pick-tile ${APP.activeConn === c.id ? "active" : ""}" data-pick-conn="${c.id}">${c.icon}<span>${c.name}</span></button>`).join("");
   document.querySelectorAll("[data-pick-conn]").forEach((b) => b.onclick = () => {
@@ -350,7 +343,7 @@ function initUI() {
 
   document.addEventListener("click", (e) => {
     if (!e.target.isConnected) return;
-    if (!e.target.closest(".pop-wrap") && !e.target.closest(".pop-menu")) closeAllPopovers();
+    if (!e.target.closest(".pop-wrap") && !e.target.closest(".pop-menu") && !e.target.closest(".sfs-drop-menu") && !e.target.closest("#aiModelPopoverBtn") && !e.target.closest("#btnAiToolsMenu")) closeAllPopovers();
     if (!e.target.closest("#ctxMenu")) closeContextMenu();
   });
   document.querySelectorAll("[data-close-pop]").forEach((b) => {
@@ -367,6 +360,11 @@ function initUI() {
   document.getElementById("btnConnTool").onclick = (e) => { e.stopPropagation(); togglePopover("connMenu", "btnConnTool"); };
   document.getElementById("btnAlignMenu").onclick = (e) => { e.stopPropagation(); togglePopover("alignMenu", "btnAlignMenu"); };
   document.getElementById("btnExportMenu").onclick = (e) => { e.stopPropagation(); togglePopover("exportMenu", "btnExportMenu"); };
+  document.getElementById("aiModelPopoverBtn")?.addEventListener("click", (e) => { e.stopPropagation(); togglePopover("aiModelPopover", "aiModelPopoverBtn"); });
+  document.getElementById("btnAiToolsMenu")?.addEventListener("click", (e) => { e.stopPropagation(); togglePopover("aiToolsMenu", "btnAiToolsMenu"); });
+  document.getElementById("btnAiMoreMenu")?.addEventListener("click", (e) => { e.stopPropagation(); togglePopover("aiMoreMenu", "btnAiMoreMenu"); });
+  document.getElementById("btnAiNewSession")?.addEventListener("click", () => { closeAllPopovers(); createNewLocalAiSession(); });
+  document.getElementById("btnAiClearSession")?.addEventListener("click", () => { closeAllPopovers(); clearCurrentLocalAiSession(); });
   document.getElementById("btnDrawCustomTextbox")?.addEventListener("click", () => {
     closeAllPopovers();
     setTool("text");
@@ -377,12 +375,6 @@ function initUI() {
   document.getElementById("btnMathTool").onclick = () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openMathModal(null); };
   document.getElementById("btnChartTool").onclick = () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openChartModal(null); };
   document.getElementById("btnInsSubfig").onclick = () => { closeAllPopovers(); insertAutoSubfigBadge(); };
-  document.getElementById("btnOpenSwapPanel").onclick = () => {
-    closeAllPopovers();
-    APP.sideTab = "swap";
-    renderSidebarAll();
-    showToast("已切到同型互换，点选画布任意元素即可替换");
-  };
 
   document.querySelectorAll("[data-ral]").forEach((b) => b.onclick = () => { closeAllPopovers(); alignDistributeSelected(b.dataset.ral); });
 
@@ -463,10 +455,11 @@ function initUI() {
   });
   document.getElementById("aiContextDetails")?.addEventListener("toggle", (ev) => { if (ev.target.open) refreshAiContextPreview(); });
 
-  document.querySelectorAll("[data-qaction]").forEach((b) => b.onclick = () => runQuickLocalFix(b.dataset.qaction));
+  document.querySelectorAll("[data-qaction]").forEach((b) => b.onclick = () => { closeAllPopovers(); runQuickLocalFix(b.dataset.qaction); });
   document.getElementById("btnRunInAppAi").onclick = () => runInAppAi();
   document.getElementById("btnCancelAi").onclick = () => cancelInAppAi();
   document.getElementById("btnCopyExtAi").onclick = () => {
+    closeAllPopovers();
     const req = aiPromptInp.value.trim() || "请检查并优化当前画布";
     const srv = APP.boot?.serverUrl || "http://127.0.0.1:8788";
     const cmd = `请使用本地实时画布工具连接 ${srv}（当前图 ${APP.figId}，选中元素 ${JSON.stringify(APP.selectedIds)}），先 inspect 再调用基本工具完成：${req}`;
