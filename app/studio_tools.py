@@ -56,6 +56,7 @@ def main() -> int:
 
     p_ins = sub.add_parser("inspect", help="Inspect scene graph, exact bboxes, AI tasks, and collision diagnostics")
     p_ins.add_argument("--fig", default="", help="Figure ID (defaults to active figure)")
+    p_ins.add_argument("--ids", default="", help="Comma-separated element IDs to inspect full editable properties (strips heavy base64/chartSvg)")
     p_ins.add_argument("--full", action="store_true", help="Output verbose indented JSON instead of compact element table")
 
     p_app = sub.add_parser("apply", help="Apply a batch of JSON canvas ops atomically (creates 1 Undo checkpoint)")
@@ -211,17 +212,61 @@ def main() -> int:
         if args.full or "error" in res:
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0 if "error" not in res else 1
+        boot = _http_json(f"{srv}/api/bootstrap")
+        added_map = {
+            str(it.get("id") or ""): it
+            for it in (((boot.get("scenes") or {}).get(fig_id) or {}).get("addedItems") or [])
+            if isinstance(it, dict)
+        }
+        if args.ids:
+            want = [x.strip() for x in args.ids.replace(" ", ",").split(",") if x.strip()]
+            items_out = []
+            for wid in want:
+                it = added_map.get(wid)
+                if not it:
+                    continue
+                cleaned = {}
+                for k, v in it.items():
+                    if k in ("dataUri", "chartSvg", "mathSvg", "svg"):
+                        continue
+                    if k == "svgMarkup" and isinstance(v, str) and len(v) > 3200:
+                        cleaned[k] = v[:3200] + "...(truncated)"
+                    else:
+                        cleaned[k] = v
+                items_out.append(cleaned)
+            print(json.dumps({"ok": True, "figId": fig_id, "count": len(items_out), "items": items_out}, ensure_ascii=False, indent=2))
+            return 0
         els = res.get("elements") or []
+        rows = []
+        for e in els:
+            eid = str(e.get("id") or "")
+            kind = str(e.get("addType") or e.get("kind") or "")
+            lbl = (e.get("label") or e.get("text") or "")[:24].replace("\n", " ")
+            bb = e.get("bbox") or {}
+            extra = ""
+            it = added_map.get(eid) or {}
+            if kind == "text":
+                extra = f"|fs={it.get('fontSize','')} fw={it.get('fontWeight','')} ff={it.get('fontFamily','')} col={it.get('colorHex','')} rot={it.get('rotate',0)}"
+            elif kind == "connector":
+                extra = f"|st={it.get('connStyle',it.get('style',''))} sw={it.get('strokeWidth','')} col={it.get('strokeHex',it.get('colorHex',''))} dash={it.get('dash','none')}"
+            elif kind == "chart":
+                extra = f"|ct={it.get('chartType','')} bl={it.get('borderless',False)}"
+            elif kind == "shape":
+                extra = f"|sh={it.get('shape','')} fill={it.get('fillHex','')} st={it.get('strokeHex','')} sw={it.get('strokeWidth','')} dash={it.get('dash','none')}"
+            elif kind == "image":
+                extra = f"|op={it.get('opacity',1)} clip={it.get('clipShape','none')} soft={it.get('softEdge',False)}"
+            elif kind == "raw_svg":
+                extra = f"|col={it.get('colorHex','')} op={it.get('fillOpacity',1)}"
+            elif kind == "formula":
+                extra = f"|fs={it.get('fontSize','')} tex={str(it.get('latex',''))[:28]}"
+            rows.append(
+                f"{eid}|{kind}|{lbl}|xywh=({round(bb.get('x', 0))},{round(bb.get('y', 0))},{round(bb.get('w', 0))},{round(bb.get('h', 0))}){extra}"
+            )
         summary = {
             "ok": res.get("ok"), "figId": res.get("figId"), "figName": res.get("figName"),
             "size": f"{res.get('width')}x{res.get('height')}", "elementCount": len(els),
             "diagnostics": res.get("diagnostics") or [],
-            "elements": [
-                f"{e.get('id')}|{e.get('addType') or e.get('kind')}|{(e.get('label') or e.get('text') or '')[:26].replace(chr(10), ' ')}|"
-                f"xywh=({round((e.get('bbox') or {}).get('x', 0))},{round((e.get('bbox') or {}).get('y', 0))},"
-                f"{round((e.get('bbox') or {}).get('w', 0))},{round((e.get('bbox') or {}).get('h', 0))})"
-                for e in els
-            ],
+            "elements": rows,
         }
         print(json.dumps(summary, ensure_ascii=False, indent=1))
         return 0
