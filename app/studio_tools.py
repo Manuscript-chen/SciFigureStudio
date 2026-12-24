@@ -131,8 +131,13 @@ def main() -> int:
     p_rn.add_argument("--compare-out", default="", help="Optional output path for comparison PNG")
     p_rn.add_argument("--scale", type=float, default=2.0)
 
-    p_sr = sub.add_parser("search", help="Run SciFigureStudio built-in AI academic reference figure search")
-    p_sr.add_argument("--query", required=True)
+    p_sr = sub.add_parser("search", help="Run SciFigureStudio built-in search (paper OA figures, open visual assets/icons, or real map basemaps)")
+    p_sr.add_argument("--mode", default="paper", choices=["paper", "asset", "map_tile"])
+    p_sr.add_argument("--query", default="")
+    p_sr.add_argument("--kind", default="all", choices=["all", "icon", "photo", "svg"])
+    p_sr.add_argument("--bbox", default="", help="lon_min,lat_min,lon_max,lat_max for map_tile mode")
+    p_sr.add_argument("--style", default="positron_nolabels", help="Basemap style for map_tile mode")
+    p_sr.add_argument("--zoom", type=int, default=None)
     p_sr.add_argument("--journal", default="")
     p_sr.add_argument("--fig-type", default="")
     p_sr.add_argument("--max-results", type=int, default=6)
@@ -159,10 +164,15 @@ def main() -> int:
     srv = args.server.rstrip("/")
 
     if args.cmd == "search":
-        res = _http_json(f"{srv}/api/ai/search", {
-            "query": args.query, "journal": args.journal, "figType": args.fig_type,
+        payload_s: Dict[str, Any] = {
+            "mode": args.mode, "query": args.query, "kind": args.kind,
+            "bbox": args.bbox, "style": args.style,
+            "journal": args.journal, "figType": args.fig_type,
             "maxResults": args.max_results, "download": not args.no_download, "useAiExpand": not args.no_ai_expand,
-        }, timeout=120)
+        }
+        if args.zoom is not None:
+            payload_s["zoom"] = args.zoom
+        res = _http_json(f"{srv}/api/ai/search", payload_s, timeout=120)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 

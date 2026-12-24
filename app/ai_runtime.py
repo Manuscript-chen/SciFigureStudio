@@ -193,6 +193,33 @@ def handle_render_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str,
 
 
 def handle_search_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    mode = str(body.get("mode") or "paper").strip().lower()
+    if mode == "asset":
+        from asset_search import search_visual_assets
+        query = str(body.get("query") or "").strip()
+        if not query:
+            return 400, {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Missing asset search query."}
+        res = search_visual_assets(
+            rt.store.project_dir, query,
+            kind=str(body.get("kind") or "all"),
+            max_results=max(1, min(12, int(body.get("maxResults") or 6))),
+            download=bool(body.get("download", True)),
+        )
+        return (200 if res.get("ok") else 500), res
+    if mode == "map_tile":
+        from asset_search import fetch_basemap_tile
+        bbox = body.get("bbox")
+        if isinstance(bbox, str):
+            try:
+                bbox = [float(x.strip()) for x in bbox.split(",") if x.strip()]
+            except ValueError:
+                return 400, {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Invalid bbox string."}
+        res = fetch_basemap_tile(
+            rt.store.project_dir, bbox,
+            style=str(body.get("style") or "positron_nolabels"),
+            zoom=int(body["zoom"]) if body.get("zoom") is not None else None,
+        )
+        return (200 if res.get("ok") else 500), res
     query = str(body.get("query") or "").strip()
     if not query:
         return 400, {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Missing search query."}

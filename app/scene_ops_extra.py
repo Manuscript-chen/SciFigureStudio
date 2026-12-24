@@ -169,7 +169,7 @@ def exec_extra_op(
         alias_map = {
             "x": "x", "y": "y", "w": "w", "h": "h", "x1": "x", "y1": "y", "x2": "x2", "y2": "y2",
             "text": "text", "label": "label", "font_family": "fontFamily", "font_size": "fontSize",
-            "bold": "bold", "italic": "italic", "underline": "underline", "align": "textAlign",
+            "bold": "bold", "font_weight": "fontWeight", "italic": "italic", "underline": "underline", "align": "textAlign",
             "color": "colorHex", "fill": "fillHex", "fill_hex2": "fillHex2", "fill_mode": "fillMode",
             "grad_angle": "gradAngle", "fill_opacity": "fillOpacity", "stroke": "strokeHex",
             "stroke_mode": "strokeMode", "stroke_width": "strokeWidth", "width": "strokeWidth",
@@ -180,6 +180,7 @@ def exec_extra_op(
             "curve_offset": "curveOffset", "mid_ratio": "midRatio",
             "start_marker": "startMarker", "end_marker": "endMarker", "scale": "scale",
             "svg_markup": "svgMarkup", "raw_viewbox": "rawViewBox", "card_border": "cardBorder",
+            "clip_shape": "clipShape", "fit": "fit", "soft_edge": "softEdge", "frame_border": "frameBorder",
         }
         updated = []
         for k, dst in alias_map.items():
@@ -195,9 +196,23 @@ def exec_extra_op(
         return {"ok": True, "id": tid, "updated": updated}
 
     if act == "add_raw_svg":
-        ok_s, clean_s = _sanitize_raw_svg(str(op.get("svg_markup") or op.get("svgMarkup") or ""))
+        raw_markup = str(op.get("svg_markup") or op.get("svgMarkup") or "")
+        raw_vb = str(op.get("raw_viewbox") or op.get("rawViewBox") or "")
+        svg_file = str(op.get("svg_file") or op.get("svgFile") or "").strip()
+        if svg_file and not raw_markup:
+            ok_sf, code_sf, sfp = validate_safe_path(svg_file, must_exist=True, expect_dir=False, allow_extensions={".svg"})
+            if not ok_sf or sfp is None:
+                return {"ok": False, "code": code_sf, "error": f"Invalid svg_file: {svg_file}"}
+            raw_markup = sfp.read_text(encoding="utf-8", errors="replace")
+            if not raw_vb:
+                vbm = re.search(r'viewBox="([^"]+)"', raw_markup)
+                if vbm:
+                    raw_vb = vbm.group(1)
+        ok_s, clean_s = _sanitize_raw_svg(raw_markup)
         if not ok_s:
             return {"ok": False, "code": "ERR_INVALID_OP", "error": clean_s}
+        if op.get("color"):
+            clean_s = clean_s.replace("currentColor", str(op["color"]))
         nid = str(op.get("id") or f"add_vec_{uuid.uuid4().hex[:7]}")
         x, y = round(float(op.get("x", 120)), 1), round(float(op.get("y", 120)), 1)
         w, h = round(max(8.0, float(op.get("w", 100))), 1), round(max(8.0, float(op.get("h", 80))), 1)
@@ -205,9 +220,9 @@ def exec_extra_op(
         clean_s = clean_s.replace("__P__", uid_pref)
         item: Dict[str, Any] = {
             "id": nid, "isAdded": True, "addType": "raw_svg", "kind": str(op.get("kind") or "module"),
-            "label": str(op.get("label") or "矢量图元")[:28],
+            "label": str(op.get("label") or (pathlib.Path(svg_file).stem if svg_file else "矢量图元"))[:28],
             "x": x, "y": y, "origX": x, "origY": y, "w": w, "h": h,
-            "rawViewBox": str(op.get("raw_viewbox") or op.get("rawViewBox") or ""),
+            "rawViewBox": raw_vb,
             "svgMarkup": clean_s,
             "scale": float(op.get("scale", 1.0)),
             "opacity": op.get("opacity"),
@@ -340,14 +355,24 @@ def exec_extra_op(
             mime = "image/svg+xml" if ext == ".svg" else ("image/jpeg" if ext in (".jpg", ".jpeg") else ("image/webp" if ext == ".webp" else "image/png"))
         uri = f"data:{mime};base64," + base64.b64encode(raw_bytes).decode("ascii")
         nid = f"add_img_{uuid.uuid4().hex[:7]}"
+        clip_shape = str(op.get("clip_shape") or op.get("clipShape") or ("roundrect" if float(op.get("clip_rx", op.get("rx", 0))) > 0 else "none")).lower()
         item = {
             "id": nid, "isAdded": True, "addType": "image", "kind": "asset3d",
             "label": str(op.get("label") or ap.stem)[:28],
+            "sourcePath": str(ap),
             "dataUri": uri,
             "x": round(float(op.get("x", 120)), 1), "y": round(float(op.get("y", 100)), 1),
             "w": round(max(24.0, float(op.get("w", 220))), 1), "h": round(max(24.0, float(op.get("h", 160))), 1),
-            "clipRx": float(op.get("clip_rx", 0)),
-            "shadow": bool(op.get("shadow", False)),
+            "rx": float(op.get("rx", op.get("clip_rx", 0))),
+            "clipRx": float(op.get("rx", op.get("clip_rx", 0))),
+            "clipShape": clip_shape,
+            "fit": str(op.get("fit") or "cover").lower(),
+            "softEdge": bool(op.get("soft_edge", False)),
+            "opacity": op.get("opacity"),
+            "frameBorder": bool(op.get("frame_border", False)),
+            "strokeHex": str(op.get("stroke") or "#cbd2dc"),
+            "strokeWidth": float(op.get("stroke_width", 1.0)),
+            "groundedShadow": bool(op.get("shadow", False)),
             "zOffset": int(op.get("z_offset", 15)), "locked": False,
         }
         sc.setdefault("addedItems", []).append(item)

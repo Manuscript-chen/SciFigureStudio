@@ -487,7 +487,7 @@ class SceneStore:
                 "text": str(op.get("text", "新文本框")),
                 "fontFamily": str(op.get("font_family", "Noto Sans SC")),
                 "fontSize": float(op.get("font_size", 12.5)),
-                "bold": bool(op.get("bold", False)),
+                "bold": bool(op.get("bold", False)), "fontWeight": op.get("font_weight"),
                 "italic": bool(op.get("italic", False)),
                 "underline": bool(op.get("underline", False)),
                 "textAlign": str(op.get("align", "middle")),

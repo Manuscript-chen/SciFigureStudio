@@ -1,0 +1,331 @@
+"""Fast open-licensed visual asset, vector icon & geospatial basemap search for SciFigureStudio.
+
+Provides two domain-agnostic built-in search modes invoked via /api/ai/search and studio_tools.py:
+1. `search_visual_assets`: Searches Iconify (200k+ open-source MIT/CC0/Apache crisp SVG icons)
+   and Wikimedia Commons (CC/PD photos, scientific illustrations, SVG maps & silhouettes).
+2. `fetch_basemap_tile`: Fetches and stitches real open-access geospatial basemap tiles
+   (CartoDB Positron / Voyager / Dark Matter, ESRI Ocean Bathymetry, OpenStreetMap) cropped
+   strictly to the requested (lon_min, lat_min, lon_max, lat_max) bounding box.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import math
+import pathlib
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Dict, List, Optional, Tuple
+
+LOGGER = logging.getLogger("scifigure.asset_search")
+USER_AGENT = "SciFigureStudio/4.2 (Academic Open-Access Asset Search; mailto:research@scifigurestudio.local)"
+
+TILE_PROVIDERS: Dict[str, Dict[str, str]] = {
+    "positron_nolabels": {
+        "url": "https://a.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png",
+        "attr": "CartoDB Positron (OSM)",
+    },
+    "positron": {
+        "url": "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+        "attr": "CartoDB Positron (OSM)",
+    },
+    "voyager_nolabels": {
+        "url": "https://a.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}.png",
+        "attr": "CartoDB Voyager (OSM)",
+    },
+    "dark_nolabels": {
+        "url": "https://a.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
+        "attr": "CartoDB Dark Matter (OSM)",
+    },
+    "ocean_bathymetry": {
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}",
+        "attr": "ESRI World Ocean Base (GEBCO/NOAA)",
+    },
+    "world_physical": {
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}",
+        "attr": "ESRI World Physical Map (US NPS)",
+    },
+    "osm": {
+        "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "attr": "OpenStreetMap Contributors",
+    },
+}
+
+
+def _http_get(url: str, timeout: int = 10) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _http_get_json(url: str, timeout: int = 10) -> Dict[str, Any]:
+    return json.loads(_http_get(url, timeout=timeout).decode("utf-8", errors="replace"))
+
+
+def _safe_stem(name: str, prefix: str = "asset") -> str:
+    s = re.sub(r"[^a-zA-Z0-9_\-]", "_", name).strip("_")[:48]
+    h = hashlib.sha1(name.encode("utf-8", errors="ignore")).hexdigest()[:6]
+    return f"{prefix}_{s}_{h}" if s else f"{prefix}_{h}"
+
+
+def _search_iconify(cache_dir: pathlib.Path, query: str, max_results: int = 6, download: bool = True) -> List[Dict[str, Any]]:
+    q_enc = urllib.parse.quote(query)
+    url = f"https://api.iconify.design/search?query={q_enc}&limit={min(max_results * 2, 16)}"
+    try:
+        data = _http_get_json(url, timeout=10)
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        LOGGER.warning("Iconify search failed (%s): %s", query, exc)
+        return []
+    icons = data.get("icons") or []
+    collections = data.get("collections") or {}
+    out: List[Dict[str, Any]] = []
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    for icon_id in icons[:max_results]:
+        if ":" not in icon_id:
+            continue
+        pref, name = icon_id.split(":", 1)
+        svg_url = f"https://api.iconify.design/{pref}/{name}.svg"
+        col_meta = collections.get(pref) or {}
+        lic = (col_meta.get("license") or {}).get("spdx") or (col_meta.get("license") or {}).get("title") or "Open Source"
+        local_path = ""
+        if download:
+            try:
+                svg_bytes = _http_get(svg_url, timeout=8)
+                if b"<svg" in svg_bytes[:256]:
+                    target = cache_dir / f"{_safe_stem(icon_id, 'ico')}.svg"
+                    target.write_bytes(svg_bytes)
+                    local_path = str(target)
+            except (urllib.error.URLError, OSError) as exc:
+                LOGGER.debug("Iconify download skipped (%s): %s", svg_url, exc)
+        out.append({
+            "source": "Iconify Open SVG",
+            "kind": "icon",
+            "id": icon_id,
+            "title": icon_id,
+            "collection": col_meta.get("name", pref),
+            "license": lic,
+            "imageUrl": svg_url,
+            "localPath": local_path,
+        })
+    return out
+
+
+def _search_commons_assets(
+    cache_dir: pathlib.Path,
+    query: str,
+    kind: str = "all",
+    max_results: int = 6,
+    download: bool = True,
+) -> List[Dict[str, Any]]:
+    extra = " filetype:svg" if kind == "svg" else (" filetype:bitmap" if kind == "photo" else "")
+    q_enc = urllib.parse.quote(f"{query}{extra}".strip())
+    url = (
+        f"https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6"
+        f"&gsrsearch={q_enc}&gsrlimit={min(max_results * 2, 12)}"
+        f"&prop=imageinfo&iiprop=url|extmetadata|size|mime&iiurlwidth=1200&format=json"
+    )
+    try:
+        data = _http_get_json(url, timeout=12)
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        LOGGER.warning("Wikimedia Commons asset search failed (%s): %s", query, exc)
+        return []
+    pages = (data.get("query") or {}).get("pages") or {}
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    out: List[Dict[str, Any]] = []
+    for p in sorted(pages.values(), key=lambda x: int(x.get("index", 999))):
+        ii = (p.get("imageinfo") or [{}])[0]
+        mime = str(ii.get("mime") or "")
+        is_svg = "svg" in mime.lower()
+        if kind == "svg" and not is_svg:
+            continue
+        if kind == "photo" and is_svg:
+            continue
+        dl_url = ii.get("url") if is_svg else (ii.get("thumburl") or ii.get("url") or "")
+        if not dl_url:
+            continue
+        meta = ii.get("extmetadata") or {}
+        title = str(p.get("title") or "").replace("File:", "")
+        lic = (meta.get("LicenseShortName") or {}).get("value", "CC/PD")
+        desc = re.sub(r"<[^>]+>", "", (meta.get("ImageDescription") or {}).get("value", ""))[:200]
+        local_path = ""
+        if download:
+            try:
+                raw = _http_get(dl_url, timeout=10)
+                if len(raw) >= 256:
+                    if is_svg and b"<svg" in raw[:512]:
+                        ext = ".svg"
+                    elif raw[:3] == b"\xff\xd8\xff":
+                        ext = ".jpg"
+                    elif raw[:8] == b"\x89PNG\r\n\x1a\n":
+                        ext = ".png"
+                    elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+                        ext = ".webp"
+                    else:
+                        ext = ""
+                    if ext:
+                        target = cache_dir / f"{_safe_stem(title, 'wc')}{ext}"
+                        target.write_bytes(raw)
+                        local_path = str(target)
+            except (urllib.error.URLError, OSError) as exc:
+                LOGGER.debug("Commons download skipped (%s): %s", dl_url, exc)
+        out.append({
+            "source": "Wikimedia Commons",
+            "kind": "svg" if is_svg else "photo",
+            "title": title,
+            "license": lic,
+            "caption": desc,
+            "width": ii.get("width", 0),
+            "height": ii.get("height", 0),
+            "imageUrl": dl_url,
+            "pageUrl": ii.get("descriptionurl", ""),
+            "localPath": local_path,
+        })
+        if len(out) >= max_results:
+            break
+    return out
+
+
+def search_visual_assets(
+    project_dir: pathlib.Path,
+    query: str,
+    *,
+    kind: str = "all",
+    max_results: int = 6,
+    download: bool = True,
+) -> Dict[str, Any]:
+    """Search open-licensed icons (Iconify) and photos/illustrations/SVG maps (Wikimedia Commons)."""
+    q = str(query or "").strip()
+    if not q:
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Asset search query cannot be empty."}
+    k = str(kind or "all").strip().lower()
+    cache_dir = project_dir / "drafts" / "ai_search_cache"
+    results: List[Dict[str, Any]] = []
+    if k == "icon":
+        results.extend(_search_iconify(cache_dir, q, max_results=max_results, download=download))
+    elif k in ("photo", "svg"):
+        results.extend(_search_commons_assets(cache_dir, q, kind=k, max_results=max_results, download=download))
+    else:
+        half = max(2, max_results // 2)
+        results.extend(_search_iconify(cache_dir, q, max_results=half, download=download))
+        results.extend(_search_commons_assets(cache_dir, q, kind="all", max_results=max_results - len(results), download=download))
+    return {
+        "ok": True,
+        "mode": "asset",
+        "kind": k,
+        "query": q,
+        "count": len(results),
+        "results": results,
+    }
+
+
+def _lonlat_to_tile_f(lon: float, lat: float, zoom: int) -> Tuple[float, float]:
+    lat_c = max(-85.0511, min(85.0511, lat))
+    lat_r = math.radians(lat_c)
+    n = 2.0 ** zoom
+    xt = (lon + 180.0) / 360.0 * n
+    yt = (1.0 - math.log(math.tan(lat_r) + 1.0 / math.cos(lat_r)) / math.pi) / 2.0 * n
+    return xt, yt
+
+
+def fetch_basemap_tile(
+    project_dir: pathlib.Path,
+    bbox: List[float],
+    *,
+    style: str = "positron_nolabels",
+    zoom: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Fetch & stitch real open-access raster map tiles cropped strictly to [lon0, lat0, lon1, lat1]."""
+    from PIL import Image
+
+    if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "bbox must be [lon_min, lat_min, lon_max, lat_max]"}
+    lon0, lat0, lon1, lat1 = [float(v) for v in bbox]
+    if lon1 <= lon0 or lat1 <= lat0:
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Invalid bbox ordering"}
+
+    st_key = str(style or "positron_nolabels").strip().lower()
+    prov = TILE_PROVIDERS.get(st_key) or TILE_PROVIDERS["positron_nolabels"]
+
+    # Choose optimal zoom keeping tile count <= 16 while maximizing crisp detail
+    if zoom is None:
+        chosen_z = 6
+        for z in range(15, 2, -1):
+            x0f, y1f = _lonlat_to_tile_f(lon0, lat1, z)
+            x1f, y0f = _lonlat_to_tile_f(lon1, lat0, z)
+            nx = int(math.floor(x1f)) - int(math.floor(x0f)) + 1
+            ny = int(math.floor(y0f)) - int(math.floor(y1f)) + 1
+            if nx * ny <= 16 and nx >= 2 and ny >= 2:
+                chosen_z = z
+                break
+            if nx * ny <= 16:
+                chosen_z = z
+                break
+        z = chosen_z
+    else:
+        z = max(2, min(16, int(zoom)))
+
+    x0f, y_top_f = _lonlat_to_tile_f(lon0, lat1, z)
+    x1f, y_bot_f = _lonlat_to_tile_f(lon1, lat0, z)
+    tx0, tx1 = int(math.floor(x0f)), int(math.floor(x1f))
+    ty0, ty1 = int(math.floor(y_top_f)), int(math.floor(y_bot_f))
+    if (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 25:
+        z = max(2, z - 1)
+        x0f, y_top_f = _lonlat_to_tile_f(lon0, lat1, z)
+        x1f, y_bot_f = _lonlat_to_tile_f(lon1, lat0, z)
+        tx0, tx1 = int(math.floor(x0f)), int(math.floor(x1f))
+        ty0, ty1 = int(math.floor(y_top_f)), int(math.floor(y_bot_f))
+
+    n_max = 2 ** z
+    coords = [(tx, ty) for tx in range(tx0, tx1 + 1) for ty in range(ty0, ty1 + 1)]
+    tile_imgs: Dict[Tuple[int, int], Any] = {}
+
+    def _get_one(tx: int, ty: int) -> Tuple[Tuple[int, int], Any]:
+        u = prov["url"].format(z=z, x=tx % n_max, y=max(0, min(n_max - 1, ty)))
+        raw = _http_get(u, timeout=10)
+        return (tx, ty), Image.open(io.BytesIO(raw)).convert("RGBA")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs = [pool.submit(_get_one, tx, ty) for tx, ty in coords]
+        for fut in as_completed(futs):
+            try:
+                k_xy, im = fut.result()
+                tile_imgs[k_xy] = im
+            except Exception as exc:
+                LOGGER.warning("Basemap tile fetch failed: %s", exc)
+
+    if not tile_imgs:
+        return {"ok": False, "code": "ERR_NETWORK", "error": f"Failed to download basemap tiles for style={st_key}"}
+
+    tw, th = 256, 256
+    canvas = Image.new("RGBA", ((tx1 - tx0 + 1) * tw, (ty1 - ty0 + 1) * th), (240, 244, 248, 255))
+    for (tx, ty), im in tile_imgs.items():
+        canvas.paste(im.resize((tw, th)), ((tx - tx0) * tw, (ty - ty0) * th))
+
+    px0 = int(round((x0f - tx0) * tw))
+    py0 = int(round((y_top_f - ty0) * th))
+    px1 = int(round((x1f - tx0) * tw))
+    py1 = int(round((y_bot_f - ty0) * th))
+    cropped = canvas.crop((max(0, px0), max(0, py0), min(canvas.width, max(px0 + 4, px1)), min(canvas.height, max(py0 + 4, py1))))
+
+    cache_dir = project_dir / "drafts" / "ai_search_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    sig = hashlib.sha1(f"{st_key}|{z}|{lon0:.4f},{lat0:.4f},{lon1:.4f},{lat1:.4f}".encode()).hexdigest()[:8]
+    out_path = cache_dir / f"basemap_{st_key}_z{z}_{sig}.png"
+    cropped.save(out_path, format="PNG")
+    return {
+        "ok": True,
+        "mode": "map_tile",
+        "style": st_key,
+        "zoom": z,
+        "bbox": [lon0, lat0, lon1, lat1],
+        "width": cropped.width,
+        "height": cropped.height,
+        "tilesFetched": len(tile_imgs),
+        "attribution": prov["attr"],
+        "localPath": str(out_path),
+    }

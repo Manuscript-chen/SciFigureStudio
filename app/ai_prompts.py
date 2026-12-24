@@ -10,22 +10,26 @@ from __future__ import annotations
 import pathlib
 from typing import Any, Dict, List
 
-PROMPT_VERSION = "v1.3"
+PROMPT_VERSION = "v1.5"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
    - 保持逻辑宽度在 760~1200 px（宽高比严格等于目标参考图 w/h）。
 2. 基础形状与区域框：`{"op":"add_shape","shape":"roundrect|rect|dashed_frame|pill|circle|ellipse|diamond|hexagon|cylinder|parallelogram|slab25d|gossamer_diamond|fade_slab_25d|airspace_strata|brace_left|brace_right|header_card|chevron|...","x":...,"y":...,"w":...,"h":...,"fill":"#hex","fill_opacity":0.9,"fill_mode":"solid|gradient|none","fill_hex2":"#hex","grad_angle":90,"stroke":"#hex","stroke_mode":"solid|none","stroke_width":1.4,"dash":"none|6,4","rx":6,"z_offset":0}`
-3. 文本与标题：`{"op":"add_text","text":"单行或多行\\n文本","x":...,"y":...,"w":...,"h":...,"font_family":"Times New Roman|Arial|Georgia|Noto Sans SC|STSong|STZhongsong","font_size":13,"bold":false,"italic":false,"align":"middle|start|end","color":"#1e293b","white_halo":false,"box_fill":"","box_stroke":"","border_width":1.0,"border_dash":"none","rx":4,"rotate":0,"line_height":1.28,"z_offset":30}`
-4. 原生矢量公式：`{"op":"add_formula","latex":"\\\\varphi_i = \\\\omega_1 x_i + \\\\omega_2 y_i","x":...,"y":...,"color":"#111827","font_size":14,"white_bg":false,"z_offset":32}`
+3. 文本与标题：`{"op":"add_text","text":"单行或多行\\n文本","x":...,"y":...,"w":...,"h":...,"font_family":"Times New Roman|Arial|Georgia|Cooper Black|Arial Black|Noto Sans SC|STSong|STZhongsong","font_size":13,"bold":false,"font_weight":700,"italic":false,"align":"middle|start|end","color":"#1e293b","white_halo":false,"box_fill":"","box_stroke":"","border_width":1.0,"border_dash":"none","rx":4,"rotate":0,"line_height":1.28,"z_offset":30}`
+4. 原生矢量公式：`{"op":"add_formula","latex":"y = \\\\beta_0 + \\\\beta_1 x + \\\\varepsilon","x":...,"y":...,"color":"#111827","font_size":14,"white_bg":false,"z_offset":32}`
 5. 连线与多拐点箭头：`{"op":"add_connector","x1":...,"y1":...,"x2":...,"y2":...,"style":"straight|elbow|curved|curved_block|block_arrow|solid_block_arrow|double_chevron","waypoints":[[x0,y0],[x1,y1],...],"corner_radius":6,"curve_offset":28,"color":"#334155","width":1.3,"dash":"none|5,3","start_marker":"none|arrow|dot|open_arrow|stealth|diamond|tbar","end_marker":"arrow|stealth|open_arrow|dot|none","z_offset":18}`
    - 细学术连线用 `width: 1.0~1.4`（箭尖自动按线宽比例缩小更精致）；宽带弧形箭用 `style:"curved_block"` 配 `width: 6~10`；实心粗过渡箭用 `style:"solid_block_arrow"`。
 6. 可编程声明式科研数据图（可双击编辑参数与 CSV）：`{"op":"add_chart","chart_type":"...","x":...,"y":...,"w":...,"h":...,"title":"...","xlabel":"...","ylabel":"...","palette":"npg|ieee|science|viridis|okabe_ito|...","custom_colors":["#hex1","#hex2"],"csv_data":"col1,col2\\n...","borderless":false,"card_border":false,"transparent":false,"font_family":"Times New Roman|Arial|Noto Sans SC","font_size":10,"style_spec":{...},"z_offset":12}`
-   - 内置专业图表类型含：`bar3d`（三维分组柱图）、`area3d_stacked`（三维挤出堆叠面积）、`dual_axis_line`（双 Y 轴多系列折线/阶梯图）、`line_gradient`（线性梯度填充折线+数值标签）、`bar_split`（阈值虚线分隔排名柱状图）、`area_layered`（前后叠层面积对比+标注箭头）、`grid_map`（城市/空间网格热力+路网底图+线路折线+单元格数值）、`field_panel`（地形 DEM/洋流流线/风场/波浪场+岸线+研究区框）、`step_timeseries`（高密脉冲/阶梯时序曲线）、`multi_series_custom`（通用组合线/散点/柱/阴影/参考线/标注），以及 `scatter|bar_err|line_band|box_jitter|violin|heatmap|radar|roc|hist_kde|waveform|pie|hbar|area|bubble|waterfall|funnel|sankey_flow|chord_ring` 等 130 种纯离线矢量图。
+   - 内置专业图表类型含：`bar3d`（三维分组柱图）、`area3d_stacked`（三维挤出堆叠面积）、`surface3d_custom`（三维连续曲面+色条+视角 `elev`/`azim`+CSV网格或高斯/波浪基函数）、`contour_annotated`（二维等值线/填色等高线+在线 `clabel`+色条+叠加折线/标记/框）、`scatter_field_2d`（高密彩色二维点阵场+色条+CSV点或同心环/网格/簇点阵+圆/线叠加）、`dual_axis_line`（双 Y 轴多系列折线/阶梯图）、`line_gradient`（线性梯度填充折线+数值标签）、`bar_split`（阈值虚线分隔排名柱状图）、`area_layered`（前后叠层面积对比+标注箭头）、`grid_map`（空间/矩阵热力图+支持 `NaN` 留白与 `colorbar`+路网底图+线路折线+单元格数值）、`field_panel`（地形/标量场 `dem` 支持 2D `csvData` 或 `features` 参数、`streamlines` 流线场、`wind_field` 风场、`wave_field` 波浪场+岸线+研究区框）、`step_timeseries`（高密脉冲/阶梯时序曲线）、`multi_series_custom`（通用组合线/散点/柱/阴影/参考线/标注），以及 `scatter|bar_err|line_band|box_jitter|violin|heatmap|radar|roc|hist_kde|waveform|pie|hbar|area|bubble|waterfall|funnel|sankey_flow|chord_ring` 等 130+ 种纯离线矢量图。
 7. 内置矢量标本与图标（365 项全库）：`{"op":"add_specimen","query":"英文或中文关键词或ID（覆盖98专业标本+40 Bioicons+211 Lucide+16 CC0实拍）","x":...,"y":...,"w":...,"h":...,"color":"","z_offset":20}`
-8. 自定义可编辑矢量微插画/徽章/花括号/手绘轮廓：`{"op":"add_raw_svg","label":"名称","raw_viewbox":"0 0 100 100","svg_markup":"<path .../>","x":...,"y":...,"w":...,"h":...,"z_offset":20}`
-   - 严禁在 `add_raw_svg` 内嵌 `<image>` 粘贴参考原图；画徽章、奖牌、人物剪影、地球/生态图标等小插画时务必精致刻画完整轮廓、多色层次与细节比例，禁止用两三个粗糙几何圆/三角敷衍。
-9. 局部微调：`update_item`（按 `id` 更新任意属性）、`move`、`resize`、`edit_text`、`restyle`、`align_distribute`、`z_order`、`delete`、`clear_added`。"""
+8. 软件内置公开素材/开源图标/真实地理底图检索（必须通过 `studio_tools.py search` 获取，下载后自带许可与缓存路径）：
+   - 开源矢量图标与开放实景插画/地图检索：`python "<tools_py>" --server <url> search --mode asset --kind icon|photo|svg|all --query "英文关键词" --max-results 6`（实时检索 Iconify 20万+ 开源精细矢量图标与 Wikimedia Commons CC/PD 高清实景图/地图 SVG）
+   - 真实地理底图瓦片获取：`python "<tools_py>" --server <url> search --mode map_tile --bbox lon0,lat0,lon1,lat1 --style positron_nolabels|voyager_nolabels|dark_nolabels|ocean_bathymetry|osm`（按精确经纬度自动拼接裁剪真实城市路网/海洋地形底图 PNG，可直接传入 `grid_map`/`field_panel` 的 `style_spec.basemapPath`！）
+   - 公开素材合成入画布：`{"op":"add_image","path":"<search返回的ai_search_cache本地路径>","x":...,"y":...,"w":...,"h":...,"clip_shape":"none|circle|ellipse|roundrect","rx":8,"fit":"cover|contain","soft_edge":false,"opacity":1.0,"frame_border":false,"z_offset":10}`（严禁传入参考原图路径，系统 SHA-256 强制拦截）
+9. 自定义可编辑矢量微插画/导入开源图标 SVG：`{"op":"add_raw_svg","label":"名称","svg_file":"<可选：search返回的.svg路径>","raw_viewbox":"0 0 100 100","svg_markup":"<path .../>","color":"#hex","x":...,"y":...,"w":...,"h":...,"z_offset":20}`
+   - 严禁在 `add_raw_svg` 内嵌 `<image>` 粘贴参考原图；当需要专业学科图标、精致地理轮廓或徽章时，优先用 `add_specimen` 或 `search --mode asset --kind icon|svg` + `svg_file` 导入精细开源矢量，严禁用粗糙简笔几何图形敷衍！
+10. 局部微调：`update_item`（按 `id` 更新任意属性）、`move`、`resize`、`edit_text`、`restyle`、`align_distribute`、`z_order`、`delete`、`clear_added`。"""
 
 
 def build_canvas_ai_prompt(
@@ -68,6 +72,7 @@ def build_canvas_ai_prompt(
             "  逐项拆解并量化：① 原始宽高比与外边距；② 底色与分区骨架（列数、行高比例、虚线/实线框边界、竖条/横栏占比）；③ 精准色彩体系（精确 hex 色值、填充透明度、边框粗细与虚实）；④ 字体家族（衬线 Times New Roman/Georgia、无衬线 Arial/Segoe UI、中文宋体/黑体）、字号层级、加粗斜体与旋转角度；⑤ 每一条连线的起止点、弯折拐点、弧度、线型与箭型；⑥ 每一幅子数据图的坐标系类型、轴范围、刻度、曲线/柱体/场分布形态与图例位置；⑦ 每一枚图标/徽章/花括号/公式的相对坐标。\n"
             f"步骤 2（画布初始化与分层构建）：先调用 inspect 了解画布状态，再把本次完整操作列表用 `write_to_file` 写入 `drafts/tmp_ops_{fig_id}.json` 并通过 `studio_tools.py apply --ops-file` 一次原子提交（避免命令行转义问题）。先用 `set_canvas` 匹配参考图宽高比，并按【底层底色/分区框 → 科研图表 `add_chart` → 节点形状 `add_shape` → 图标/矢量插图 `add_specimen`/`add_raw_svg` → 连线箭头 `add_connector` → 顶层文字 `add_text` 与公式 `add_formula`】顺序分层搭建。\n"
             "  - 严格模拟真人在软件内拼装：把每个独立方框、标题、标注、连线、子图表、独立小图标拆分成各自独立可点击编辑的画布元素（禁止把整张图或整个大区块打包成单一巨型 `add_raw_svg`）；`add_raw_svg` 仅用于单个局部小图标/徽章/花括号/手绘特殊轮廓等非标准几何装饰。\n"
+            "  - **材质与精细度铁律（拒绝低幼简笔画）**：严格对齐原图的媒介质感——① 若原图包含真实照片、卫星/显微实拍、写实生态球/场景插画或复杂纹理底图，**绝不用几个纯色渐变圆或几何椭圆敷衍**，应先调用 `search --mode asset --kind photo` 搜索对应开放许可高清素材并用 `add_image`（配 `clip_shape:\"circle|roundrect\"`、`soft_edge`、`opacity`）与上层矢量元素精细叠合；② 若原图包含真实城市路网或真实海岸线/海底地形经纬图，应先调用 `search --mode map_tile --bbox ...` 拉取真实开放地理底图并传给 `grid_map`/`field_panel` 的 `style_spec.basemapPath`，绝不用零散随机直线或粗多边形糊弄；③ 若原图含大量专业图标、世界地图轮廓或复杂剪影，优先用 `add_specimen` 或 `search --mode asset --kind icon|svg` 获取精细开源矢量并用 `add_raw_svg(svg_file=...)` 精准配色置入；④ 字体必须严格还原字重与气质（重磅展示体用 `font_weight: 800~900` + 对应粗展示字体，严禁全部降级为细无衬线体）。\n"
             "  - 对定量数据图/统计图/三维图/场图/热力地图：优先使用软件内置 `add_chart` 的可编程声明式参数精确还原坐标轴、刻度、颜色、图例与数据趋势，切忌用几个粗糙矩形敷衍代替数据图。\n"
             "  - 对嵌入框架内部的紧凑微图（`w < 240` 或 `h < 120`）：务必传 `card_border:false`，视原图情况传 `borderless:true`（纯缩略热图/柱图）或 `font_size:6.0~7.2` + 稀疏 `xticks`（最多 4~5 个），并严格保证 `y + h` 留足内边距绝不冲出父框。\n"
             "  - 对流程框架/架构图/卡片/概念图/手绘决策树：逐一还原每一个节点文字、子图微件、连接方向、特殊图形与排版对齐，确保文字绝不截断、绝不重叠、绝不压线。\n"
@@ -131,7 +136,7 @@ def build_search_expansion_prompt(topic: str, journal_hint: str = "", fig_type_h
         "严格仅输出一个 JSON 对象，不要包含 Markdown 代码块或任何多余文字：\n"
         '{"english_queries":["query1","query2","query3"],"journal_filters":["Journal Name 1"],"figure_keywords":["keyword1","keyword2","keyword3","keyword4"],"commons_queries":["wikimedia query 1"]}\n'
         "要求：\n"
-        "- `english_queries`：3 条由精准到宽泛的英文学术检索词（包含目标期刊名或相近顶刊+图示视觉结构词，如 Sankey / stacked chip / mirrored butterfly / decision tree / four-quadrant / optical cross-section / chord diagram / cell cross-section / metro subway roadmap 等）；\n"
+        "- `english_queries`：3 条由精准到宽泛的英文学术检索词（包含目标期刊名或相近顶刊+图示视觉结构词，如 flow diagram / schematic architecture / cross-section 等）；\n"
         "- `journal_filters`：1~3 个标准英文期刊全称或缩写（若用户提到 Nature/Science/Cell 子刊，优先包含对应开放获取高频姊妹刊如 Nature Communications, Science Advances, Cell Reports, npj 等以保证能拿到公开 OA 原图）；\n"
         "- `figure_keywords`：4~8 个用于匹配论文 `<fig>` 图题与正文的视觉结构英文关键词；\n"
         "- `commons_queries`：1~2 条适合 Wikimedia Commons 检索开放矢量/科研示意图的英文词。\n\n"

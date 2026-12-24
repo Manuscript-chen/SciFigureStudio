@@ -148,7 +148,7 @@ export function renderEnhancedTextMarkup(it, svgRoot) {
   }
 
   const ff = escAttr(it.fontFamily || "Noto Sans SC, Microsoft YaHei, sans-serif");
-  const fw = it.bold ? "700" : "500";
+  const fw = String(it.fontWeight || (it.bold ? "700" : "500"));
   const fst = it.italic ? "italic" : "normal";
   const decs = [it.underline ? "underline" : "", it.strike ? "line-through" : ""].filter(Boolean).join(" ") || "none";
   const strokeCol = it.whiteHalo ? "#ffffff" : (it.textStrokeHex || "none");

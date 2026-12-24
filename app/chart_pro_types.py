@@ -8,9 +8,17 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any, Dict, List, Tuple
+import pathlib
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+
+from chart_pro_sci import (
+    SCI_PRO_CHART_TYPES,
+    draw_contour_annotated,
+    draw_scatter_field_2d,
+    draw_surface3d_custom,
+)
 
 LOGGER = logging.getLogger("scifigure.chart_pro")
 
@@ -25,7 +33,7 @@ PRO_CHART_TYPES = {
     "field_panel",
     "step_timeseries",
     "multi_series_custom",
-}
+} | SCI_PRO_CHART_TYPES
 
 
 def _f(val: Any, default: float = 0.0) -> float:
@@ -335,20 +343,52 @@ def _draw_area_layered(fig: Any, headers: List[str], rows: List[List[str]], colo
     _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": True, "showGrid": True, "gridAxis": "y"}, opts)
 
 
+def _load_verified_basemap(path_str: Any) -> Optional[np.ndarray]:
+    """Load a verified basemap PNG strictly from SciFigureStudio's ai_search_cache directory."""
+    if not path_str:
+        return None
+    p = pathlib.Path(str(path_str)).resolve()
+    if not p.exists() or not p.is_file() or p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+        return None
+    # Strictly allow only tiles fetched via built-in search into ai_search_cache (blocks target ref pasting!)
+    if "ai_search_cache" not in {part.lower() for part in p.parts}:
+        LOGGER.warning("Blocked basemapPath outside ai_search_cache: %s", p)
+        return None
+    try:
+        from PIL import Image
+        return np.asarray(Image.open(p).convert("RGBA"))
+    except Exception as exc:
+        LOGGER.warning("Failed reading basemap %s: %s", p, exc)
+        return None
+
+
 def _draw_grid_map(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap_name: str, spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    import matplotlib.cm as cm
+
     ax = fig.add_subplot(111)
-    mat = np.array([[_f(v, 0.0) for v in r] for r in rows], dtype=float)
+    def _cell_num(v: Any) -> float:
+        s = str(v).strip()
+        if not s or s.lower() in ("nan", "none", "null", "-", "na"):
+            return float("nan")
+        return _f(s, float("nan"))
+
+    mat = np.array([[_cell_num(v) for v in r] for r in rows], dtype=float)
     nr, nc = mat.shape
     xlim = spec.get("xlim") or [0.0, float(nc)]
     ylim = spec.get("ylim") or [0.0, float(nr)]
-    cmap = str(spec.get("cmap") or cmap_name or "coolwarm")
-    ax.imshow(
-        mat, cmap=cmap, origin="upper", aspect="auto",
-        extent=[float(xlim[0]), float(xlim[1]), float(ylim[0]), float(ylim[1])],
-        vmin=spec.get("vmin"), vmax=spec.get("vmax"), alpha=float(spec.get("alpha", 0.88)), zorder=1,
+    ext = [float(xlim[0]), float(xlim[1]), float(ylim[0]), float(ylim[1])]
+    bm_arr = _load_verified_basemap(spec.get("basemapPath"))
+    if bm_arr is not None:
+        ax.imshow(bm_arr, origin="upper", aspect="auto", extent=ext, alpha=float(spec.get("basemapAlpha", 1.0)), zorder=0.5)
+    cmap_obj = cm.get_cmap(str(spec.get("cmap") or cmap_name or "coolwarm")).copy()
+    cmap_obj.set_bad(color=str(spec.get("badColor", "#ffffff")), alpha=float(spec.get("badAlpha", 1.0)))
+    im = ax.imshow(
+        np.ma.masked_invalid(mat), cmap=cmap_obj, origin="upper", aspect="auto",
+        extent=ext,
+        vmin=spec.get("vmin"), vmax=spec.get("vmax"), alpha=float(spec.get("alpha", 0.58 if bm_arr is not None else 0.88)), zorder=1,
     )
-    # Optional fine synthetic urban street network backdrop (seeded deterministically)
-    if spec.get("streetGrid", False):
+    # Optional fine synthetic urban street network backdrop (only if no real basemap provided)
+    if spec.get("streetGrid", False) and bm_arr is None:
         rng = np.random.default_rng(int(spec.get("seed", 42)))
         x0, x1 = float(xlim[0]), float(xlim[1])
         y0, y1 = float(ylim[0]), float(ylim[1])
@@ -360,22 +400,33 @@ def _draw_grid_map(fig: Any, headers: List[str], rows: List[List[str]], colors: 
             ax.plot([sx, sx + L * math.cos(ang)], [sy, sy + L * math.sin(ang) * (y1 - y0) / max(1e-6, x1 - x0)], color="#ffffff", lw=0.45, alpha=0.28, zorder=2)
     # Grid cell lines + optional numeric cell values
     if spec.get("showCellLines", True):
+        grid_col = str(spec.get("cellLineColor", "#ffffff"))
         for cx in np.linspace(float(xlim[0]), float(xlim[1]), nc + 1):
-            ax.axvline(cx, color="#ffffff", lw=0.35, alpha=0.35, zorder=2.2)
+            ax.axvline(cx, color=grid_col, lw=0.4, alpha=0.45, zorder=2.2)
         for cy in np.linspace(float(ylim[0]), float(ylim[1]), nr + 1):
-            ax.axhline(cy, color="#ffffff", lw=0.35, alpha=0.35, zorder=2.2)
+            ax.axhline(cy, color=grid_col, lw=0.4, alpha=0.45, zorder=2.2)
     if spec.get("cellNumbers", False):
         xs_c = np.linspace(float(xlim[0]), float(xlim[1]), nc, endpoint=False) + (float(xlim[1]) - float(xlim[0])) / (2 * nc)
         ys_c = np.linspace(float(ylim[1]), float(ylim[0]), nr, endpoint=False) - (float(ylim[1]) - float(ylim[0])) / (2 * nr)
         nfs = float(spec.get("cellFontSize", 4.6))
+        cell_fmt = str(spec.get("cellFmt", "{:.0f}"))
         for r_i in range(nr):
             for c_i in range(nc):
-                ax.text(xs_c[c_i], ys_c[r_i], f"{int(round(mat[r_i, c_i]))}", ha="center", va="center", fontsize=nfs, color=spec.get("cellTextColor", "#1f2937"), zorder=3)
+                val = mat[r_i, c_i]
+                if math.isnan(val):
+                    continue
+                ax.text(xs_c[c_i], ys_c[r_i], cell_fmt.format(val), ha="center", va="center", fontsize=nfs, color=spec.get("cellTextColor", "#1f2937"), zorder=3)
     # Optional route polylines
     for rt in spec.get("routes") or []:
         pts = rt.get("points") or []
         if len(pts) >= 2:
             ax.plot([p[0] for p in pts], [p[1] for p in pts], color=rt.get("color", "#4ade80"), lw=float(rt.get("lw", 1.8)), zorder=4)
+    if spec.get("colorbar", False) and not opts.get("borderless"):
+        fs = float(opts.get("fontSize", 9.0))
+        cb = fig.colorbar(im, ax=ax, pad=float(spec.get("cbarPad", 0.03)), fraction=float(spec.get("cbarFraction", 0.046)))
+        cb.ax.tick_params(labelsize=max(6.5, fs - 1.2))
+        if spec.get("colorbarLabel"):
+            cb.set_label(str(spec["colorbarLabel"]), fontsize=fs - 0.4)
     _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": False, "showGrid": False}, opts)
 
 
@@ -412,23 +463,49 @@ def _draw_field_panel(fig: Any, headers: List[str], rows: List[List[str]], color
     rng = np.random.default_rng(seed)
     nx, ny = 200, 160
     X, Y = np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny))
+    bm_arr = _load_verified_basemap(spec.get("basemapPath"))
 
     if mode == "dem":
-        fbm = _fbm_noise_2d(ny, nx, seed, octaves=5)
-        Z = (
-            -0.78 * np.exp(-((Y - 0.80 - 0.14 * np.sin(X * 2.9 - 0.3)) ** 2) / 0.008)
-            - 0.52 * np.exp(-((X - 0.72) ** 2 / 0.14 + (Y - 0.36) ** 2 / 0.09))
-            + 0.42 * np.exp(-((X - 0.14) ** 2 / 0.08 + (Y - 0.42) ** 2 / 0.16))
-            + 0.34 * fbm
-        )
-        # Subtle northwest hillshade relief mixed with bathymetric color
-        gy_z, gx_z = np.gradient(Z)
-        shade = np.clip(0.5 + 0.5 * (-gx_z * 2.2 + gy_z * 2.2), 0.15, 0.95)
-        ax.imshow(Z, origin="lower", extent=[0, 1, 0, 1], cmap=str(spec.get("cmap", "Blues_r")), aspect="auto", zorder=1)
-        ax.imshow(shade, origin="lower", extent=[0, 1, 0, 1], cmap="gray", alpha=0.14, aspect="auto", zorder=1.5)
-        ax.contour(X, Y, Z, levels=12, colors="#1e3a8a", linewidths=0.22, alpha=0.18, zorder=2)
+        if bm_arr is not None:
+            ax.imshow(bm_arr, origin="upper", extent=[0, 1, 0, 1], aspect="auto", alpha=float(spec.get("basemapAlpha", 1.0)), zorder=1)
+        else:
+            fbm = _fbm_noise_2d(ny, nx, seed, octaves=5)
+            if len(rows) >= 4 and len(rows[0]) >= 4:
+                mat = np.array([[_f(v, 0.0) for v in r] for r in rows], dtype=float)
+                my, mx = mat.shape
+                ys_i = np.linspace(0, my - 1.0001, ny)
+                xs_i = np.linspace(0, mx - 1.0001, nx)
+                y0, x0 = np.floor(ys_i).astype(int), np.floor(xs_i).astype(int)
+                fy, fx = (ys_i - y0)[:, None], (xs_i - x0)[None, :]
+                Z = (
+                    (mat[y0[:, None], x0[None, :]] * (1 - fx) + mat[y0[:, None], x0[None, :] + 1] * fx) * (1 - fy)
+                    + (mat[y0[:, None] + 1, x0[None, :]] * (1 - fx) + mat[y0[:, None] + 1, x0[None, :] + 1] * fx) * fy
+                ) + float(spec.get("reliefAmp", 0.12)) * fbm
+            elif spec.get("features"):
+                Z = float(spec.get("reliefAmp", 0.30)) * fbm
+                for feat in spec["features"]:
+                    fx0, fy0 = float(feat.get("x", 0.5)), float(feat.get("y", 0.5))
+                    rx = max(float(feat.get("rx", 0.20)), 0.02)
+                    ry = max(float(feat.get("ry", 0.20)), 0.02)
+                    amp = float(feat.get("amp", -0.5))
+                    if str(feat.get("type", "basin")).lower() == "trench":
+                        wave = float(feat.get("wave", 0.1))
+                        Z += amp * np.exp(-((Y - fy0 - wave * np.sin(X * float(feat.get("freq", 3.0)))) ** 2) / (ry * ry))
+                    else:
+                        Z += amp * np.exp(-((X - fx0) ** 2 / (rx * rx) + (Y - fy0) ** 2 / (ry * ry)))
+            else:
+                # Neutral generic multi-octave terrain/bathymetry relief (zero single-figure bias)
+                Z = 0.68 * fbm + 0.32 * ((0.5 - X) * 0.6 + (0.5 - Y) * 0.4)
+            # Subtle northwest hillshade relief mixed with continuous colormap
+            gy_z, gx_z = np.gradient(Z)
+            shade = np.clip(0.5 + 0.5 * (-gx_z * 2.2 + gy_z * 2.2), 0.15, 0.95)
+            ax.imshow(Z, origin="lower", extent=[0, 1, 0, 1], cmap=str(spec.get("cmap", "Blues_r")), aspect="auto", zorder=1)
+            ax.imshow(shade, origin="lower", extent=[0, 1, 0, 1], cmap="gray", alpha=0.14, aspect="auto", zorder=1.5)
+            ax.contour(X, Y, Z, levels=12, colors="#1e3a8a", linewidths=0.22, alpha=0.18, zorder=2)
     elif mode == "streamlines":
         ax.set_facecolor("#182542")
+        if bm_arr is not None:
+            ax.imshow(bm_arr, origin="upper", extent=[0, 1, 0, 1], aspect="auto", alpha=float(spec.get("basemapAlpha", 0.55)), zorder=0.5)
         psi = np.zeros((ny, nx), dtype=float)
         # Multi-vortex mesoscale eddy superposition (organic swirling turbulence, no periodic stripes)
         for _ in range(16):
@@ -449,6 +526,8 @@ def _draw_field_panel(fig: Any, headers: List[str], rows: List[List[str]], color
         )
     elif mode == "wind_field":
         ax.set_facecolor("#2c3852")
+        if bm_arr is not None:
+            ax.imshow(bm_arr, origin="upper", extent=[0, 1, 0, 1], aspect="auto", alpha=float(spec.get("basemapAlpha", 0.65)), zorder=0.5)
         fbm = _fbm_noise_2d(ny, nx, seed + 11, octaves=3)
         U = -1.0 - 0.22 * np.sin(Y * 3.2) + 0.28 * fbm
         V = -0.32 + 0.30 * np.cos(X * 3.0 + Y * 1.8) + 0.22 * np.gradient(fbm, axis=1)
@@ -460,6 +539,8 @@ def _draw_field_panel(fig: Any, headers: List[str], rows: List[List[str]], color
         )
     else:  # wave_field
         ax.set_facecolor("#293752")
+        if bm_arr is not None:
+            ax.imshow(bm_arr, origin="upper", extent=[0, 1, 0, 1], aspect="auto", alpha=float(spec.get("basemapAlpha", 0.65)), zorder=0.5)
         fbm = _fbm_noise_2d(ny, nx, seed + 19, octaves=4)
         ax.imshow(fbm, origin="lower", extent=[0, 1, 0, 1], cmap="PuBu_r", alpha=0.25, aspect="auto", zorder=1)
         n_w = 560
@@ -571,4 +652,13 @@ def render_pro_chart_into_figure(
         fig.tight_layout(pad=0.55)
     elif chart_type == "multi_series_custom":
         _draw_multi_series_custom(fig, headers, rows, colors, spec, opts)
+        fig.tight_layout(pad=0.6)
+    elif chart_type == "surface3d_custom":
+        draw_surface3d_custom(fig, headers, rows, colors, cmap_name, spec, opts)
+        fig.subplots_adjust(left=0.04, right=0.92, bottom=0.06, top=0.91)
+    elif chart_type == "contour_annotated":
+        draw_contour_annotated(fig, headers, rows, colors, cmap_name, spec, opts, _apply_common_axes)
+        fig.tight_layout(pad=0.6)
+    elif chart_type == "scatter_field_2d":
+        draw_scatter_field_2d(fig, headers, rows, colors, cmap_name, spec, opts, _apply_common_axes)
         fig.tight_layout(pad=0.6)

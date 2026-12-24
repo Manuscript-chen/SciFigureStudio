@@ -88,29 +88,64 @@ function _ensureShadowFilter(svgRoot) {
 export function renderImageItemMarkup(svgRoot, item) {
   const x = Number(item.x) || 0, y = Number(item.y) || 0;
   const w = Math.max(20, Number(item.w) || 180), h = Math.max(20, Number(item.h) || 120);
-  const rx = Math.max(0, Number(item.rx ?? 6));
+  const rx = Math.max(0, Number(item.rx ?? item.clipRx ?? 6));
+  const clipShape = String(item.clipShape || (rx > 0 ? "roundrect" : "none")).toLowerCase();
+  const fitAttr = String(item.fit || "cover").toLowerCase() === "contain" ? "xMidYMid meet" : "xMidYMid slice";
   const uri = item.cutoutActive && item.cutoutUri ? item.cutoutUri : (item.dataUri || "");
   let clipAttr = "";
-  if (rx > 0 && !item.cutoutActive && svgRoot) {
+  let maskAttr = "";
+  if (svgRoot && !item.cutoutActive) {
     const ns = "http://www.w3.org/2000/svg";
     let defs = svgRoot.querySelector("defs");
     if (!defs) { defs = document.createElementNS(ns, "defs"); svgRoot.prepend(defs); }
-    const cid = `imgclip_${item.id}`;
-    defs.querySelector(`#${cid}`)?.remove();
-    const cp = document.createElementNS(ns, "clipPath");
-    cp.setAttribute("id", cid);
-    cp.innerHTML = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${rx}"/>`;
-    defs.appendChild(cp);
-    clipAttr = `clip-path="url(#${cid})"`;
+    if (clipShape === "circle" || clipShape === "ellipse" || (clipShape === "roundrect" && rx > 0)) {
+      const cid = `imgclip_${item.id}`;
+      defs.querySelector(`#${cid}`)?.remove();
+      const cp = document.createElementNS(ns, "clipPath");
+      cp.setAttribute("id", cid);
+      if (clipShape === "circle") {
+        const r = Math.min(w, h) / 2;
+        cp.innerHTML = `<circle cx="${(x + w / 2).toFixed(1)}" cy="${(y + h / 2).toFixed(1)}" r="${r.toFixed(1)}"/>`;
+      } else if (clipShape === "ellipse") {
+        cp.innerHTML = `<ellipse cx="${(x + w / 2).toFixed(1)}" cy="${(y + h / 2).toFixed(1)}" rx="${(w / 2).toFixed(1)}" ry="${(h / 2).toFixed(1)}"/>`;
+      } else {
+        cp.innerHTML = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${rx}"/>`;
+      }
+      defs.appendChild(cp);
+      clipAttr = `clip-path="url(#${cid})"`;
+    }
+    if (item.softEdge) {
+      const gid = `imgrad_${item.id}`, mid = `imgmask_${item.id}`;
+      defs.querySelector(`#${gid}`)?.remove();
+      defs.querySelector(`#${mid}`)?.remove();
+      const rg = document.createElementNS(ns, "radialGradient");
+      rg.setAttribute("id", gid);
+      rg.setAttribute("cx", "50%"); rg.setAttribute("cy", "50%"); rg.setAttribute("r", "50%");
+      rg.innerHTML = `<stop offset="0%" stop-color="#ffffff" stop-opacity="1"/><stop offset="82%" stop-color="#ffffff" stop-opacity="1"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>`;
+      defs.appendChild(rg);
+      const mk = document.createElementNS(ns, "mask");
+      mk.setAttribute("id", mid);
+      mk.innerHTML = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="url(#${gid})"/>`;
+      defs.appendChild(mk);
+      maskAttr = `mask="url(#${mid})"`;
+    }
   }
   const shFilter = item.groundedShadow ? _ensureShadowFilter(svgRoot) : "";
   const shadowEl = item.groundedShadow
     ? `<ellipse cx="${(x + w / 2).toFixed(1)}" cy="${(y + h - 3).toFixed(1)}" rx="${(w * 0.42).toFixed(1)}" ry="${Math.max(4, h * 0.065).toFixed(1)}" fill="#1c2026" fill-opacity="0.14" filter="${shFilter}"/>`
     : "";
-  const borderEl = item.frameBorder !== false && !item.cutoutActive
-    ? `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${rx}" fill="none" stroke="${item.strokeHex || "#cbd2dc"}" stroke-width="${item.strokeWidth || 1}"/>`
-    : "";
-  return `${shadowEl}<image href="${escAttr(uri)}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" preserveAspectRatio="xMidYMid slice" ${clipAttr}/>${borderEl}`;
+  let borderEl = "";
+  if (item.frameBorder !== false && !item.cutoutActive) {
+    const sw = item.strokeWidth || 1, sc = item.strokeHex || "#cbd2dc";
+    if (clipShape === "circle") {
+      borderEl = `<circle cx="${(x + w / 2).toFixed(1)}" cy="${(y + h / 2).toFixed(1)}" r="${(Math.min(w, h) / 2).toFixed(1)}" fill="none" stroke="${sc}" stroke-width="${sw}"/>`;
+    } else if (clipShape === "ellipse") {
+      borderEl = `<ellipse cx="${(x + w / 2).toFixed(1)}" cy="${(y + h / 2).toFixed(1)}" rx="${(w / 2).toFixed(1)}" ry="${(h / 2).toFixed(1)}" fill="none" stroke="${sc}" stroke-width="${sw}"/>`;
+    } else {
+      borderEl = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${rx}" fill="none" stroke="${sc}" stroke-width="${sw}"/>`;
+    }
+  }
+  return `${shadowEl}<image href="${escAttr(uri)}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" preserveAspectRatio="${fitAttr}" ${clipAttr} ${maskAttr}/>${borderEl}`;
 }
 
 export function insertPhotoOntoCanvas(photoMeta, opts = {}) {

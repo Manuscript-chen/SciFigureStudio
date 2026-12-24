@@ -105,7 +105,7 @@ def _extract_pmc_figures(pmcid: str, fig_keywords: List[str]) -> List[Dict[str, 
     """Fetch official Europe PMC fullTextXML to extract real OA figure captions & graphic IDs."""
     url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
     try:
-        xml_bytes = _http_get(url, timeout=16)
+        xml_bytes = _http_get(url, timeout=10)
         root = ET.fromstring(xml_bytes)
     except (urllib.error.URLError, OSError, ET.ParseError) as exc:
         LOGGER.debug("Europe PMC XML unavailable for %s: %s", pmcid, exc)
@@ -148,7 +148,7 @@ def _try_download_image(urls: List[str], out_dir: pathlib.Path, stem: str) -> Op
     out_dir.mkdir(parents=True, exist_ok=True)
     for u in urls:
         try:
-            data = _http_get(u, timeout=15)
+            data = _http_get(u, timeout=7)
             if len(data) < 4096:
                 continue
             # Check magic bytes for JPEG/PNG/WebP/GIF
