@@ -248,6 +248,16 @@ class AgyBridge:
             eff_model = ""
         if eff_effort not in VALID_EFFORTS:
             eff_effort = ""
+        if eff_model and eff_effort:
+            m_suf = re.match(r"^(.*)-(low|medium|high|xhigh)$", eff_model)
+            if m_suf:
+                base_m = m_suf.group(1)
+                if eff_effort in ("low", "medium", "high", "xhigh"):
+                    tier = "high" if (eff_effort == "xhigh" and ("carbon" in base_m or "claude" in base_m)) else eff_effort
+                    eff_model = f"{base_m}-{tier}"
+                    eff_effort = tier
+                else:
+                    eff_effort = ""
         cmd = [
             self.agy_bin, "-p", prompt,
             "--output-format", "stream-json",
