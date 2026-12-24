@@ -188,9 +188,25 @@ function renderPairModalBody(data) {
     copyBtn?.classList.add("is-hidden");
     body.innerHTML = `<div class="pair-off-card">
       <strong>当前为本机安全模式</strong>
-      <p>为了保护本机安全，默认只允许本机桌面访问。需要手机同连时，请关闭本窗口并双击目录里的 <code>启动局域网手机同连模式.bat</code>。</p>
-      <p>开启后，这里会直接显示扫码二维码和 6 位安全配对码。</p>
+      <p>默认仅允许本机桌面访问。需要手机或平板扫码同连时，点下方按钮即可即时开启，无需重启软件或单独运行脚本。</p>
+      <div style="margin-top:12px;">
+        <button type="button" class="tb-btn primary" id="btnEnableLanMode">一键开启局域网手机同连</button>
+      </div>
     </div>`;
+    document.getElementById("btnEnableLanMode")?.addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "正在开启...";
+      const res = await apiPost("/api/mobile/lan", { enabled: true });
+      if (!res.ok) {
+        btn.disabled = false;
+        btn.textContent = "一键开启局域网手机同连";
+        showToast(humanError(res, "开启局域网同连失败"));
+        return;
+      }
+      showToast("已开启局域网手机同连，用手机扫码即可连接");
+      renderPairModalBody(res);
+    });
     return;
   }
 
@@ -207,9 +223,17 @@ function renderPairModalBody(data) {
       <div class="pair-pin-val">${escAttr(spacedPin)}</div>
       <div class="pair-url-line">${escAttr(data.lanUrl || "")}</div>
       <div class="pair-meta">已配对手机：<b>${data.pairedCount || 0}</b> 台 · 仅同 Wi-Fi 生效</div>
-      <div class="pair-tips">手机扫码打开即可全屏改图、双指缩放、长按选层并解锁本机 AI；点浏览器“添加到主屏幕”可像独立 App 一样使用。</div>
+      <div class="pair-tips">手机扫码或装好 Android 版后填上方地址即可同步改图；用完可随时点下方按钮关闭局域网访问。</div>
+      ${data.dynamicLan ? `<div style="margin-top:10px;"><button type="button" class="btn-sm" id="btnDisableLanMode">关闭局域网同连</button></div>` : ""}
     </div>
   </div>`;
+  document.getElementById("btnDisableLanMode")?.addEventListener("click", async () => {
+    const res = await apiPost("/api/mobile/lan", { enabled: false });
+    if (res.ok) {
+      showToast("已关闭局域网同连，恢复仅本机安全访问");
+      renderPairModalBody(res);
+    }
+  });
 }
 
 export async function openPairModal() {

@@ -311,8 +311,8 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
             st_o, body_o = _http_req(f"{srv_url}/api/ai/cancel", payload={}, headers={"Origin": "https://evil.example"})
             if st_o != 403 or body_o.get("code") != "ERR_INVALID_ORIGIN":
                 errs.append(f"Cross-origin POST not blocked: {st_o}")
-            for sensitive in ("/api/ai/run", "/api/ai/cancel", "/api/open-folder", "/api/project/open"):
-                st_lb, body_lb = _http_req(f"{srv_url}{sensitive}", payload={"instruction": "test", "dir": str(iso_proj), "path": str(iso_proj)}, headers={"X-Forwarded-For": "192.168.1.99"})
+            for sensitive in ("/api/ai/run", "/api/ai/cancel", "/api/open-folder", "/api/project/open", "/api/mobile/lan", "/api/ai/mcp-register"):
+                st_lb, body_lb = _http_req(f"{srv_url}{sensitive}", payload={"instruction": "test", "dir": str(iso_proj), "path": str(iso_proj), "enabled": True}, headers={"X-Forwarded-For": "192.168.1.99"})
                 if st_lb != 403 or body_lb.get("code") != "ERR_NON_LOOPBACK":
                     errs.append(f"Loopback guard missed {sensitive}")
             for trav in ("/js/..%2Fserver.py", "/css/..%2Fserver.py"):

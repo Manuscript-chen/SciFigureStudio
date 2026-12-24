@@ -297,7 +297,7 @@ namespace SciFigureStudioInstaller
         public string InstallDir;
         public bool CreateDesktopShortcut = true;
         public bool CreateStartMenuShortcut = true;
-        public bool CreateLanShortcut = true;
+        public bool AutoRegisterMcp = true;
         public bool LaunchAfterInstall = true;
         public bool Silent = false;
         public bool UninstallMode = false;
@@ -559,12 +559,17 @@ namespace SciFigureStudioInstaller
                 string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
                 string smDir = Path.Combine(programs, "科研图匠");
                 CreateShortcut(Path.Combine(smDir, "科研图匠.lnk"), mainExe, "", fullTarget, iconLoc, "启动科研图匠桌面工作台");
-                if (cfg.CreateLanShortcut)
-                {
-                    CreateShortcut(Path.Combine(smDir, "科研图匠（手机扫码同连）.lnk"), mainExe, "--lan", fullTarget, iconLoc, "启动科研图匠并开放局域网手机配对");
-                }
                 CreateShortcut(Path.Combine(smDir, "卸载科研图匠.lnk"), uninstExe, "/UNINSTALL", fullTarget, iconLoc, "卸载科研图匠");
-                emit(2, 95, "正在配置快捷方式与卸载入口", "已写入开始菜单入口", "开始菜单就绪", "写入开始菜单文件夹：科研图匠");
+                emit(2, 95, "正在配置快捷方式与卸载入口", "已写入开始菜单入口（手机同连可在软件内一键开启）", "开始菜单就绪", "写入开始菜单文件夹：科研图匠");
+            }
+
+            if (cfg.AutoRegisterMcp && !cfg.SkipRegistry)
+            {
+                string mcpNote = TryRegisterAntigravityMcp(fullTarget);
+                if (!string.IsNullOrEmpty(mcpNote))
+                {
+                    emit(2, 97, "正在配置 Antigravity 画布联动", mcpNote, "MCP 配置完成", mcpNote);
+                }
             }
 
             if (!cfg.SkipRegistry)
@@ -589,6 +594,44 @@ namespace SciFigureStudioInstaller
 
             NativeDpiAndChrome.RefreshShellIcons();
             emit(3, 100, "安装完成 — 已准备就绪", "已自动刷新 Windows 桌面图标缓存，点击“完成”即可开启科研图匠。", "内置独立 Python 3.13 就绪", "安装全部完成，已刷新系统图标缓存。");
+        }
+
+        private static string TryRegisterAntigravityMcp(string installDir)
+        {
+            try
+            {
+                string agyExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
+                if (!File.Exists(agyExe))
+                {
+                    string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+                    foreach (string dir in pathEnv.Split(';'))
+                    {
+                        if (string.IsNullOrWhiteSpace(dir)) continue;
+                        string cand = Path.Combine(dir.Trim(), "agy.exe");
+                        if (File.Exists(cand)) { agyExe = cand; break; }
+                    }
+                }
+                if (!File.Exists(agyExe)) return "";
+                string pyExe = Path.Combine(installDir, "runtime", "python.exe");
+                string mcpPy = Path.Combine(installDir, "app", "mcp_server.py");
+                if (!File.Exists(pyExe) || !File.Exists(mcpPy)) return "";
+                var psi = new ProcessStartInfo
+                {
+                    FileName = agyExe,
+                    Arguments = string.Format("mcp add sci-figure-studio -- \"{0}\" \"{1}\"", pyExe, mcpPy),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p != null && p.WaitForExit(12000) && p.ExitCode == 0)
+                        return "已自动注册 Antigravity MCP 画布联动（sci-figure-studio）";
+                }
+            }
+            catch { }
+            return "";
         }
 
         public static void RunUninstall(InstallConfig cfg)
@@ -1158,7 +1201,7 @@ namespace SciFigureStudioInstaller
         private readonly Label _diskLbl;
         private readonly StudioCheckBox _chkDesk;
         private readonly StudioCheckBox _chkStart;
-        private readonly StudioCheckBox _chkLan;
+        private readonly StudioCheckBox _chkMcp;
         private readonly StudioCheckBox _chkLaunch;
         private readonly StudioProgressBar _bar;
         private readonly Label _stageLbl;
@@ -1266,10 +1309,10 @@ namespace SciFigureStudioInstaller
 
             _chkDesk = new StudioCheckBox(_dpi) { Text = "创建桌面快捷方式", Checked = cfg.CreateDesktopShortcut, Font = new Font("Microsoft YaHei UI", 9.1f), Location = new Point(S(18), S(121)), Size = new Size(S(272), S(26)) };
             _chkStart = new StudioCheckBox(_dpi) { Text = "添加到“开始”菜单", Checked = cfg.CreateStartMenuShortcut, Font = new Font("Microsoft YaHei UI", 9.1f), Location = new Point(S(302), S(121)), Size = new Size(S(272), S(26)) };
-            _chkLan = new StudioCheckBox(_dpi) { Text = "附带“手机扫码同连”快捷方式", Checked = cfg.CreateLanShortcut, Font = new Font("Microsoft YaHei UI", 9.1f), Location = new Point(S(18), S(155)), Size = new Size(S(272), S(26)) };
+            _chkMcp = new StudioCheckBox(_dpi) { Text = "自动注册 Antigravity MCP 联动", Checked = cfg.AutoRegisterMcp, Font = new Font("Microsoft YaHei UI", 9.1f), Location = new Point(S(18), S(155)), Size = new Size(S(272), S(26)) };
             _chkLaunch = new StudioCheckBox(_dpi) { Text = "安装完成后立即启动 科研图匠", Checked = cfg.LaunchAfterInstall, Font = new Font("Microsoft YaHei UI", 9.1f), Location = new Point(S(302), S(155)), Size = new Size(S(272), S(26)) };
 
-            cfgCard.Controls.AddRange(new Control[] { dirLbl, _diskLbl, _dirBox, _btnBrowse, div, optLbl, rtBadge, _chkDesk, _chkStart, _chkLan, _chkLaunch });
+            cfgCard.Controls.AddRange(new Control[] { dirLbl, _diskLbl, _dirBox, _btnBrowse, div, optLbl, rtBadge, _chkDesk, _chkStart, _chkMcp, _chkLaunch });
             Controls.Add(cfgCard);
 
             // 4) Status Card
@@ -1383,7 +1426,7 @@ namespace SciFigureStudioInstaller
         private void SetInputsEnabled(bool en)
         {
             _dirBox.Enabled = en; _btnBrowse.Enabled = en;
-            _chkDesk.Enabled = en; _chkStart.Enabled = en; _chkLan.Enabled = en; _chkLaunch.Enabled = en;
+            _chkDesk.Enabled = en; _chkStart.Enabled = en; _chkMcp.Enabled = en; _chkLaunch.Enabled = en;
         }
 
         private void OnCancelClick(object sender, EventArgs e)
@@ -1420,7 +1463,7 @@ namespace SciFigureStudioInstaller
             _cfg.InstallDir = target;
             _cfg.CreateDesktopShortcut = _chkDesk.Checked;
             _cfg.CreateStartMenuShortcut = _chkStart.Checked;
-            _cfg.CreateLanShortcut = _chkLan.Checked;
+            _cfg.AutoRegisterMcp = _chkMcp.Checked;
             _cfg.LaunchAfterInstall = _chkLaunch.Checked;
 
             _installing = true;
@@ -1512,7 +1555,7 @@ namespace SciFigureStudioInstaller
                     cfg.UninstallMode = true;
                 else if (a.Equals("/NOSHORTCUTS", StringComparison.OrdinalIgnoreCase) || a.Equals("--no-shortcuts", StringComparison.OrdinalIgnoreCase))
                 {
-                    cfg.CreateDesktopShortcut = false; cfg.CreateStartMenuShortcut = false; cfg.CreateLanShortcut = false;
+                    cfg.CreateDesktopShortcut = false; cfg.CreateStartMenuShortcut = false;
                 }
                 else if (a.Equals("/NOREGISTRY", StringComparison.OrdinalIgnoreCase) || a.Equals("--no-registry", StringComparison.OrdinalIgnoreCase))
                     cfg.SkipRegistry = true;

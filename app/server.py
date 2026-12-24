@@ -18,7 +18,6 @@ import logging
 import os
 import pathlib
 import queue
-import socket
 import subprocess
 import sys
 import threading
@@ -38,7 +37,7 @@ from ai_runtime import AIJobTracker, ReferenceRegistry, handle_render_request, h
 from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
-from mobile_pairing import MobilePairingManager, render_qr_terminal
+from mobile_pairing import LanBridgeServer, MobilePairingManager, detect_lan_ip, render_qr_terminal
 from publisher import export_fast_png_bytes, export_native_pptx, export_publication_png
 from scene_engine import SceneStore
 from storage_guard import (
@@ -57,7 +56,7 @@ from workspace_defaults import find_local_agy_bin, resolve_default_project, reso
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
 LOGGER = logging.getLogger("scifigure.server")
 
-STRICT_LOOPBACK_PATHS = {"/api/project/pick", "/api/project/open", "/api/open-folder", "/api/shutdown", "/api/mobile/pairing", "/api/mobile/revoke"}
+STRICT_LOOPBACK_PATHS = {"/api/project/pick", "/api/project/open", "/api/open-folder", "/api/shutdown", "/api/mobile/pairing", "/api/mobile/revoke", "/api/mobile/lan", "/api/ai/mcp-register"}
 PAIRED_AI_PATHS = {"/api/ai/run", "/api/ai/cancel", "/api/ai/config", "/api/ai/preview", "/api/ai/quick", "/api/ai/attach-ref", "/api/ai/search", "/api/ai/status", "/api/render"}
 
 
@@ -101,6 +100,7 @@ class AppRuntime:
         self.active_fig_id = self.store.payload["figures"][0]["id"]
         self.hub = EventHub()
         self.pairing = MobilePairingManager()
+        self.lan_bridge = LanBridgeServer()
         self.ai_lock = threading.Lock()
         self.ai_running = False
         self.ai_cancelled = False
@@ -151,16 +151,22 @@ class AppRuntime:
         }
 
     def _lan_url(self) -> str:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sock.connect(("8.8.8.8", 80))
-            ip = sock.getsockname()[0]
-            return f"http://{ip}:{self.port}"
-        except OSError as exc:
-            LOGGER.debug("LAN IP probe unavailable (%s); returning loopback URL.", exc)
-            return f"http://127.0.0.1:{self.port}"
-        finally:
-            sock.close()
+        if self.lan_bridge.lan_url:
+            return self.lan_bridge.lan_url
+        ip = detect_lan_ip()
+        return f"http://{ip}:{self.port}" if ip else f"http://127.0.0.1:{self.port}"
+
+    def toggle_lan_mode(self, enabled: bool) -> Dict[str, Any]:
+        if enabled:
+            if not self.lan_mode:
+                ok_l, err_l, url_l = self.lan_bridge.enable(self.port, make_handler(self))
+                if not ok_l:
+                    return {"ok": False, "code": "ERR_BAD_REQUEST", "error": err_l, "lanMode": False}
+                self.lan_mode = True
+                return {"ok": True, "lanMode": True, "dynamicLan": True, **self.pairing.info(url_l)}
+            return {"ok": True, "lanMode": True, "dynamicLan": self.lan_bridge.active, **self.pairing.info(self._lan_url())}
+        self.lan_bridge.disable(); self.pairing.rotate(clear_sessions=True); self.lan_mode = False
+        return {"ok": True, "lanMode": False, "dynamicLan": False, **self.pairing.info("")}
 
     def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "") -> Dict[str, Any]:
         eff_ref = ref_image_path or self.refs.get_ref(fig_id)
@@ -439,7 +445,7 @@ def make_handler(rt: AppRuntime):
                 )
             if path == "/api/mobile/pairing":
                 lan_url = rt._lan_url() if rt.lan_mode else ""
-                return self._send_json({"ok": True, "lanMode": rt.lan_mode, **rt.pairing.info(lan_url)})
+                return self._send_json({"ok": True, "lanMode": rt.lan_mode, "dynamicLan": rt.lan_bridge.active, **rt.pairing.info(lan_url)})
 
             if path == "/api/templates":
                 return self._send_json(rt.templates.list_all())
@@ -545,8 +551,9 @@ def make_handler(rt: AppRuntime):
                 return self._send_json(res, st_code)
 
             if path == "/api/ai/config":
-                st_cfg, res_cfg = rt.agy_cfg.apply_post(rt.store.project_dir, rt.active_fig_id, body)
-                return self._send_json(res_cfg, st_cfg)
+                st_cfg, res_cfg = rt.agy_cfg.apply_post(rt.store.project_dir, rt.active_fig_id, body); return self._send_json(res_cfg, st_cfg)
+            if path == "/api/ai/mcp-register":
+                st_m, res_m = rt.agy_cfg.register_mcp(APP_DIR); return self._send_json(res_m, st_m)
 
             if path == "/api/ai/run":
                 fid = body.get("figId") or rt.active_fig_id
@@ -669,7 +676,11 @@ def make_handler(rt: AppRuntime):
             if path == "/api/mobile/revoke":
                 rt.pairing.rotate(clear_sessions=True)
                 lan_url = rt._lan_url() if rt.lan_mode else ""
-                return self._send_json({"ok": True, "lanMode": rt.lan_mode, **rt.pairing.info(lan_url)})
+                return self._send_json({"ok": True, "lanMode": rt.lan_mode, "dynamicLan": rt.lan_bridge.active, **rt.pairing.info(lan_url)})
+
+            if path == "/api/mobile/lan":
+                res_lan = rt.toggle_lan_mode(bool(body.get("enabled", True)))
+                return self._send_json(res_lan, 200 if res_lan.get("ok") else 400)
 
             if path == "/api/learn":
                 fid = body.get("figId") or rt.active_fig_id
@@ -713,6 +724,7 @@ def make_handler(rt: AppRuntime):
 
             if path == "/api/shutdown":
                 rt.cancel_in_app_ai()
+                rt.lan_bridge.disable()
                 self._send_json({"ok": True, "shuttingDown": True})
                 if rt.httpd is not None:
                     threading.Thread(target=rt.httpd.shutdown, daemon=True).start()
@@ -824,6 +836,7 @@ def main() -> int:
         LOGGER.info("Shutting down on keyboard interrupt.")
     finally:
         rt.cancel_in_app_ai()
+        rt.lan_bridge.disable()
         httpd.server_close()
     return 0
 

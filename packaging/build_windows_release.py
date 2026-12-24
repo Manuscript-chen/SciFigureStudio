@@ -314,10 +314,6 @@ def write_portable_entry_scripts(bundle_dir: pathlib.Path, version: str) -> None
         'sh.Run """" & pyw & """ -s -X utf8 """ & launcher & """", 0, False\r\n'
     )
     (bundle_dir / "启动科研图匠.vbs").write_text(vbs_local, encoding="utf-16")
-    (bundle_dir / "启动局域网手机同连.vbs").write_text(
-        vbs_local.replace('""" & launcher & """", 0, False', '""" & launcher & """ --lan", 0, False'),
-        encoding="utf-16",
-    )
 
     install_bat = (
         "@echo off\r\nchcp 65001 >nul\r\nsetlocal\r\n"

@@ -213,5 +213,14 @@ export function initAiConfigUi() {
   document.getElementById("btnSetCopyCid")?.addEventListener("click", copyBoundSessionId);
   document.getElementById("btnResetAgyCid")?.addEventListener("click", resetBoundSessionId);
   document.getElementById("btnSetResetCid")?.addEventListener("click", resetBoundSessionId);
+  document.getElementById("btnRegisterMcp")?.addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "注册中...";
+    const r = await apiPost("/api/ai/mcp-register", {});
+    btn.disabled = false;
+    btn.textContent = r.ok ? "已注册 MCP" : "一键注册 MCP";
+    showToast(r.ok ? (r.message || "已注册到 Antigravity MCP") : humanError(r, "MCP 注册失败"));
+  });
   renderSessionDisplays();
 }

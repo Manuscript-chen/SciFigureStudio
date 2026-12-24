@@ -6,6 +6,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -262,3 +263,23 @@ class AgyBridge:
         if prev_cid:
             cmd.extend(["-r", prev_cid])
         return cmd, eff_model, eff_effort
+
+    def register_mcp(self, app_dir: pathlib.Path) -> Tuple[int, Dict[str, Any]]:
+        """Register SciFigureStudio stdio MCP server into local Antigravity CLI."""
+        if not self.agy_bin:
+            return 400, {"ok": False, "code": "ERR_AI_UNAVAILABLE", "error": "本机未检测到 Antigravity，安装后可一键注册。"}
+        mcp_script = app_dir / "mcp_server.py"
+        cmd = [self.agy_bin, "mcp", "add", "sci-figure-studio", "--", sys.executable, str(mcp_script)]
+        kwargs: Dict[str, Any] = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace", "timeout": 15}
+        if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        try:
+            proc = subprocess.run(cmd, **kwargs)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            LOGGER.warning("Antigravity MCP registration failed: %s", exc)
+            return 500, {"ok": False, "code": "ERR_BAD_REQUEST", "error": f"注册 MCP 失败：{exc}"}
+        if proc.returncode == 0:
+            return 200, {"ok": True, "registered": True, "message": "已将科研图匠注册到 Antigravity MCP（sci-figure-studio），重启或刷新 Antigravity 后即可直接调用。"}
+        err_txt = (proc.stderr or proc.stdout or "注册 MCP 失败").strip()
+        return 500, {"ok": False, "code": "ERR_BAD_REQUEST", "error": err_txt[:260]}
+

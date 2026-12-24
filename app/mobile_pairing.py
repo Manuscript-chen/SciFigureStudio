@@ -449,3 +449,69 @@ class MobilePairingManager:
     def paired_count(self) -> int:
         with self._lock:
             return len(self._sessions)
+
+
+def detect_lan_ip() -> str:
+    """Return the active local Wi-Fi / LAN IPv4 address, or empty string if unavailable."""
+    import socket
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("8.8.8.8", 80))
+        ip = str(sock.getsockname()[0] or "").strip()
+        return "" if (not ip or ip.startswith("127.")) else ip
+    except OSError:
+        return ""
+    finally:
+        sock.close()
+
+
+class LanBridgeServer:
+    """On-demand secondary HTTP listener bound strictly to the LAN Wi-Fi IP while desktop stays on 127.0.0.1."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._httpd: Any = None
+        self._url = ""
+
+    @property
+    def active(self) -> bool:
+        with self._lock:
+            return self._httpd is not None
+
+    @property
+    def lan_url(self) -> str:
+        with self._lock:
+            return self._url
+
+    def enable(self, port: int, handler_cls: Any) -> Tuple[bool, str, str]:
+        from http.server import ThreadingHTTPServer
+        import os as _os
+
+        with self._lock:
+            if self._httpd is not None:
+                return True, "", self._url
+            ip = detect_lan_ip()
+            if not ip:
+                return False, "未检测到局域网 Wi-Fi 地址，请确认电脑已接入局域网。", ""
+            ThreadingHTTPServer.allow_reuse_address = _os.name != "nt"
+            try:
+                srv = ThreadingHTTPServer((ip, port), handler_cls)
+            except OSError as exc:
+                return False, f"开启局域网监听失败：{exc}", ""
+            self._httpd = srv
+            self._url = f"http://{ip}:{port}"
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            return True, "", self._url
+
+    def disable(self) -> None:
+        with self._lock:
+            srv = self._httpd
+            self._httpd = None
+            self._url = ""
+        if srv is not None:
+            try:
+                srv.shutdown()
+                srv.server_close()
+            except OSError:
+                return
+
