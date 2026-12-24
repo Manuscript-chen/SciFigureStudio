@@ -1,17 +1,23 @@
 """Dual-Channel Built-in AI Academic Reference & Open-Access Figure Search Engine.
 
 Channel 1 (Primary Structured Open Access):
-  - Built-in AI search query expansion (`app/ai_prompts.py` PROMPT_VERSION)
-  - Europe PMC JSON Open-Access full-text search (journal-targeted + general OA)
-  - Parallel NCBI PMC article HTML `<figure>` & hashed `cdn.ncbi.nlm.nih.gov/pmc/blobs/` extraction
-  - Compliant-UA Wikimedia Commons scientific diagram supplement
+  - Built-in AI search query expansion (`app/ai_prompts.py` PROMPT_VERSION) with
+    explicit visual-structure anchor keywords (`structural_keywords`).
+  - Europe PMC JSON Open-Access search with hard filtering of conference abstracts,
+    supplements, errata, and editorials.
+  - Parallel NCBI PMC article HTML `<figure>` parser scanning ALL figures per paper
+    and scoring caption-to-visual-structure relevance (penalizing unrelated plot types).
 
-Channel 2 (Antigravity Web-Search Fallback):
-  - Triggered automatically when Channel 1 yields fewer than 2 downloaded reference figures
-    (e.g., paywalled top journals, Chinese NSFC schematics, or niche diagram structures)
-    or when explicitly requested (`channel="web"`).
-  - Invokes local `agy` CLI with `build_web_search_fallback_prompt`, then verifies real
-    image bytes (>= 8 KB, valid JPEG/PNG/WebP header) or resolves returned PMCIDs via PMC CDN.
+Channel 2 (Wikimedia Structural Diagrams + Antigravity Web-Search Fallback):
+  - Triggered automatically whenever Channel 1 yields fewer than 2 HIGH-RELEVANCE
+    (`relevanceScore >= 6`) downloaded reference figures (not merely any 2 downloads!),
+    or when explicitly requested via `channel="web"`.
+  - Runs Wikimedia Commons diagram/illustration search + `agy` native web-search fallback
+    with real image magic-byte/resolution verification and automatic PMC blob resolution.
+
+Final Stage (Caption-Based Relevance Rerank):
+  - Ranks downloaded candidates by visual-structure relevance (and fast built-in AI
+    reranking when multiple downloaded hits exist) so the most on-topic figure is #1.
 """
 from __future__ import annotations
 
@@ -30,12 +36,26 @@ from typing import Any, Dict, List, Optional
 from ai_prompts import (
     PROMPT_VERSION,
     build_search_expansion_prompt,
+    build_search_rerank_prompt,
     build_web_search_fallback_prompt,
 )
 
 LOGGER = logging.getLogger("scifigure.ai_search")
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36"
 POLITE_BOT_UA = "SciFigureStudio/4.4 (https://github.com/scifigurestudio; research@example.org)"
+
+_JUNK_PAPER_RE = re.compile(
+    r"\b(?:abstracts?\s+from|annual\s+meeting|meeting\s+abstracts?|supplement\b|"
+    r"erratum|corrigendum|retraction|editorial|proceedings\s+of|author\s+correction|"
+    r"table\s+of\s+contents|book\s+review|conference\s+abstracts?|poster\s+abstracts?)\b",
+    re.I,
+)
+_GENERIC_PLOT_NOISE = (
+    "volcano plot", "kaplan-meier", "kaplan meier", "survival curve",
+    "western blot", "forest plot", "funnel plot", "pca plot", "principal component",
+    "umap", "t-sne", "tsne", "heatmap", "heat map", "dot plot", "box plot", "violin plot",
+)
+MIN_RELEVANCE_SCORE = 6
 
 
 def _http_get(url: str, timeout: int = 12, ua: str = BROWSER_UA) -> bytes:
@@ -50,6 +70,107 @@ def _http_get_json(url: str, timeout: int = 12, ua: str = POLITE_BOT_UA) -> Dict
 
 def _clean_html(raw: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw or ""))).strip()
+
+
+def _is_junk_paper(title: str, journal: str = "") -> bool:
+    hay = f"{title} {journal}"
+    return bool(_JUNK_PAPER_RE.search(hay))
+
+
+def _score_figure_text(
+    text: str,
+    structural_kw: List[str],
+    fig_kw: List[str],
+    title_text: str = "",
+) -> int:
+    hay = text.lower()
+    t_hay = title_text.lower()
+    score = 0
+    for kw in structural_kw:
+        k = kw.lower().strip()
+        if not k:
+            continue
+        if k in hay:
+            score += 6
+        elif k in t_hay:
+            score += 2
+    for kw in fig_kw:
+        k = kw.lower().strip()
+        if k and k in hay and k not in {s.lower() for s in structural_kw}:
+            score += 2
+    req_set = " ".join(structural_kw + fig_kw).lower()
+    for noise in _GENERIC_PLOT_NOISE:
+        if noise in hay and noise not in req_set:
+            score -= 5
+    return score
+
+
+def _deterministic_expand(topic: str, journal_hint: str, fig_type_hint: str) -> Dict[str, Any]:
+    t = f"{topic} {journal_hint} {fig_type_hint}".lower()
+    struct_kw: List[str] = []
+    fig_kw: List[str] = []
+    en_parts: List[str] = []
+    commons_q: List[str] = []
+    journals: List[str] = []
+    kw_map = [
+        ("桑基", "Sankey diagram energy flow conservation",
+         ["sankey", "alluvial", "energy flow", "flow diagram"],
+         ["conservation", "energy", "material", "balance", "efficiency"],
+         ["Sankey diagram energy flow"]),
+        ("芯片", "3D stacked semiconductor chip heterostructure architecture schematic",
+         ["3d", "stacked", "chip", "wafer", "layer", "heterostructure", "integrated circuit"],
+         ["semiconductor", "transistor", "interconnect", "schematic", "architecture"],
+         ["3D stacked integrated circuit chip layers schematic"]),
+        ("镜像", "mirrored butterfly symmetric comparison diagram clinical cohort",
+         ["butterfly", "mirror", "mirrored", "symmetric", "symmetrical", "diverging", "paired comparison"],
+         ["clinical", "cohort", "comparison", "treatment", "control", "wing"],
+         ["butterfly chart mirrored symmetric comparison diagram"]),
+        ("决策树", "decision tree branching workflow classification schematic",
+         ["decision tree", "branching", "flowchart", "workflow", "tree"],
+         ["classification", "algorithm", "pipeline", "selection", "benchmark"],
+         ["decision tree flowchart diagram"]),
+        ("四象限", "four quadrant 2x2 matrix strategic framework diagram",
+         ["quadrant", "four-quadrant", "2x2", "matrix", "four quadrant"],
+         ["framework", "taxonomy", "classification", "conceptual", "architecture"],
+         ["four quadrant matrix diagram"]),
+        ("光学", "optical cross section lens beam path waveguide anatomy schematic",
+         ["optical", "cross-section", "cross section", "ray", "lens", "waveguide", "light path"],
+         ["beam", "photon", "microscope", "cavity", "anatomy", "schematic"],
+         ["optical system cross section ray diagram lens"]),
+        ("环形弦", "circular chord diagram circos connectome network architecture",
+         ["chord", "circos", "circular", "chord diagram", "ring"],
+         ["connectome", "network", "interaction", "ribbon", "flow"],
+         ["chord diagram circos circular network"]),
+        ("细胞", "eukaryotic cell cross section organelle membrane layered schematic",
+         ["cell", "organelle", "membrane", "cross-section", "cytoplasm", "nucleus"],
+         ["pathway", "intracellular", "vesicle", "mitochondria", "schematic"],
+         ["animal cell cross section organelle diagram"]),
+        ("地铁", "subway metro transit map pathway roadmap diagram",
+         ["metro", "subway", "transit map", "roadmap", "route map", "metro map"],
+         ["pathway", "station", "line", "timeline", "pipeline", "milestone"],
+         ["subway map style diagram roadmap"]),
+    ]
+    for zh, en, skw, fkw, cq in kw_map:
+        if zh in t:
+            en_parts.append(en)
+            struct_kw.extend(skw)
+            fig_kw.extend(fkw)
+            commons_q.extend(cq)
+    for jn in (
+        "Nature Energy", "Nature Electronics", "Nature Medicine", "Nature Methods",
+        "Nature Communications", "Science Advances", "Cell Reports", "Nature", "Science", "Cell",
+    ):
+        if jn.lower() in t:
+            journals.append(jn)
+    base_en = " ".join(en_parts) if en_parts else re.sub(r"[^\x20-\x7e]+", " ", topic).strip() or topic
+    queries = [base_en, f"{base_en} schematic", f"{base_en} diagram"]
+    return {
+        "english_queries": queries[:3],
+        "journal_filters": journals or ["Nature Communications", "Science Advances"],
+        "structural_keywords": struct_kw or [w for w in base_en.lower().split() if len(w) > 3][:5],
+        "figure_keywords": fig_kw or [w for w in base_en.lower().split() if len(w) > 3][:6],
+        "commons_queries": commons_q or [base_en],
+    }
 
 
 def _expand_query_with_builtin_ai(
@@ -73,11 +194,15 @@ def _expand_query_with_builtin_ai(
         if m:
             parsed = json.loads(m.group(0))
             if isinstance(parsed, dict) and parsed.get("english_queries"):
+                # Merge deterministic structural keywords with AI-generated structural keywords so core form never drops
+                ai_skw = [str(x) for x in parsed.get("structural_keywords", [])[:8]]
+                merged_skw = list(dict.fromkeys(ai_skw + fallback["structural_keywords"]))[:10]
                 return {
                     "english_queries": [str(x) for x in parsed.get("english_queries", [])[:4]],
                     "journal_filters": [str(x) for x in parsed.get("journal_filters", [])[:4]],
+                    "structural_keywords": merged_skw,
                     "figure_keywords": [str(x) for x in parsed.get("figure_keywords", [])[:8]],
-                    "commons_queries": [str(x) for x in parsed.get("commons_queries", [])[:3]],
+                    "commons_queries": [str(x) for x in (parsed.get("commons_queries") or fallback["commons_queries"])[:3]],
                     "mode": "builtin_ai_prompt",
                     "promptVersion": PROMPT_VERSION,
                 }
@@ -86,44 +211,13 @@ def _expand_query_with_builtin_ai(
     return {**fallback, "mode": "deterministic_fallback", "promptVersion": PROMPT_VERSION}
 
 
-def _deterministic_expand(topic: str, journal_hint: str, fig_type_hint: str) -> Dict[str, Any]:
-    t = f"{topic} {journal_hint} {fig_type_hint}".lower()
-    en_parts: List[str] = []
-    fig_kw: List[str] = []
-    journals: List[str] = []
-    kw_map = [
-        ("桑基", "Sankey diagram energy flow conservation", ["sankey", "flow", "energy", "material", "balance", "pathway"]),
-        ("芯片", "3D stacked semiconductor chip architecture layers schematic", ["chip", "stacked", "3d", "layer", "device", "wafer", "integrated"]),
-        ("镜像", "mirrored symmetric comparison butterfly clinical cohort schematic", ["mirror", "symmetric", "comparison", "cohort", "paired", "contrast"]),
-        ("决策树", "decision tree branching workflow classification schematic", ["decision", "tree", "branch", "workflow", "algorithm", "pipeline"]),
-        ("四象限", "four quadrant matrix conceptual framework diagram", ["quadrant", "matrix", "framework", "architecture", "system", "module"]),
-        ("光学", "optical cross section lens beam waveguide anatomy schematic", ["optical", "cross-section", "beam", "lens", "light", "photon", "waveguide"]),
-        ("环形弦", "circular chord diagram network connectome architecture", ["chord", "circular", "ring", "network", "interaction", "connectome"]),
-        ("细胞", "cell cross section membrane organelle layered schematic", ["cell", "membrane", "organelle", "cross-section", "pathway", "intracellular"]),
-        ("地铁", "metro subway transit map roadmap pathway schematic", ["metro", "subway", "roadmap", "route", "pathway", "timeline", "station"]),
-    ]
-    for zh, en, fks in kw_map:
-        if zh in t:
-            en_parts.append(en)
-            fig_kw.extend(fks)
-    for jn in (
-        "Nature Energy", "Nature Electronics", "Nature Medicine", "Nature Methods",
-        "Nature Communications", "Science Advances", "Cell Reports", "Nature", "Science", "Cell",
-    ):
-        if jn.lower() in t:
-            journals.append(jn)
-    base_en = " ".join(en_parts) if en_parts else re.sub(r"[^\x20-\x7e]+", " ", topic).strip() or topic
-    queries = [f"{base_en} figure", base_en, f"{base_en} schematic"]
-    return {
-        "english_queries": queries[:3],
-        "journal_filters": journals or ["Nature Communications", "Science Advances"],
-        "figure_keywords": fig_kw or [w for w in base_en.lower().split() if len(w) > 3][:6],
-        "commons_queries": [base_en],
-    }
-
-
-def _extract_pmc_html_figures(pmcid: str, fig_keywords: List[str]) -> List[Dict[str, Any]]:
-    """Fetch NCBI PMC article HTML and parse real `<figure>` captions + hashed CDN image URLs."""
+def _extract_pmc_html_figures(
+    pmcid: str,
+    structural_kw: List[str],
+    fig_keywords: List[str],
+    paper_title: str = "",
+) -> List[Dict[str, Any]]:
+    """Fetch NCBI PMC article HTML and parse ALL `<figure>` captions + hashed CDN image URLs."""
     url = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
     try:
         html_txt = _http_get(url, timeout=9, ua=BROWSER_UA).decode("utf-8", errors="ignore")
@@ -137,10 +231,8 @@ def _extract_pmc_html_figures(pmcid: str, fig_keywords: List[str]) -> List[Dict[
         blk = m.group(1)
         img_urls = re.findall(
             r"https://cdn\.ncbi\.nlm\.nih\.gov/pmc/blobs/[^\"'\s<>]+\.(?:jpg|jpeg|png|webp)",
-            blk,
-            flags=re.I,
+            blk, flags=re.I,
         )
-        # Prefer full figure image over small thumbnail duplicates
         clean_urls = [u for u in dict.fromkeys(img_urls) if "tileshop" not in u.lower()]
         if not clean_urls:
             continue
@@ -151,20 +243,16 @@ def _extract_pmc_html_figures(pmcid: str, fig_keywords: List[str]) -> List[Dict[
         lbl_m = re.search(r"<h[2-6][^>]*>(.*?)</h[2-6]>", blk, flags=re.S | re.I)
         label = _clean_html(lbl_m.group(1))[:48] if lbl_m else f"Fig. {idx}"
         cap_m = re.search(r"<figcaption[^>]*>(.*?)</figcaption>", blk, flags=re.S | re.I)
-        caption = _clean_html(cap_m.group(1)) if cap_m else _clean_html(blk)[:240]
-        hay = f"{label} {caption}".lower()
-        score = sum(3 for kw in fig_keywords if kw.lower() in hay)
-        if re.search(r"\b(?:fig(?:ure)?\.?\s*1|overview|schematic|architecture|diagram|framework)\b", hay):
-            score += 2
+        caption = _clean_html(cap_m.group(1)) if cap_m else _clean_html(blk)[:280]
+        rel = _score_figure_text(f"{label} {caption}", structural_kw, fig_keywords, paper_title)
         figs.append({
             "figId": f"fig{idx}",
             "label": label or f"Fig. {idx}",
-            "caption": caption[:300],
+            "caption": caption[:320],
             "imageUrls": clean_urls[:2],
-            "score": score,
+            "relevanceScore": rel,
         })
 
-    # Fallback scan if figure blocks used non-standard markup
     if not figs:
         for idx, u in enumerate(list(dict.fromkeys(re.findall(
             r"https://cdn\.ncbi\.nlm\.nih\.gov/pmc/blobs/[^\"'\s<>]+\.(?:jpg|jpeg|png|webp)",
@@ -172,10 +260,10 @@ def _extract_pmc_html_figures(pmcid: str, fig_keywords: List[str]) -> List[Dict[
         )))[:4], start=1):
             figs.append({
                 "figId": f"blob{idx}", "label": f"Fig. {idx}", "caption": "",
-                "imageUrls": [u], "score": 1,
+                "imageUrls": [u], "relevanceScore": 0,
             })
 
-    figs.sort(key=lambda x: x["score"], reverse=True)
+    figs.sort(key=lambda x: x["relevanceScore"], reverse=True)
     return figs
 
 
@@ -183,7 +271,7 @@ def _try_download_image(
     urls: List[str],
     out_dir: pathlib.Path,
     stem: str,
-    min_bytes: int = 8192,
+    min_bytes: int = 10240,
 ) -> Optional[pathlib.Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     for u in urls:
@@ -211,8 +299,8 @@ def _try_download_image(
     return None
 
 
-def _search_europe_pmc(query: str, max_hits: int = 8, journal_filter: str = "") -> List[Dict[str, Any]]:
-    q_parts = [f"({query})", "OPEN_ACCESS:Y", "HAS_FT:Y"]
+def _search_europe_pmc(query: str, max_hits: int = 10, journal_filter: str = "") -> List[Dict[str, Any]]:
+    q_parts = [f"({query})", "OPEN_ACCESS:Y", "HAS_FT:Y", 'NOT (PUB_TYPE:"Meeting Abstracts" OR TITLE:"Abstracts from" OR TITLE:"Annual Meeting")']
     if journal_filter:
         jf = journal_filter.replace('"', "").strip()
         if jf:
@@ -220,47 +308,65 @@ def _search_europe_pmc(query: str, max_hits: int = 8, journal_filter: str = "") 
     q_enc = urllib.parse.quote(" AND ".join(q_parts))
     url = (
         f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?"
-        f"query={q_enc}&format=json&pageSize={max_hits}&resultType=core&sort=CITED+desc"
+        f"query={q_enc}&format=json&pageSize={max_hits}&resultType=core&sort=RELEVANCE"
     )
     try:
         data = _http_get_json(url, timeout=14, ua=POLITE_BOT_UA)
-        return (data.get("resultList") or {}).get("result") or []
+        raw = (data.get("resultList") or {}).get("result") or []
+        return [
+            a for a in raw
+            if not _is_junk_paper(
+                str(a.get("title") or ""),
+                str(a.get("journalTitle") or ((a.get("journalInfo") or {}).get("journal") or {}).get("title") or ""),
+            )
+        ]
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
         LOGGER.warning("Europe PMC query failed (%s): %s", query, exc)
         return []
 
 
-def _search_wikimedia_commons(query: str, max_hits: int = 4) -> List[Dict[str, Any]]:
+def _search_wikimedia_commons(
+    query: str,
+    structural_kw: List[str],
+    fig_kw: List[str],
+    max_hits: int = 4,
+) -> List[Dict[str, Any]]:
     q_enc = urllib.parse.quote(query)
     url = (
         f"https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6"
-        f"&gsrsearch={q_enc}&gsrlimit={max_hits}&prop=imageinfo&iiprop=url|extmetadata|size&iiurlwidth=1200&format=json"
+        f"&gsrsearch={q_enc}&gsrlimit={min(max_hits * 2, 10)}"
+        f"&prop=imageinfo&iiprop=url|extmetadata|size|mime&iiurlwidth=1200&format=json"
     )
     try:
         data = _http_get_json(url, timeout=12, ua=POLITE_BOT_UA)
         pages = (data.get("query") or {}).get("pages") or {}
         out = []
-        for p in pages.values():
+        for p in sorted(pages.values(), key=lambda x: int(x.get("index", 999))):
             ii = (p.get("imageinfo") or [{}])[0]
             meta = ii.get("extmetadata") or {}
             thumb = ii.get("thumburl") or ii.get("url") or ""
-            if not thumb or thumb.lower().endswith((".pdf", ".djvu", ".ogg", ".webm")):
+            if not thumb or thumb.lower().endswith((".pdf", ".djvu", ".ogg", ".webm", ".tif", ".tiff")):
                 continue
+            title = str(p.get("title") or "").replace("File:", "")
+            cap = _clean_html((meta.get("ImageDescription") or {}).get("value", ""))[:260]
+            rel = _score_figure_text(f"{title} {cap}", structural_kw, fig_kw)
             out.append({
                 "channel": "wikimedia",
                 "source": "Wikimedia Commons",
-                "title": str(p.get("title") or "").replace("File:", ""),
+                "title": title,
                 "journal": "Wikimedia Commons",
                 "year": "",
                 "doi": "",
                 "pmcid": "",
                 "license": (meta.get("LicenseShortName") or {}).get("value", "CC"),
-                "caption": _clean_html((meta.get("ImageDescription") or {}).get("value", ""))[:240],
+                "caption": cap,
                 "imageUrls": [thumb],
                 "pageUrl": ii.get("descriptionurl", ""),
-                "score": 1,
+                "relevanceScore": rel,
+                "score": rel + 2,
             })
-        return out
+        out.sort(key=lambda x: x["relevanceScore"], reverse=True)
+        return out[:max_hits]
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
         LOGGER.warning("Wikimedia Commons query failed (%s): %s", query, exc)
         return []
@@ -271,6 +377,7 @@ def _search_agy_web_fallback(
     topic: str,
     journal_hint: str,
     fig_type_hint: str,
+    structural_kw: List[str],
     fig_keywords: List[str],
     cache_dir: pathlib.Path,
     download: bool,
@@ -281,8 +388,8 @@ def _search_agy_web_fallback(
     prompt = build_web_search_fallback_prompt(topic, journal_hint, fig_type_hint)
     try:
         proc = subprocess.run(
-            [agy_bin, "-p", prompt, "--output-format", "text", "--disable-slash-commands", "--print-timeout", "75s"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
+            [agy_bin, "-p", prompt, "--output-format", "text", "--disable-slash-commands", "--print-timeout", "90s"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=105,
         )
         raw = (proc.stdout or "").strip()
         m = re.search(r"\{.*\}", raw, flags=re.S)
@@ -295,8 +402,11 @@ def _search_agy_web_fallback(
         return []
 
     out: List[Dict[str, Any]] = []
-    for idx, c in enumerate(items[:4], start=1):
+    for idx, c in enumerate(items[:5], start=1):
         if not isinstance(c, dict):
+            continue
+        title = str(c.get("title") or topic)
+        if _is_junk_paper(title, str(c.get("journal") or "")):
             continue
         pmcid = str(c.get("pmcid") or "").strip().upper()
         if pmcid and not pmcid.startswith("PMC"):
@@ -304,12 +414,14 @@ def _search_agy_web_fallback(
         img_urls: List[str] = []
         fig_lbl = str(c.get("figureLabel") or f"Fig. {idx}")
         cap = str(c.get("caption") or "")
+        rel = _score_figure_text(f"{fig_lbl} {cap} {title}", structural_kw, fig_keywords, title)
         if pmcid:
-            pmc_figs = _extract_pmc_html_figures(pmcid, fig_keywords)
+            pmc_figs = _extract_pmc_html_figures(pmcid, structural_kw, fig_keywords, title)
             if pmc_figs:
                 img_urls.extend(pmc_figs[0]["imageUrls"])
                 fig_lbl = pmc_figs[0]["label"] or fig_lbl
                 cap = pmc_figs[0]["caption"] or cap
+                rel = max(rel, pmc_figs[0]["relevanceScore"])
         direct = str(c.get("imageUrl") or "").strip()
         if direct.startswith(("http://", "https://")) and direct not in img_urls:
             img_urls.append(direct)
@@ -317,18 +429,19 @@ def _search_agy_web_fallback(
         out.append({
             "channel": "agy_web_fallback",
             "source": "Antigravity Web Search",
-            "title": str(c.get("title") or topic),
-            "journal": str(c.get("journal") or journal_hint),
+            "title": title,
+            "journal": str(c.get("journal") or journal_hint or "Web Reference"),
             "year": str(c.get("year") or ""),
             "doi": str(c.get("doi") or ""),
             "pmcid": pmcid,
             "license": str(c.get("license") or "Reference"),
             "figureLabel": fig_lbl,
-            "caption": cap[:300],
+            "caption": cap[:320],
             "imageUrl": img_urls[0] if img_urls else "",
             "pageUrl": str(c.get("pageUrl") or (f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/" if pmcid else "")),
             "localPath": str(local_p) if local_p else "",
-            "score": 4 if local_p else 1,
+            "relevanceScore": max(rel, 6 if local_p else rel),
+            "score": rel + (6 if local_p else 0),
             "matchedQuery": topic,
         })
     return out
@@ -336,6 +449,7 @@ def _search_agy_web_fallback(
 
 def _process_pmc_article(
     art: Dict[str, Any],
+    structural_kw: List[str],
     fig_keywords: List[str],
     cache_dir: pathlib.Path,
     download: bool,
@@ -344,18 +458,21 @@ def _process_pmc_article(
     pmcid = str(art.get("pmcid") or "").strip()
     if not pmcid:
         return None
-    figs = _extract_pmc_html_figures(pmcid, fig_keywords)
+    title = str(art.get("title") or "")
+    j_title = str(art.get("journalTitle") or ((art.get("journalInfo") or {}).get("journal") or {}).get("title") or "")
+    if _is_junk_paper(title, j_title):
+        return None
+    figs = _extract_pmc_html_figures(pmcid, structural_kw, fig_keywords, title)
     if not figs:
         return None
     best = figs[0]
+    rel = int(best.get("relevanceScore", 0))
     local_p = _try_download_image(best["imageUrls"], cache_dir, f"{pmcid}_{best['figId']}") if download else None
-    j_title = str(art.get("journalTitle") or ((art.get("journalInfo") or {}).get("journal") or {}).get("title") or "")
-    # Boost top-tier OA journals slightly in ranking
     j_bonus = 2 if any(k in j_title.lower() for k in ("nature", "science", "cell", "pnas", "elife")) else 0
     return {
         "channel": "oa_pmc",
         "source": "Europe PMC + NCBI PMC OA",
-        "title": str(art.get("title") or ""),
+        "title": title,
         "journal": j_title,
         "year": str(art.get("pubYear") or ""),
         "doi": str(art.get("doi") or ""),
@@ -366,9 +483,61 @@ def _process_pmc_article(
         "imageUrl": best["imageUrls"][0],
         "pageUrl": f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/",
         "localPath": str(local_p) if local_p else "",
-        "score": best["score"] + j_bonus + (4 if local_p else 0),
+        "relevanceScore": rel,
+        "score": rel + j_bonus + (3 if local_p else 0),
         "matchedQuery": matched_q,
     }
+
+
+def _rerank_candidates_with_builtin_ai(
+    agy_bin: str,
+    topic: str,
+    fig_type_hint: str,
+    candidates: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Fast caption/title relevance reranker promoting the most visually faithful diagram to #1."""
+    dl = [c for c in candidates if c.get("localPath")]
+    if not agy_bin or len(dl) < 2:
+        return candidates
+    brief = [
+        {
+            "idx": i,
+            "channel": c.get("channel", ""),
+            "journal": c.get("journal", ""),
+            "title": (c.get("title") or "")[:110],
+            "figureLabel": c.get("figureLabel", ""),
+            "caption": (c.get("caption") or "")[:200],
+            "heuristicScore": c.get("relevanceScore", 0),
+        }
+        for i, c in enumerate(dl[:8])
+    ]
+    prompt = build_search_rerank_prompt(topic, fig_type_hint, json.dumps(brief, ensure_ascii=False))
+    try:
+        proc = subprocess.run(
+            [agy_bin, "-p", prompt, "--output-format", "text", "--disable-slash-commands", "--print-timeout", "35s"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45,
+        )
+        m = re.search(r"\{.*\}", (proc.stdout or "").strip(), flags=re.S)
+        if m:
+            parsed = json.loads(m.group(0))
+            order = parsed.get("ranked_indices") or []
+            if isinstance(order, list) and order:
+                picked: List[Dict[str, Any]] = []
+                used: set[int] = set()
+                for idx in order:
+                    if isinstance(idx, int) and 0 <= idx < len(dl) and idx not in used:
+                        used.add(idx)
+                        item = dict(dl[idx])
+                        item["rerankReason"] = str(parsed.get("reason") or "")[:120]
+                        picked.append(item)
+                for i, c in enumerate(dl):
+                    if i not in used:
+                        picked.append(c)
+                rest = [c for c in candidates if not c.get("localPath")]
+                return picked + rest
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        LOGGER.debug("Search candidate rerank skipped: %s", exc)
+    return candidates
 
 
 def run_builtin_ai_search(
@@ -392,6 +561,7 @@ def run_builtin_ai_search(
     expanded = _expand_query_with_builtin_ai(agy_bin if use_ai_expand else "", q_clean, journal_hint, fig_type_hint)
     en_queries = expanded.get("english_queries") or [q_clean]
     j_filters = expanded.get("journal_filters") or []
+    structural_kw = expanded.get("structural_keywords") or []
     fig_keywords = expanded.get("figure_keywords") or []
 
     cache_dir = project_dir / "drafts" / "ai_search_cache"
@@ -402,28 +572,25 @@ def run_builtin_ai_search(
         channels_used.append("oa_pmc")
         seen_pmc: set[str] = set()
         raw_arts: List[tuple[Dict[str, Any], str]] = []
-        # Pass 1: journal-focused OA queries (e.g., Nature Communications / Science Advances / target journal)
         for jf in j_filters[:2]:
-            for art in _search_europe_pmc(en_queries[0], max_hits=5, journal_filter=jf):
+            for art in _search_europe_pmc(en_queries[0], max_hits=6, journal_filter=jf):
                 pmcid = str(art.get("pmcid") or "").strip()
                 if pmcid and pmcid not in seen_pmc:
                     seen_pmc.add(pmcid)
-                    raw_arts.append((art, f'{en_queries[0]} [JOURNAL:{jf}]'))
-        # Pass 2: broad OA queries across all PMC full-text journals
+                    raw_arts.append((art, f"{en_queries[0]} [JOURNAL:{jf}]"))
         for eq in en_queries[:3]:
-            if len(raw_arts) >= max_results * 2 + 4:
+            if len(raw_arts) >= max_results * 3:
                 break
-            for art in _search_europe_pmc(eq, max_hits=6):
+            for art in _search_europe_pmc(eq, max_hits=8):
                 pmcid = str(art.get("pmcid") or "").strip()
                 if pmcid and pmcid not in seen_pmc:
                     seen_pmc.add(pmcid)
                     raw_arts.append((art, eq))
 
-        # Parallel HTML figure extraction + CDN download
         with ThreadPoolExecutor(max_workers=4) as ex:
             futs = [
-                ex.submit(_process_pmc_article, art, fig_keywords, cache_dir, download, mq)
-                for art, mq in raw_arts[: max(10, max_results * 2)]
+                ex.submit(_process_pmc_article, art, structural_kw, fig_keywords, cache_dir, download, mq)
+                for art, mq in raw_arts[: max(12, max_results * 3)]
             ]
             for fut in as_completed(futs):
                 try:
@@ -434,30 +601,38 @@ def run_builtin_ai_search(
                 if item:
                     candidates.append(item)
 
-        # Supplement with Wikimedia Commons if fewer than 2 downloaded OA paper figures
-        if len([c for c in candidates if c.get("localPath")]) < 2:
+        # Count HIGH-RELEVANCE downloaded figures, NOT merely any random downloaded image!
+        rel_dl = len([c for c in candidates if c.get("localPath") and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
+        if rel_dl < 2:
             channels_used.append("wikimedia")
-            for cq in (expanded.get("commons_queries") or [en_queries[0]])[:1]:
-                for item in _search_wikimedia_commons(cq, max_hits=3):
+            for cq in (expanded.get("commons_queries") or [en_queries[0]])[:2]:
+                for item in _search_wikimedia_commons(cq, structural_kw, fig_keywords, max_hits=3):
                     local_p = _try_download_image(item["imageUrls"], cache_dir, f"wc_{item['title']}") if download else None
                     item["localPath"] = str(local_p) if local_p else ""
                     item["imageUrl"] = item["imageUrls"][0]
                     item["figureLabel"] = item["title"][:48]
                     item["matchedQuery"] = cq
                     if local_p:
-                        item["score"] = item.get("score", 1) + 2
+                        item["score"] = item.get("score", 1) + 3
                     candidates.append(item)
 
-    # Channel 2: Antigravity Web-Search Fallback when OA hits are thin or explicitly requested
-    dl_count = len([c for c in candidates if c.get("localPath")])
-    if (channel == "web" or (use_web_fallback and dl_count < 2)) and agy_bin:
+    # Trigger Channel 2 (Antigravity Web-Search Fallback) when high-relevance OA hits < 2 OR channel=="web"
+    rel_dl_after = len([c for c in candidates if c.get("localPath") and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
+    if (channel == "web" or (use_web_fallback and rel_dl_after < 2)) and agy_bin:
         channels_used.append("agy_web_fallback")
         web_items = _search_agy_web_fallback(
-            agy_bin, q_clean, journal_hint, fig_type_hint, fig_keywords, cache_dir, download,
+            agy_bin, q_clean, journal_hint, fig_type_hint, structural_kw, fig_keywords, cache_dir, download,
         )
         candidates.extend(web_items)
 
-    candidates.sort(key=lambda x: (1 if x.get("localPath") else 0, x.get("score", 0)), reverse=True)
+    candidates.sort(
+        key=lambda x: (1 if x.get("localPath") else 0, int(x.get("relevanceScore") or 0), int(x.get("score") or 0)),
+        reverse=True,
+    )
+    if agy_bin and use_ai_expand:
+        candidates = _rerank_candidates_with_builtin_ai(agy_bin, q_clean, fig_type_hint, candidates)
+
+    top = candidates[:max_results]
     return {
         "ok": True,
         "query": q_clean,
@@ -466,8 +641,10 @@ def run_builtin_ai_search(
         "expansionMode": expanded.get("mode", ""),
         "expandedQueries": en_queries,
         "journalFilters": j_filters,
+        "structuralKeywords": structural_kw,
         "figureKeywords": fig_keywords,
-        "downloadedCount": len([c for c in candidates[:max_results] if c.get("localPath")]),
-        "count": len(candidates[:max_results]),
-        "results": candidates[:max_results],
+        "highRelevanceCount": len([c for c in top if c.get("localPath") and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE]),
+        "downloadedCount": len([c for c in top if c.get("localPath")]),
+        "count": len(top),
+        "results": top,
     }

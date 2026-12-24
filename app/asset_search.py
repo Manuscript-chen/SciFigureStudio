@@ -25,7 +25,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Tuple
 
 LOGGER = logging.getLogger("scifigure.asset_search")
-USER_AGENT = "SciFigureStudio/4.3 (Academic Open-Access Asset Search; mailto:research@scifigurestudio.local)"
+USER_AGENT = "SciFigureStudio/4.4 (https://github.com/scifigurestudio; research@example.org)"
+_PHOTO_JUNK_RE = re.compile(r"\b(?:flag_of|coat_of_arms|logo|emblem|seal_of|signature|pictogram|button|arrow_icon|commons-logo)\b", re.I)
 
 TILE_PROVIDERS: Dict[str, Dict[str, Any]] = {
     "light_gray": {
@@ -228,6 +229,10 @@ def _search_commons_assets(
             continue
         meta = ii.get("extmetadata") or {}
         title = str(p.get("title") or "").replace("File:", "")
+        if kind == "photo" and _PHOTO_JUNK_RE.search(title):
+            continue
+        if kind == "photo" and (int(ii.get("width") or 0) < 220 or int(ii.get("height") or 0) < 160):
+            continue
         lic = (meta.get("LicenseShortName") or {}).get("value", "CC/PD")
         local_path = ""
         if download:
@@ -296,9 +301,9 @@ def search_visual_assets(
                 return _search_iconify_one(cache_dir, sq, max_results=per_q, download=download)
             if k == "svg":
                 return _search_commons_assets(cache_dir, sq, kind="svg", max_results=per_q, download=download)
-            if k == "photo":
-                res = _search_openverse(cache_dir, sq, max_results=per_q, download=download)
-                return res if res else _search_commons_assets(cache_dir, sq, kind="photo", max_results=per_q, download=download)
+            if k in ("photo", "illustration"):
+                res = _search_commons_assets(cache_dir, sq, kind="photo", max_results=per_q, download=download)
+                return res if res else _search_openverse(cache_dir, sq, max_results=per_q, download=download)
             return _search_iconify_one(cache_dir, sq, max_results=per_q, download=download)
 
         with ThreadPoolExecutor(max_workers=min(6, len(sub_queries))) as pool:
@@ -314,12 +319,12 @@ def search_visual_assets(
             results.extend(_search_iconify_one(cache_dir, sq, max_results=max_results, download=download))
         elif k == "svg":
             results.extend(_search_commons_assets(cache_dir, sq, kind="svg", max_results=max_results, download=download))
-        elif k == "photo":
-            ov = _search_openverse(cache_dir, sq, max_results=max(2, max_results // 2 + 1), download=download)
-            results.extend(ov)
+        elif k in ("photo", "illustration"):
+            wc = _search_commons_assets(cache_dir, sq, kind="photo", max_results=max_results, download=download)
+            results.extend(wc)
             rem = max(0, max_results - len(results))
             if rem > 0:
-                results.extend(_search_commons_assets(cache_dir, sq, kind="photo", max_results=rem, download=download))
+                results.extend(_search_openverse(cache_dir, sq, max_results=rem, download=download))
         else:
             half = max(2, max_results // 2)
             results.extend(_search_iconify_one(cache_dir, sq, max_results=half, download=download))

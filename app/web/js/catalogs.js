@@ -280,6 +280,7 @@ export const ERROR_MESSAGES = {
   ERR_INVALID_OP: "画布修改参数不完整。",
   ERR_UNSUPPORTED_OP: "包含当前版本未支持的操作。",
   ERR_MATH_SYNTAX: "公式语法有误，请检查括号或 LaTeX 写法。",
+  ERR_TEMPLATE_GATE: "内置标杆模板入库门禁拦截：当前画布仍存在重叠、文字压线/压框、越界或火柴人/圆点占位警告，请先修清再入库。",
   ERR_CHART_DATA: "图表数据格式有误，请检查表头与逗号/制表符分隔的数值。",
   ERR_INVALID_TEMPLATE: "模板名称不能为空，且当前画布需包含可保存元素。",
   ERR_INVALID_ICON: "图标编号无效。",

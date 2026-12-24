@@ -164,6 +164,7 @@ def main() -> int:
     p_st.add_argument("--reusable-slots", default="")
     p_st.add_argument("--tags", default="")
     p_st.add_argument("--builtin", action="store_true", help="Also write verified benchmark template into repo app/web/assets/templates_benchmark.json")
+    p_st.add_argument("--allow-draft", action="store_true", help="Allow saving with status=pending_review even if geometric audit has non-zero hits")
 
     args = ap.parse_args()
     srv = args.server.rstrip("/")
@@ -198,6 +199,17 @@ def main() -> int:
         return 0 if res.get("ok") else 1
 
     if args.cmd == "save-template":
+        gate_ren: Dict[str, Any] = {}
+        if args.builtin:
+            gate_ren = _http_json(f"{srv}/api/render", {"figId": fig_id, "scale": 1.5}, timeout=90)
+            fails = {
+                k: int(gate_ren.get(k) or 0)
+                for k in ("overlapCount", "textLineHitCount", "textBorderHitCount", "oobCount", "stickFigureCount", "placeholderDotCount")
+                if int(gate_ren.get(k) or 0) > 0
+            }
+            if fails and not args.allow_draft:
+                print(json.dumps({"ok": False, "code": "ERR_TEMPLATE_GATE", "error": "Built-in template gate blocked: fix all visual/geometric defects first.", "metrics": fails}, ensure_ascii=False, indent=2))
+                return 2
         boot = _http_json(f"{srv}/api/bootstrap")
         sc = (boot.get("scenes") or {}).get(fig_id) or {}
         fig_meta = next((f for f in ((boot.get("payload") or {}).get("figures") or []) if f.get("id") == fig_id), {})
@@ -216,10 +228,11 @@ def main() -> int:
             entry = dict(res.get("template") or tpl_payload)
             entry["cat"] = cat_map.get(args.category, args.category if args.category in ("isometric", "flowchart", "architecture", "mcm_cumcm", "roadmap", "radial", "pathway", "lens", "diagram") else "mcm_cumcm")
             entry["benchmark"] = True
+            entry["status"] = "pending_review" if args.allow_draft else "verified"
             cur_list = [t for t in cur_list if str(t.get("id")) != str(entry.get("id"))]
             cur_list.append(entry)
             bp.write_text(json.dumps(cur_list, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        print(json.dumps({"ok": res.get("ok"), "id": (res.get("template") or {}).get("id"), "builtinSynced": bool(args.builtin and res.get("ok")), "totalCustom": len(res.get("templates") or [])}, ensure_ascii=False, indent=2))
+        print(json.dumps({"ok": res.get("ok"), "id": (res.get("template") or {}).get("id"), "builtinSynced": bool(args.builtin and res.get("ok")), "status": "pending_review" if args.allow_draft else "verified", "totalCustom": len(res.get("templates") or [])}, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 
     if args.cmd == "inspect":

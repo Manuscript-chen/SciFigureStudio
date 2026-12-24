@@ -10,7 +10,7 @@ from __future__ import annotations
 import pathlib
 from typing import Any, Dict, List
 
-PROMPT_VERSION = "v2.1"
+PROMPT_VERSION = "v2.2"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -73,7 +73,7 @@ def build_canvas_ai_prompt(
             "  逐项拆解并量化：① 原始宽高比与外边距；② 底色与分区骨架（列数、行高比例、虚线/实线框边界、竖条/横栏占比）；③ 精准色彩体系（精确 hex 色值、填充透明度、边框粗细与虚实）；④ 字体家族（衬线 Times New Roman/Georgia、无衬线 Arial/Segoe UI、中文宋体/黑体）、字号层级、加粗斜体与旋转角度；⑤ 每一条连线的起止点、弯折拐点、弧度、线型与箭型；⑥ 每一幅子数据图的坐标系类型、轴范围、刻度、曲线/柱体/场分布形态与图例位置；⑦ 每一枚图标/徽章/花括号/公式的相对坐标。\n"
             f"步骤 2（画布初始化与分层构建）：先调用 1 次 `inspect`（已输出精简逐行 ID、坐标与关键样式表；若需查看某几个元素的完整 `styleSpec`/`csvData`/`svgMarkup`，只调用 `studio_tools.py inspect --fig {fig_id} --ids id1,id2`，**严禁直接 `read_file` 读取 `editable/.studio_scenes/*_scene.json` 或 `app/` 源码文件**，因为 scene.json 内含数百 KB 渲染缓存与 Base64 图像，分页读取必然超时！），再把本次完整操作列表用 `write_file`/`write_to_file` 写入 `drafts/tmp_ops_{fig_id}.json` 并通过 `studio_tools.py apply --ops-file` 一次原子提交（Windows PowerShell 严禁用 `--ops '[...]'` 传大段 JSON）。先用 `set_canvas` 匹配参考图宽高比，并严格按 6 档标准 Z 序带分层搭建：【底层纸面/实景基底 `z=1~8` → 科研图表/地理底图 `z=10~15` → 分区框与卡片形状 `z=16~19` → 连线箭头 `z=20~24` → 前景图标/标本/矢量徽章 `z=25~30` → 顶层文字 `add_text` 与公式 `add_formula` `z=32~40`】；局部换底或替换旧元素时必须同步 `delete`/`batch_delete` 清除被替代的旧层，严禁新旧层互压发灰。\n"
             "  - 严格模拟真人在软件内拼装：把每个独立方框、标题、标注、连线、子图表、独立小图标拆分成各自独立可点击编辑的画布元素（禁止把整张图或整个大区块打包成单一巨型 `add_raw_svg`）；`add_raw_svg` 仅用于单个局部小图标/徽章/花括号/手绘特殊轮廓等非标准几何装饰。\n"
-            "  - **材质与精细度铁律（拒绝低幼简笔画与错配图标）**：严格对齐原图的媒介质感——① 若原图包含真实照片、卫星/显微实拍、低空城市立体街景、写实生态球/场景插画或复杂纹理底图，**绝不用高饱和纯色矩形+火柴人/简笔几何块敷衍**，应先调用 `search --mode asset --kind photo` 搜索对应开放许可高清实景素材并用 `add_image`（配 `clip_shape:\"circle|roundrect\"`、`soft_edge`、`opacity`）与上层矢量元素精细叠合；**检索结果必须核对语义匹配，严禁拿无关图标（如洗手间人形）充数**；② 若原图包含真实城市路网或真实海岸线/海底地形经纬图，应先调用 `search --mode map_tile --bbox ...` 拉取真实开放地理底图并传给 `grid_map`/`field_panel` 的 `style_spec.basemapPath`；③ 若原图含专业图标、人群队列、沙漏、无人机、摄像头、账本、拓扑网或生物结构，优先直用本地 149+ `add_specimen`（或 `search --mode asset --kind icon|svg` + `add_raw_svg(svg_file=...)`）精准配色置入；④ 字体必须严格还原字重与对比度（浅底一律配深炭墨 `#1e293b`，严禁在浅蓝/浅粉底上用看不清的白字；重磅展示体用 `font_weight: 800~900`）。\n"
+            "  - **材质与精细度铁律（严禁将写实内容降级为简笔画/圆点拼图/火柴人）**：严格对齐原图的媒介质感——① 若原图包含真实照片、**H&E 病理切片/显微实拍、低空城市航拍/夜景实景、写实水彩生态/珊瑚礁场景或实物装备照片**，**严禁用纯色嫩绿矩形、火柴人、简笔几何块或几十个紫色圆点拼盘敷衍**（引擎 `render` 已开启 `stickFigureCount` 与 `placeholderDotCount` 自动校验并拦截入库！），必须先调用 `search --mode asset --kind photo`（直连 Wikimedia Commons 高清 CC/PD 实景与科学插画库）获取对应写实素材并用 `add_image`（配 `clip_shape:\"circle|roundrect\"`、`soft_edge`、`opacity`）与上层矢量精细叠合；**嵌入多幅微缩子图时，每一幅的语义主题与数量必须 1:1 忠实对齐原图（例如原图第 4 行有 2 张对比微图必须画 2 张，底行 6 张微图必须各自匹配真实内容，严禁拿无关图偷换）**；② 若原图包含真实城市路网或真实海岸线/海底地形经纬图，应先调用 `search --mode map_tile --bbox ...` 拉取真实开放地理底图并传给 `grid_map`/`field_panel` 的 `style_spec.basemapPath`；③ 若原图含专业图标、人群队列、沙漏、无人机、摄像头、账本、拓扑网或生物结构，优先直用本地 149+ `add_specimen`（或 `search --mode asset --kind icon|svg` + `add_raw_svg(svg_file=...)`）精准配色置入；④ 字体必须严格还原字重与对比度（浅底一律配深炭墨 `#1e293b`，严禁在浅蓝/浅粉底上用看不清的白字；重磅展示体用 `font_weight: 800~900`）。\n"
             "  - **顶刊与国自然克制审美铁律（去 AI 味 PPT 框）**：若原图采用无重描边柔色泳道/淡雾分区（如 Nature Protocols、Nature Machine Intelligence、PMC 顶刊综述），分区底板务必设 `stroke_mode:\"none\"` + 低饱和微浅底色（`fill_opacity: 0.14~0.28`），**严禁给每个局部文字强加粗黑圆角矩形 PPT 框**；短距过渡实心箭（`solid_block_arrow`）保持 `width: 3~6` 克制纤巧；微型字母块/碱基块/序号徽章可直接传紧凑尺寸 `w: 11~18, h: 11~18`（引擎精准渲染不强撑大）。\n"
             "  - 对定量数据图/统计图/三维图/场图/热力地图：优先使用软件内置 `add_chart` 的可编程声明式参数精确还原坐标轴、刻度、颜色、图例与数据趋势，切忌用几个粗糙矩形敷衍代替数据图。\n"
             "  - 对嵌入框架内部的紧凑微图（`w < 240` 或 `h < 120`）：务必传 `card_border:false`；若为纯缩略热图/3D微图/散点微图（`< 140px`），**必须传 `borderless:true` 且 `style_spec.colorbar:false`**，引擎将彻底隐藏 3D/2D 坐标刻度与图例并严格视口裁切，杜绝刻度数字或图例溢界污染邻近文字！\n"
@@ -83,7 +83,7 @@ def build_canvas_ai_prompt(
             "  立刻用读图工具打开返回的 `comparePath`（左：目标参考图，右：SciFigureStudio 实渲图），以**出版级审稿人零容忍眼光**逐块做像素级目视比对（**严禁把 2D 脚本指标 `overlaps=0 / oob=0` 当作达标证明！**）：\n"
             "  检查清单：① 构图与各区宽高比例、留白均衡是否 1:1 对齐；② **3D 图表（`bar3d`/`area3d_stacked`/`surface3d_custom`）的前后排深度遮挡关系、柱宽间距、视角 `elev/azim`、立体纵深与坐标轴标签贴合度（轴标题绝不与刻度数字碰撞）**；③ 地理热力/物理场图底图是否干净无地名文字杂讯（城市网格优先 `street_nolabels`）、海洋流线/风场/波浪是否被陆地岸线干净裁切不跨陆地乱画；④ 配色色相、明度与色阶是否精准；⑤ 字体家族、字重、字号落差、加粗/斜体与换行是否精准；⑥ 所有箭头粗细、对齐、弧度、虚实与文字零压线；⑦ 图表内部数据标签、图例、刻度朝向与微图标细节是否齐全锐利。\n"
             "步骤 4（高效迭代精修与收敛预算）：\n"
-            "  - 把步骤 3 发现的全部偏差整理成**一次性批量 ops** 提交修正（重点核查 `render` 返回的 `overlapCount`、`textLineHitCount`、`textBorderHitCount` 与 `oobCount`，以及图表内部数据标签有无压住曲线或相互挤压，全部清零！），随后执行第 2 次 `render --compare` 并目视确认零重叠、零字压线、零字压框且高度还原；\n"
+            "  - 把步骤 3 发现的全部偏差整理成**一次性批量 ops** 提交修正（必须把 `render` 返回的 `overlapCount`、`textLineHitCount`、`textBorderHitCount`、`oobCount`、`stickFigureCount`、`placeholderDotCount` **全部清零**；密集连线网上的标签可加 `white_halo:true` 或微调拐点避让标签，绝不允许留着压线/压框收尾！），随后执行第 2 次 `render --compare` 并目视确认全部 6 项指标清零且视觉高度还原；\n"
             "  - **严格时间与检索预算（严禁超时空画布）**：外部素材/底图检索最多执行 **2~3 条命令**（多枚图标用 `--query \"a|b|c|d\" --kind icon --max-results 1` 一次并行拿齐；地理底图直接选定 1 种合适 `style` 拉取，勿反复试多种样式；**严禁对下载的 `.svg` 图标逐一 `read_file` 或写 Python 像素采样脚本拖延时间**，Iconify `.svg` 直接传给 `add_raw_svg(svg_file=...)` 即可），务必在启动后 **2.5 分钟内完成首次完整 `apply --ops-file`**，把剩余时间留给 `render --compare` 与高保真视觉精修；全流程控制在 **2 轮视觉自查精修以内**（最多调用 3 次 `render`），一旦达到高保真且零重叠零越界立刻停止微调、用 3~5 句简洁中文汇报完成情况与可编辑层数。\n\n"
             f"{_CANVAS_OPS_CHEATSHEET}\n\n"
             "命令示例：\n"
@@ -136,15 +136,28 @@ def build_search_expansion_prompt(topic: str, journal_hint: str = "", fig_type_h
         f"你是 SciFigureStudio（内置搜索提示词版本 {PROMPT_VERSION}）科研原图文献检索专家。\n"
         "请把用户的中文或英文配图主题转化为精准的开放获取（Open Access）学术文献检索词，用于 Europe PMC 与 OpenAlex 检索含高质量对应图件的论文。\n"
         "严格仅输出一个 JSON 对象，不要包含 Markdown 代码块或任何多余文字：\n"
-        '{"english_queries":["query1","query2","query3"],"journal_filters":["Journal Name 1"],"figure_keywords":["keyword1","keyword2","keyword3","keyword4"],"commons_queries":["wikimedia query 1"]}\n'
+        '{"english_queries":["query1","query2","query3"],"journal_filters":["Journal Name 1"],"structural_keywords":["exact visual form 1","exact visual form 2"],"figure_keywords":["keyword1","keyword2","keyword3","keyword4"],"commons_queries":["wikimedia diagram query 1"]}\n'
         "要求：\n"
-        "- `english_queries`：3 条由精准到宽泛的英文学术检索词（包含目标期刊名或相近顶刊+图示视觉结构词，如 flow diagram / schematic architecture / cross-section 等）；\n"
-        "- `journal_filters`：1~3 个标准英文期刊全称或缩写（若用户提到 Nature/Science/Cell 子刊，优先包含对应开放获取高频姊妹刊如 Nature Communications, Science Advances, Cell Reports, npj 等以保证能拿到公开 OA 原图）；\n"
-        "- `figure_keywords`：4~8 个用于匹配论文 `<fig>` 图题与正文的视觉结构英文关键词；\n"
-        "- `commons_queries`：1~2 条适合 Wikimedia Commons 检索开放矢量/科研示意图的英文词。\n\n"
+        "- `english_queries`：3 条由精准到宽泛的英文学术检索词（紧扣**目标图示形态词**如 Sankey diagram / 3D stacked chip / butterfly mirrored plot / decision tree / four-quadrant matrix / optical cross-section / circular chord diagram / cell cross-section / metro transit map roadmap）；\n"
+        "- `journal_filters`：1~3 个标准英文期刊全称（优先包含 Nature Communications, Science Advances, Nature Methods, Cell Reports, npj 等 OA 顶刊）；\n"
+        "- `structural_keywords`：3~6 个必须出现在图注中的**核心视觉形态词**（用于过滤跑题的 PCA/热图/会议摘要，严禁填宽泛词如 model/system/analysis）；\n"
+        "- `figure_keywords`：4~8 个辅助匹配图注的视觉英文关键词；\n"
+        "- `commons_queries`：1~2 条适合 Wikimedia Commons 精准检索开放科研示意图/结构的英文词。\n\n"
         f"目标主题：{topic}\n"
         f"期刊提示：{journal_hint or '自动推断'}\n"
         f"图示类型提示：{fig_type_hint or '自动推断'}"
+    )
+
+
+def build_search_rerank_prompt(topic: str, fig_type_hint: str, candidates_json: str) -> str:
+    """Built-in prompt to rerank downloaded figure candidates by true visual-structure relevance."""
+    return (
+        f"你是 SciFigureStudio（内置检索引擎 {PROMPT_VERSION}）科研图示相关性重排专家。\n"
+        "请根据目标配图的【视觉结构与版式形态】（而非仅仅论文领域字面相近），把下方已下载候选图按真实贴题度从高到低排序，把跑题的通用曲线/热图/PCA/摘要排到末尾。\n"
+        '严格仅输出一个 JSON 对象：{"ranked_indices":[最贴题idx, 次贴题idx, ...],"reason":"一句话说明为何首选项最贴合视觉结构"}\n\n'
+        f"目标主题：{topic}\n"
+        f"目标视觉形态：{fig_type_hint}\n"
+        f"候选图列表：{candidates_json}"
     )
 
 

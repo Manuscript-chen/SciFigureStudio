@@ -258,12 +258,16 @@ class AgyBridge:
                     eff_effort = tier
                 else:
                     eff_effort = ""
+        print_timeout = str(os.environ.get("SCIFIGURE_PRINT_TIMEOUT") or "1200s").strip()
+        if not re.match(r"^\d+[smh]$", print_timeout):
+            print_timeout = "1200s"
         cmd = [
             self.agy_bin, "-p", prompt,
             "--output-format", "stream-json",
             "--mode", "auto",
             "--dangerously-skip-permissions",
             "--disable-slash-commands",
+            "--print-timeout", print_timeout,
             "--add-dir", str(app_dir),
         ]
         if eff_model:

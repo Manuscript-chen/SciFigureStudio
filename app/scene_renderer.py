@@ -125,6 +125,8 @@ def render_live_figure(
                             const geo = api.getGeometry();
                             const textLineHits = [];
                             const textBorderHits = [];
+                            const stickFigureWarnings = [];
+                            const placeholderDotWarnings = [];
                             const svgEl = document.getElementById("mainSvg");
                             if (svgEl) {
                                 const textEls = Array.from(svgEl.querySelectorAll("#addedLayer g.kind-text, #addedLayer g.kind-formula"));
@@ -176,14 +178,44 @@ def render_live_figure(
                                         }
                                     }
                                 }
+                                // Automated anti-stick-figure & dot-spam microscopy placeholder audit
+                                const vecGroups = Array.from(svgEl.querySelectorAll("#addedLayer g.svg-atom"));
+                                for (const g of vecGroups) {
+                                    const bid = g.getAttribute("data-bid") || "";
+                                    if (!bid.startsWith("add_vec_")) continue;
+                                    const circles = Array.from(g.querySelectorAll("circle, ellipse"));
+                                    const lines = Array.from(g.querySelectorAll("line"));
+                                    const paths = Array.from(g.querySelectorAll("path"));
+                                    const polys = Array.from(g.querySelectorAll("polygon, rect"));
+                                    // Detect crude dot-spam pretending to be microscopy/histology photo
+                                    if (circles.length >= 28 && polys.length <= 2 && paths.length <= 3) {
+                                        placeholderDotWarnings.push({ id: bid, circleCount: circles.length, hint: "High-count raw SVG circle spam; replace with real open-licensed photo via search --mode asset --kind photo." });
+                                    }
+                                    // Detect stick-figure human (tiny head circle + >=3 bare stroke lines, zero filled torso polygon)
+                                    const smallHeads = circles.filter((c) => {
+                                        const r = parseFloat(c.getAttribute("r") || c.getAttribute("rx") || "99");
+                                        return r > 0.5 && r <= 7.5;
+                                    });
+                                    const openLines = lines.length + paths.filter((p) => (p.getAttribute("fill") || "none").toLowerCase() === "none").length;
+                                    if (smallHeads.length >= 1 && smallHeads.length <= 4 && openLines >= 4 && openLines <= 18 && polys.length === 0) {
+                                        try {
+                                            const gb = g.getBBox();
+                                            if (gb && gb.width <= 90 && gb.height <= 90 && gb.height >= gb.width * 0.7) {
+                                                stickFigureWarnings.push({ id: bid, heads: smallHeads.length, strokes: openLines, hint: "Stick-figure detected; replace with built-in specimen (sp_dc_elderly_cohort) or real photo." });
+                                            }
+                                        } catch (e) {}
+                                    }
+                                }
                             }
-                            return { svgText, geo, textLineHits, textBorderHits };
+                            return { svgText, geo, textLineHits, textBorderHits, stickFigureWarnings, placeholderDotWarnings };
                         }"""
                     )
                     svg_text = str(meta.get("svgText") or "")
                     geo = meta.get("geo") or {}
                     text_line_hits = meta.get("textLineHits") or []
                     text_border_hits = meta.get("textBorderHits") or []
+                    stick_warnings = meta.get("stickFigureWarnings") or []
+                    dot_warnings = meta.get("placeholderDotWarnings") or []
 
                     shot_page = browser.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=dpr)
                     shot_page.set_content(
@@ -256,6 +288,10 @@ def render_live_figure(
             "textLineHits": text_line_hits[:10],
             "textBorderHitCount": len(text_border_hits),
             "textBorderHits": text_border_hits[:10],
+            "stickFigureCount": len(stick_warnings),
+            "stickFigureWarnings": stick_warnings[:8],
+            "placeholderDotCount": len(dot_warnings),
+            "placeholderDotWarnings": dot_warnings[:8],
             "oobCount": oob_count,
         }
     except Exception as exc:  # noqa: BLE001 - catches Playwright TimeoutError and OS/render faults cleanly
