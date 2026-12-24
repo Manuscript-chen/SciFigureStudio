@@ -1,6 +1,6 @@
-/* Antigravity Model/Effort Selector & Live Bound Session ID Sync (Composer Popover + Settings Modal) */
+/* Antigravity 1-Click Flat Model/Effort Selector & Live Bound Session ID Sync (Composer Popover + Settings Modal) */
 
-import { APP, apiGet, apiPost, humanError, isLatestSeq, nextSeq, showToast } from "/js/state.js";
+import { APP, apiGet, apiPost, escAttr, humanError, isLatestSeq, nextSeq, showToast } from "/js/state.js";
 import { mountCustomDropdown } from "/js/ui-dropdown.js";
 
 const DEFAULT_MODELS = [{ id: "", label: "跟随 Antigravity 默认" }];
@@ -15,10 +15,11 @@ const DEFAULT_EFFORTS = [
 ];
 const SHORT_EFFORT_TAG = { low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高", none: "关" };
 
-let _drawerModelDrop = null;
 let _setModelDrop = null;
 let _setEffortDrop = null;
 let _refreshing = false;
+let _showAllModels = false;
+let _modelSearch = "";
 
 function shortCid(cid) {
   const s = String(cid || "").trim();
@@ -42,6 +43,102 @@ function toEffortOptions(efforts) {
   return list.map((e) => ({ value: e.value ?? "", label: e.label || e.value || "自动" }));
 }
 
+function buildQuickModelList(models, activeId) {
+  const list = Array.isArray(models) && models.length ? models : DEFAULT_MODELS;
+  // Deduplicate into clean 1-click family choices (preferring -high or base variant; effort row controls depth!)
+  const seenFam = new Set();
+  const quick = [];
+  const familyKey = (m) => {
+    const id = String(m.id || "");
+    if (!id) return "__default__";
+    return id.replace(/-(low|medium|high|xhigh|max)$/i, "");
+  };
+  const cleanName = (m) => {
+    if (!m.id) return "跟随默认";
+    return String(m.label || m.id).replace(/\s*\((High|Medium|Low|XHigh|Max)\)\s*$/i, "").trim();
+  };
+  const scoreVariant = (id) => {
+    if (!id) return 100;
+    if (id.endsWith("-high")) return 90;
+    if (id.endsWith("-medium")) return 70;
+    if (!/-(low|xhigh|max)$/.test(id)) return 80;
+    return 40;
+  };
+
+  const bestByFam = new Map();
+  for (const m of list) {
+    const fk = familyKey(m);
+    const prev = bestByFam.get(fk);
+    if (!prev || m.id === activeId || scoreVariant(m.id) > scoreVariant(prev.id)) {
+      bestByFam.set(fk, m);
+    }
+  }
+  for (const m of list) {
+    const fk = familyKey(m);
+    if (seenFam.has(fk)) continue;
+    seenFam.add(fk);
+    const picked = bestByFam.get(fk) || m;
+    quick.push({ id: picked.id, label: cleanName(picked), famKey: fk });
+    if (quick.length >= 7) break;
+  }
+  if (activeId && !quick.some((q) => q.id === activeId)) {
+    const activeObj = list.find((m) => m.id === activeId);
+    if (activeObj) quick.push({ id: activeObj.id, label: activeObj.label || activeObj.id, famKey: familyKey(activeObj) });
+  }
+  return quick;
+}
+
+function renderFlatModelPicker() {
+  const host = document.getElementById("aiModelDropHost");
+  if (!host) return;
+  const cfg = APP.aiConfig || {};
+  const allModels = Array.isArray(cfg.models) && cfg.models.length ? cfg.models : DEFAULT_MODELS;
+  const curVal = String(cfg.model || "");
+  const q = _modelSearch.trim().toLowerCase();
+  const rows = (_showAllModels || q)
+    ? allModels.filter((m) => !q || `${m.label || ""} ${m.id || ""}`.toLowerCase().includes(q))
+    : buildQuickModelList(allModels, curVal);
+
+  const checkSvg = `<svg class="ai-m-chk" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5"/></svg>`;
+  host.innerHTML = `
+    ${_showAllModels ? `<input type="search" class="in-text ai-model-filter" id="aiModelFilterInp" value="${escAttr(_modelSearch)}" placeholder="筛选模型名称..." />` : ""}
+    <div class="ai-model-list" role="listbox" aria-label="选择模型">
+      ${rows.map((m) => {
+        const isAct = m.id === curVal;
+        return `<button type="button" class="ai-model-opt ${isAct ? "active" : ""}" data-pick-model="${escAttr(m.id)}" role="option" aria-selected="${isAct}">
+          <span class="ai-m-name">${escAttr(m.label || m.id || "跟随默认")}</span>
+          ${isAct ? checkSvg : ""}
+        </button>`;
+      }).join("") || `<div class="sec-sub" style="padding:6px;">无匹配模型</div>`}
+    </div>
+    ${allModels.length > 7 ? `<button type="button" class="ai-model-more-btn" id="btnToggleAllModels">${_showAllModels ? "收起精简列表" : `查看全部 ${allModels.length} 个模型`}</button>` : ""}`;
+
+  host.querySelectorAll("[data-pick-model]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const val = btn.dataset.pickModel ?? "";
+      const lbl = modelLabelFor(val, APP.aiConfig?.models);
+      saveAiConfigPatch({ model: val }, `已切换模型：${lbl}`);
+    };
+  });
+  document.getElementById("btnToggleAllModels")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    _showAllModels = !_showAllModels;
+    if (!_showAllModels) _modelSearch = "";
+    renderFlatModelPicker();
+  });
+  const finp = document.getElementById("aiModelFilterInp");
+  if (finp) {
+    finp.addEventListener("click", (e) => e.stopPropagation());
+    finp.addEventListener("input", () => {
+      _modelSearch = finp.value;
+      renderFlatModelPicker();
+      const nextInp = document.getElementById("aiModelFilterInp");
+      if (nextInp) { nextInp.focus(); nextInp.selectionStart = nextInp.selectionEnd = nextInp.value.length; }
+    });
+  }
+}
+
 function renderSessionDisplays() {
   const cfg = APP.aiConfig || {};
   const cid = String(cfg.sessionId || "").trim();
@@ -58,6 +155,8 @@ function renderSessionDisplays() {
   document.querySelectorAll("#aiEffortSeg [data-ai-effort]").forEach((b) => {
     b.classList.toggle("active", (b.dataset.aiEffort || "") === (cfg.effort || ""));
   });
+
+  renderFlatModelPicker();
 
   const badge = document.getElementById("aiAgySessionBadge");
   if (badge) {
@@ -93,7 +192,6 @@ export function applyAiConfigSnapshot(cfg) {
   const mVal = String(APP.aiConfig.model || "");
   const eVal = String(APP.aiConfig.effort || "");
 
-  _drawerModelDrop?.setOptions(mOpts, mVal);
   _setModelDrop?.setOptions(mOpts, mVal);
   _setEffortDrop?.setOptions(eOpts, eVal);
   renderSessionDisplays();
@@ -172,16 +270,10 @@ export function initAiConfigUi() {
     saveAiConfigPatch({ model: val }, `已切换默认模型：${lbl}`);
   };
   const onEffortChange = (val) => {
-    saveAiConfigPatch({ effort: val }, val ? `已设置思考强度：${val}` : "思考强度已设为自动");
+    const tag = SHORT_EFFORT_TAG[val] || val;
+    saveAiConfigPatch({ effort: val }, val ? `已设置思考强度：${tag}` : "思考强度已设为自动");
   };
 
-  _drawerModelDrop = mountCustomDropdown(document.getElementById("aiModelDropHost"), {
-    id: "aiModelDropBtn",
-    ariaLabel: "选择 Antigravity 模型",
-    options: mOpts,
-    value: mVal,
-    onChange: onModelChange,
-  });
   _setModelDrop = mountCustomDropdown(document.getElementById("setAiModelDropHost"), {
     id: "setAiModelDropBtn",
     ariaLabel: "默认调用模型",

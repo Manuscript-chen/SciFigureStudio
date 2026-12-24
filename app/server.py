@@ -33,7 +33,10 @@ WEB_DIR = APP_DIR / "web"
 sys.path.insert(0, str(APP_DIR))
 
 from agy_bridge import AgyBridge
-from ai_runtime import AIJobTracker, ReferenceRegistry, append_ai_trace, handle_render_request, handle_search_request, parse_agy_stream_event
+from ai_runtime import (
+    AIJobTracker, ReferenceRegistry, append_ai_trace, format_model_label,
+    handle_render_request, handle_search_request, parse_agy_stream_event, resolve_ref_image_file,
+)
 from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
@@ -57,7 +60,7 @@ logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(mess
 LOGGER = logging.getLogger("scifigure.server")
 
 STRICT_LOOPBACK_PATHS = {"/api/project/pick", "/api/project/open", "/api/open-folder", "/api/shutdown", "/api/mobile/pairing", "/api/mobile/revoke", "/api/mobile/lan", "/api/ai/mcp-register"}
-PAIRED_AI_PATHS = {"/api/ai/run", "/api/ai/cancel", "/api/ai/config", "/api/ai/preview", "/api/ai/quick", "/api/ai/attach-ref", "/api/ai/search", "/api/ai/status", "/api/render"}
+PAIRED_AI_PATHS = {"/api/ai/run", "/api/ai/cancel", "/api/ai/config", "/api/ai/preview", "/api/ai/quick", "/api/ai/attach-ref", "/api/ai/search", "/api/ai/ref-image", "/api/ai/status", "/api/render"}
 
 
 class EventHub:
@@ -216,16 +219,19 @@ class AppRuntime:
         cmd.extend(["--print-timeout", "660s"])
 
         def worker() -> None:
+            t0 = time.monotonic()
+            model_lbl = format_model_label(self.agy_cfg, used_model, used_effort)
             try:
                 cur_cid = self.agy_cfg.get_session(self.store.project_dir, fig_id)
-                self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "stage": "正在读取参考图与画布坐标..."})
+                self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "modelLabel": model_lbl, "stage": f"已连接 {model_lbl}，正在分析画布..."})
                 p_kw: Dict[str, Any] = {"cwd": str(self.store.project_dir), "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "encoding": "utf-8", "errors": "replace"}
                 if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
                     p_kw["creationflags"] = subprocess.CREATE_NO_WINDOW
                 proc = subprocess.Popen(cmd, **p_kw)
                 with self.ai_lock:
                     self._ai_procs[fig_id] = proc
-                final_chunks: List[str] = []
+                stream_parts: List[str] = []
+                final_reply = ""
                 assert proc.stdout is not None
                 for raw_line in proc.stdout:
                     line = raw_line.strip()
@@ -234,9 +240,9 @@ class AppRuntime:
                     try:
                         evt = json.loads(line)
                     except json.JSONDecodeError:
-                        final_chunks.append(line)
+                        stream_parts.append(line + "\n")
                         continue
-                    cid, stage, txt = parse_agy_stream_event(evt)
+                    cid, stage, delta, resp = parse_agy_stream_event(evt)
                     append_ai_trace(self.store.project_dir, run_id, evt)
                     cid_changed = bool(cid and cid != cur_cid)
                     if cid:
@@ -245,20 +251,24 @@ class AppRuntime:
                     if stage or cid_changed:
                         if stage:
                             self.jobs.update_stage(run_id, stage)
-                        self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "stage": stage or "已连接 Antigravity 会话..."})
-                    if txt:
-                        final_chunks.append(txt)
-                        self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "text": txt[-300:]})
+                        self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "modelLabel": model_lbl, "stage": stage or f"已连接 {model_lbl}..."})
+                    if delta:
+                        stream_parts.append(delta)
+                        self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "delta": delta, "fullText": "".join(stream_parts)[-1500:], "modelLabel": model_lbl})
+                    if resp:
+                        final_reply = resp
+                        self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "delta": "", "fullText": resp[-1500:], "modelLabel": model_lbl})
                 err_out = proc.stderr.read().strip() if proc.stderr else ""
                 rc = proc.wait()
+                dur = round(time.monotonic() - t0, 1)
                 was_cancelled = self.ai_cancelled
-                reply = "已按你的要求停止本次 AI 修改。" if was_cancelled else ("\n".join(final_chunks[-6:]).strip() or (err_out if rc != 0 else "已完成画布修改。"))
-                self.jobs.finish(run_id, ok=(rc == 0 and not was_cancelled), cancelled=was_cancelled, reply=reply[:2000], exit_code=rc)
-                self.hub.broadcast("ai_done", {"ok": rc == 0 and not was_cancelled, "cancelled": was_cancelled, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "model": used_model, "effort": used_effort, "reply": reply[:1200], "exitCode": rc})
+                reply = "已按你的要求停止本次 AI 修改。" if was_cancelled else (final_reply or "".join(stream_parts).strip() or (err_out if rc != 0 else "已完成画布修改。"))
+                self.jobs.finish(run_id, ok=(rc == 0 and not was_cancelled), cancelled=was_cancelled, reply=reply[:2400], exit_code=rc)
+                self.hub.broadcast("ai_done", {"ok": rc == 0 and not was_cancelled, "cancelled": was_cancelled, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "model": used_model, "modelLabel": model_lbl, "effort": used_effort, "durationSec": dur, "reply": reply[:2000], "exitCode": rc})
             except OSError as exc:
                 LOGGER.error("AI worker subprocess error: %s", exc)
                 self.jobs.finish(run_id, ok=False, cancelled=False, reply=str(exc), exit_code=-1)
-                self.hub.broadcast("ai_done", {"ok": False, "cancelled": False, "runId": run_id, "code": "ERR_AI_UNAVAILABLE", "reply": str(exc), "exitCode": -1})
+                self.hub.broadcast("ai_done", {"ok": False, "cancelled": False, "runId": run_id, "modelLabel": model_lbl, "code": "ERR_AI_UNAVAILABLE", "reply": str(exc), "exitCode": -1})
             finally:
                 with self.ai_lock:
                     self._ai_procs.pop(fig_id, None)
@@ -268,7 +278,7 @@ class AppRuntime:
                 self.hub.broadcast("ai_status", {"running": self.ai_running, "runId": run_id, "figId": fig_id, "stage": ""})
 
         threading.Thread(target=worker, daemon=True).start()
-        return {"ok": True, "started": True, "runId": run_id, "figId": fig_id, "promptVersion": ctx.get("promptVersion", "")}
+        return {"ok": True, "started": True, "runId": run_id, "figId": fig_id, "modelLabel": format_model_label(self.agy_cfg, used_model, used_effort), "promptVersion": ctx.get("promptVersion", "")}
 
 
 def make_handler(rt: AppRuntime):
@@ -462,6 +472,9 @@ def make_handler(rt: AppRuntime):
             if path == "/api/ai/status":
                 rid = (qs.get("runId") or [""])[0]
                 return self._send_json(rt.jobs.get(rid))
+            if path == "/api/ai/ref-image":
+                img_p, ctype = resolve_ref_image_file(rt.store.project_dir, (qs.get("path") or [""])[0])
+                return self._serve_file(img_p, ctype) if img_p else self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Reference image blocked or missing."}, 404)
             if path == "/api/ai/preview":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 inst = (qs.get("instruction") or [""])[0]
@@ -513,18 +526,8 @@ def make_handler(rt: AppRuntime):
             if path == "/api/ops":
                 fid = body.get("figId") or rt.active_fig_id
                 rt.active_fig_id = fid
-                res = rt.store.apply_ops(
-                    fid, body.get("ops") or [],
-                    actor=body.get("actor", "ai"),
-                    note=body.get("note", "AI 协助修改"),
-                    force=bool(body.get("force", False)),
-                )
-                rt.hub.broadcast("scene_update", {
-                    "figId": fid,
-                    "actor": body.get("actor", "ai"),
-                    "note": res.get("note", ""),
-                    "scene": rt.store.get_scene(fid),
-                })
+                res = rt.store.apply_ops(fid, body.get("ops") or [], actor=body.get("actor", "ai"), note=body.get("note", "AI 协助修改"), force=bool(body.get("force", False)))
+                rt.hub.broadcast("scene_update", {"figId": fid, "actor": body.get("actor", "ai"), "note": res.get("note", ""), "scene": rt.store.get_scene(fid)})
                 return self._send_json(res)
 
             if path == "/api/ai/preview":
@@ -571,22 +574,13 @@ def make_handler(rt: AppRuntime):
                 fid = body.get("figId") or rt.active_fig_id
                 action = str(body.get("action") or "").strip()
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
-                res = run_fast_local_fix(rt.store, fid, action, sel)
+                res = run_fast_local_fix(rt.store, fid, action, sel, client_bboxes=body.get("clientBboxes"), client_overlaps=body.get("clientOverlaps"))
                 if res.get("ok") and res.get("changed", 0) > 0:
-                    rt.hub.broadcast("scene_update", {
-                        "figId": fid,
-                        "actor": "ai",
-                        "note": res.get("note", "快捷优化"),
-                        "scene": rt.store.get_scene(fid),
-                    })
+                    rt.hub.broadcast("scene_update", {"figId": fid, "actor": "ai", "note": res.get("note", "快捷优化"), "scene": rt.store.get_scene(fid)})
                 return self._send_json(res, 200 if res.get("ok") else 400)
 
             if path == "/api/math/render":
-                res = render_latex_svg(
-                    str(body.get("latex", "")),
-                    color=str(body.get("color", "#0f172a")),
-                    font_size=float(body.get("fontSize", 16.0) or 16.0),
-                )
+                res = render_latex_svg(str(body.get("latex", "")), color=str(body.get("color", "#0f172a")), font_size=float(body.get("fontSize", 16.0) or 16.0))
                 return self._send_json(res, 200 if res.get("ok") else 400)
 
             if path == "/api/chart/render":

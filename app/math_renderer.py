@@ -8,7 +8,7 @@ import io
 import logging
 import re
 import threading
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 LOGGER = logging.getLogger("scifigure.math")
 _MPL_LOCK = threading.Lock()
@@ -286,7 +286,15 @@ def _boxes_overlap(a: Dict[str, float], b: Dict[str, float], pad: float = 1.5) -
     return ox, oy
 
 
-def run_fast_local_fix(store: Any, fig_id: str, action: str, selected_ids: List[str]) -> Dict[str, Any]:
+def run_fast_local_fix(
+    store: Any,
+    fig_id: str,
+    action: str,
+    selected_ids: List[str],
+    *,
+    client_bboxes: Optional[Dict[str, Dict[str, Any]]] = None,
+    client_overlaps: Optional[List[Any]] = None,
+) -> Dict[str, Any]:
     """Execute instant deterministic canvas cleanups locally in <100ms, pushing 1 undo checkpoint."""
     insp = store.inspect_scene(fig_id)
     if not insp.get("ok"):
@@ -294,6 +302,8 @@ def run_fast_local_fix(store: Any, fig_id: str, action: str, selected_ids: List[
 
     elements = insp.get("elements") or []
     el_map = {e["id"]: e for e in elements}
+    fig_w = float((insp.get("canvas") or {}).get("width") or 960)
+    fig_h = float((insp.get("canvas") or {}).get("height") or 600)
     ops: List[Dict[str, Any]] = []
     details: List[str] = []
     note = "本地瞬时优化"
@@ -351,7 +361,6 @@ def run_fast_local_fix(store: Any, fig_id: str, action: str, selected_ids: List[
                     ops.append({"op": "align_distribute", "mode": "distribute_v", "ids": ids})
                 details.append(f"纵向居中对齐 {len(ids)} 项")
         else:
-            # Auto-snap near-aligned unlocked modules in rows within 12px vertical tolerance
             mods = [e for e in elements if e.get("kind") in ("module", "asset3d", "microplot") and not e.get("locked") and e.get("bbox")]
             mods.sort(key=lambda e: e["bbox"]["y"])
             rows: List[List[Dict[str, Any]]] = []
@@ -374,35 +383,107 @@ def run_fast_local_fix(store: Any, fig_id: str, action: str, selected_ids: List[
 
     elif action == "fix_overlap":
         note = "一键散开重叠"
-        diags = [d for d in insp.get("diagnostics", []) if d.get("code") == "TEXT_OVERLAP"]
-        nudged: Dict[str, Tuple[float, float]] = {}
-        for d in diags:
-            pair = d.get("ids") or []
-            if len(pair) != 2:
+        work_bb: Dict[str, Dict[str, float]] = {}
+        for el in elements:
+            if el.get("kind") not in ("text", "formula"):
                 continue
-            e1, e2 = el_map.get(pair[0]), el_map.get(pair[1])
-            if not e1 or not e2 or not e1.get("bbox") or not e2.get("bbox"):
-                continue
-            b1, b2 = e1["bbox"], e2["bbox"]
-            ox, oy = _boxes_overlap(b1, b2, pad=3.0)
-            if ox <= 0 or oy <= 0:
-                continue
-            mover = e2 if not e2.get("locked") else (e1 if not e1.get("locked") else None)
-            if mover is None:
-                continue
-            sign = 1.0 if mover is e2 else -1.0
-            if oy <= ox:
-                dy = sign * (oy + 3.0) * (1.0 if (b2["y"] >= b1["y"]) else -1.0)
-                dx = 0.0
-            else:
-                dx = sign * (ox + 4.0) * (1.0 if (b2["x"] >= b1["x"]) else -1.0)
-                dy = 0.0
-            prev = nudged.get(mover["id"], (0.0, 0.0))
-            nudged[mover["id"]] = (round(prev[0] + dx, 1), round(prev[1] + dy, 1))
+            eid = el["id"]
+            cb = (client_bboxes or {}).get(eid) if isinstance(client_bboxes, dict) else None
+            if isinstance(cb, dict) and cb.get("w", cb.get("width", 0)) > 1 and cb.get("h", cb.get("height", 0)) > 1:
+                work_bb[eid] = {
+                    "x": float(cb.get("x", 0)),
+                    "y": float(cb.get("y", 0)),
+                    "w": float(cb.get("w", cb.get("width", 10))),
+                    "h": float(cb.get("h", cb.get("height", 10))),
+                }
+            elif el.get("bbox"):
+                b = el["bbox"]
+                work_bb[eid] = {"x": float(b["x"]), "y": float(b["y"]), "w": float(b["w"]), "h": float(b["h"])}
+
+        nudged: Dict[str, List[float]] = {}
+        text_ids = list(work_bb.keys())
+
+        for pass_idx in range(6):
+            pairs: List[Tuple[str, str]] = []
+            seen_pairs: set[Tuple[str, str]] = set()
+            if pass_idx == 0 and isinstance(client_overlaps, list):
+                for item in client_overlaps:
+                    ids_p = item.get("ids") if isinstance(item, dict) else (item if isinstance(item, list) else [])
+                    if isinstance(ids_p, list) and len(ids_p) == 2 and ids_p[0] in work_bb and ids_p[1] in work_bb:
+                        key = (min(ids_p[0], ids_p[1]), max(ids_p[0], ids_p[1]))
+                        if key not in seen_pairs:
+                            seen_pairs.add(key)
+                            pairs.append((ids_p[0], ids_p[1]))
+            for i in range(len(text_ids)):
+                for j in range(i + 1, len(text_ids)):
+                    id1, id2 = text_ids[i], text_ids[j]
+                    key = (min(id1, id2), max(id1, id2))
+                    if key in seen_pairs:
+                        continue
+                    ox, oy = _boxes_overlap(work_bb[id1], work_bb[id2], pad=0.0)
+                    if ox > 2.5 and oy > 2.5:
+                        seen_pairs.add(key)
+                        pairs.append((id1, id2))
+            if not pairs:
+                break
+            moved_any = False
+            for id1, id2 in pairs:
+                e1, e2 = el_map.get(id1), el_map.get(id2)
+                if not e1 or not e2:
+                    continue
+                b1, b2 = work_bb[id1], work_bb[id2]
+                ox, oy = _boxes_overlap(b1, b2, pad=0.0)
+                if ox <= 2.0 or oy <= 2.0:
+                    continue
+                l1, l2 = bool(e1.get("locked")), bool(e2.get("locked"))
+                if l1 and l2:
+                    continue
+                # Prefer vertical separation when vertical overlap is small or comparable so reading rows stay neat
+                prefer_y = oy <= ox * 1.45
+                if prefer_y:
+                    push = oy + 4.0
+                    c1, c2 = b1["y"] + b1["h"] / 2.0, b2["y"] + b2["h"] / 2.0
+                    dir_sign = 1.0 if c2 >= c1 else -1.0
+                    if not l1 and not l2:
+                        d1y, d2y = -dir_sign * (push * 0.45), dir_sign * (push * 0.55)
+                        d1x, d2x = 0.0, 0.0
+                    elif not l2:
+                        d1x, d1y, d2x, d2y = 0.0, 0.0, 0.0, dir_sign * push
+                    else:
+                        d1x, d1y, d2x, d2y = 0.0, -dir_sign * push, 0.0, 0.0
+                else:
+                    push = ox + 5.0
+                    c1, c2 = b1["x"] + b1["w"] / 2.0, b2["x"] + b2["w"] / 2.0
+                    dir_sign = 1.0 if c2 >= c1 else -1.0
+                    if not l1 and not l2:
+                        d1x, d2x = -dir_sign * (push * 0.45), dir_sign * (push * 0.55)
+                        d1y, d2y = 0.0, 0.0
+                    elif not l2:
+                        d1x, d1y, d2x, d2y = 0.0, 0.0, dir_sign * push, 0.0
+                    else:
+                        d1x, d1y, d2x, d2y = -dir_sign * push, 0.0, 0.0, 0.0
+
+                for tid, ddx, ddy in ((id1, d1x, d1y), (id2, d2x, d2y)):
+                    if abs(ddx) < 0.1 and abs(ddy) < 0.1:
+                        continue
+                    bb = work_bb[tid]
+                    nx = max(6.0, min(fig_w - bb["w"] - 6.0, bb["x"] + ddx))
+                    ny = max(6.0, min(fig_h - bb["h"] - 6.0, bb["y"] + ddy))
+                    adx, ady = nx - bb["x"], ny - bb["y"]
+                    if abs(adx) < 0.1 and abs(ady) < 0.1:
+                        continue
+                    bb["x"], bb["y"] = nx, ny
+                    acc = nudged.setdefault(tid, [0.0, 0.0])
+                    acc[0] = round(acc[0] + adx, 1)
+                    acc[1] = round(acc[1] + ady, 1)
+                    moved_any = True
+            if not moved_any:
+                break
+
         for tid, (dx, dy) in nudged.items():
-            if abs(dx) > 0.1 or abs(dy) > 0.1:
-                ops.append({"op": "move", "id": tid, "dx": dx, "dy": dy})
-                details.append(f"避让移动 {str(el_map[tid].get('text') or tid)[:12]}")
+            if abs(dx) >= 0.5 or abs(dy) >= 0.5:
+                ops.append({"op": "move", "id": tid, "dx": round(dx, 1), "dy": round(dy, 1)})
+                details.append(f"散开 {str(el_map[tid].get('text') or el_map[tid].get('label') or tid)[:12]}")
     else:
         return {"ok": False, "code": "ERR_UNSUPPORTED_OP", "error": f"Unknown quick action: {action}"}
 

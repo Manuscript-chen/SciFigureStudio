@@ -3,7 +3,7 @@
 import { CANVAS_STYLES, DASH_OPTIONS, FONT_FAMILIES, GLOBAL_PALETTES, MARKER_OPTIONS } from "/js/catalogs.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { extractDocumentColors, openColorStudio, renderColorChipHtml, replaceDocumentColor } from "/js/color-studio.js";
-import { bindCanvasSizeSection, bindConnStyleSection, bindGeometrySection, bindImageCraftSection, renderCanvasSizeSection, renderConnStyleSection, renderGeometrySection, renderImageCraftSection } from "/js/inspector-canvas.js";
+import { bindCanvasSizeSection, bindConnStyleSection, bindGeometrySection, bindImageCraftSection, bindQuickSwatchRow, renderCanvasSizeSection, renderConnStyleSection, renderGeometrySection, renderImageCraftSection, renderQuickSwatchRow } from "/js/inspector-canvas.js";
 import { renderSameTypeSwapTab } from "/js/inspector-swap.js";
 import { openMathModal } from "/js/math-modal.js";
 import { applyScholarlyTypographyMode, convertConnectorToCorridor, sendConnectorsToUnderlay } from "/js/specimen-tools.js";
@@ -83,7 +83,7 @@ function renderPropsTab(body, fig) {
         <div class="sec-hd"><span>本图已用色</span><span class="sec-sub">点选批量替换</span></div>
         <div class="doc-color-grid">${docCols.length
           ? docCols.map((d) => `<button type="button" class="doc-sw" data-docrep="${d.hex}" data-color-trigger="1" title="批量替换 ${d.hex}" aria-label="批量替换 ${d.hex}" style="background:${d.hex};"></button>`).join("")
-          : `<span class="sec-sub">暂未检测到可替换颜色</span>`}</div>
+          : `<span class="sec-sub" style="grid-column:1/-1;">暂未检测到可替换颜色</span>`}</div>
       </div>
       <div class="sec">
         <details class="side-disclosure">
@@ -105,10 +105,7 @@ function renderPropsTab(body, fig) {
       pushHistory(); sc.canvasBgId = el.dataset.cbg; sc.canvasBgHex = ""; sc.canvasTransparent = false; commitChange();
     });
     const palDrop = mountCustomDropdown(document.getElementById("sidePaletteDropHost"), {
-      id: "sidePaletteDropBtn",
-      ariaLabel: "选择主题配色",
-      options: GLOBAL_PALETTES.map((p) => ({ value: p.id, label: p.name, swatches: p.dots })),
-      value: sc.paletteId || "original",
+      id: "sidePaletteDropBtn", ariaLabel: "选择主题配色", options: GLOBAL_PALETTES.map((p) => ({ value: p.id, label: p.name, swatches: p.dots })), value: sc.paletteId || "original",
       onChange: (pid) => { pushHistory(); sc.paletteId = pid; commitChange(); },
     });
     if (palDrop) _activePropDrops.push(palDrop);
@@ -220,6 +217,7 @@ function renderPropsTab(body, fig) {
 
   // --- C0: VECTOR MATH FORMULA ---
   if (it.addType === "formula") {
+    const canExpF = canExplodeBlock(id);
     body.innerHTML = hdr + `
       <div class="sec">
         <div class="sec-hd"><span>纯矢量数学公式</span></div>
@@ -227,12 +225,15 @@ function renderPropsTab(body, fig) {
         <button type="button" class="btn-sm active btn-full" id="btnReEditMath">重新编辑公式 / 换色</button>
         <button type="button" class="btn-sm ${it.whiteBg !== false ? "active" : ""}" id="btnMathBg">白底防遮挡</button>
       </div>
+      ${renderGeometrySection(it, fig)}
       <div class="sec"><div class="sec-hd"><span>层级与操作</span></div>${renderZRow()}
+        ${canExpF ? `<button type="button" class="btn-sm ai btn-full" id="btnExpParts">打散为独立矢量零件</button>` : ""}
         <div class="row"><button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button><button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button></div>
       </div>`;
-    bindCommonHeader(); bindZRow(body);
+    bindCommonHeader(); bindZRow(body); bindGeometrySection(it, fig);
     document.getElementById("btnReEditMath").onclick = () => openMathModal(it);
     document.getElementById("btnMathBg").onclick = () => { pushHistory(); it.whiteBg = it.whiteBg === false; commitChange(); };
+    document.getElementById("btnExpParts")?.addEventListener("click", () => explodeSelectedBlock(id));
     document.getElementById("btnDup").onclick = () => duplicateSelected(true);
     document.getElementById("btnDel").onclick = deleteSelected;
     return;
@@ -240,6 +241,7 @@ function renderPropsTab(body, fig) {
 
   // --- C0B: SCIENTIFIC CHART ---
   if (it.addType === "chart") {
+    const canExpC = canExplodeBlock(id);
     body.innerHTML = hdr + `
       <div class="sec">
         <div class="sec-hd"><span>纯矢量数据图表</span></div>
@@ -249,14 +251,16 @@ function renderPropsTab(body, fig) {
           <button type="button" class="btn-sm ${it.cardBorder !== false ? "active" : ""}" id="btnChartBd" style="flex:1;">细边框</button>
         </div>
       </div>
-      ${renderEffectPicker(it.effect)}
+      ${renderGeometrySection(it, fig)}${renderEffectPicker(it.effect)}
       <div class="sec"><div class="sec-hd"><span>层级与操作</span></div>${renderZRow()}
+        ${canExpC ? `<button type="button" class="btn-sm ai btn-full" id="btnExpParts">打散为独立可改小零件</button>` : ""}
         <div class="row"><button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button><button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button></div>
       </div>`;
-    bindCommonHeader(); bindZRow(body);
+    bindCommonHeader(); bindZRow(body); bindGeometrySection(it, fig);
     document.getElementById("btnReEditChart").onclick = () => openChartModal(it);
     document.getElementById("btnChartBg").onclick = () => { pushHistory(); it.whiteBg = it.whiteBg === false; commitChange(); };
     document.getElementById("btnChartBd").onclick = () => { pushHistory(); it.cardBorder = it.cardBorder === false; commitChange(); };
+    document.getElementById("btnExpParts")?.addEventListener("click", () => explodeSelectedBlock(id));
     body.querySelectorAll("[data-eff]").forEach((b) => b.onclick = () => { pushHistory(); it.effect = b.dataset.eff; commitChange(); });
     document.getElementById("btnDup").onclick = () => duplicateSelected(true);
     document.getElementById("btnDel").onclick = deleteSelected;
@@ -368,10 +372,7 @@ function renderPropsTab(body, fig) {
     ta.addEventListener("input", () => { if (it.isAdded) it.text = ta.value; else bc.textEdit = ta.value; commitChange(true); });
     ta.addEventListener("change", () => commitChange(false));
     _activePropDrops.push(mountCustomDropdown(document.getElementById("propFontWrap"), {
-      id: "propFont",
-      ariaLabel: "字体",
-      options: FONT_FAMILIES.map((f) => ({ value: f.id, label: f.name })),
-      value: curFont,
+      id: "propFont", ariaLabel: "字体", options: FONT_FAMILIES.map((f) => ({ value: f.id, label: f.name })), value: curFont,
       onChange: (val) => { pushHistory(); if (it.isAdded) it.fontFamily = val; else bc.fontFamily = val; commitChange(); },
     }));
     document.getElementById("btnFDec").onclick = () => { pushHistory(); if (it.isAdded) it.fontSize = Math.max(8, (it.fontSize || 13) - 1); else bc.fontDelta = Math.max(-8, (bc.fontDelta || 0) - 1); commitChange(); };
@@ -463,17 +464,11 @@ function renderPropsTab(body, fig) {
     document.getElementById("slCsw").oninput = (e) => { it.strokeWidth = Number(e.target.value); const v = e.target.parentElement?.querySelector(".val"); if (v) v.textContent = `${it.strokeWidth}px`; commitChange(true); };
     body.querySelectorAll("[data-cdash]").forEach((b) => b.onclick = () => { pushHistory(); it.strokeDash = b.dataset.cdash; commitChange(); });
     _activePropDrops.push(mountCustomDropdown(document.getElementById("selStartMWrap"), {
-      id: "selStartM",
-      ariaLabel: "起点箭头",
-      options: MARKER_OPTIONS.map((m) => ({ value: m.id, label: `起：${m.name}` })),
-      value: it.startMarker || "none",
+      id: "selStartM", ariaLabel: "起点箭头", options: MARKER_OPTIONS.map((m) => ({ value: m.id, label: `起：${m.name}` })), value: it.startMarker || "none",
       onChange: (val) => { pushHistory(); it.startMarker = val; commitChange(); },
     }));
     _activePropDrops.push(mountCustomDropdown(document.getElementById("selEndMWrap"), {
-      id: "selEndM",
-      ariaLabel: "终点箭头",
-      options: MARKER_OPTIONS.map((m) => ({ value: m.id, label: `终：${m.name}` })),
-      value: it.endMarker || "arrow",
+      id: "selEndM", ariaLabel: "终点箭头", options: MARKER_OPTIONS.map((m) => ({ value: m.id, label: `终：${m.name}` })), value: it.endMarker || "arrow",
       onChange: (val) => { pushHistory(); it.endMarker = val; commitChange(); },
     }));
     document.getElementById("btnAddWp").onclick = () => convertConnectorToCorridor(it);
@@ -492,7 +487,7 @@ function renderPropsTab(body, fig) {
   const curStrokeMode = it.isAdded ? (it.strokeMode || "solid") : (bc?.strokeMode || "solid");
   const curStrokeHex = it.isAdded ? (it.strokeHex || "#1E56C5") : (bc?.strokeHex || "");
   const curSw = it.isAdded ? (it.strokeWidth ?? 1.6) : (bc?.strokeWidth ?? 0);
-  const canExp = !it.isAdded && !it.isAiRegion && canExplodeBlock(id);
+  const canExp = !it.isAiRegion && canExplodeBlock(id);
 
   body.innerHTML = hdr + `
     ${it.isAdded && it.addType === "shape" ? `
@@ -509,6 +504,7 @@ function renderPropsTab(body, fig) {
         <button type="button" class="${curFillMode === "gradient" ? "active" : ""}" data-fmode="gradient">双色渐变</button>
       </div>
       ${curFillMode !== "none" ? `
+        ${renderQuickSwatchRow("fill", curFill1)}
         ${renderColorChipHtml("btnFill1", curFill1, curFillMode === "gradient" ? "起始色" : "填充色", `${curOp}%`)}
         ${curFillMode === "gradient" ? `
           ${renderColorChipHtml("btnFill2", curFill2 || "#FFFFFF", "结束色")}
@@ -526,7 +522,7 @@ function renderPropsTab(body, fig) {
         <div class="filter-pills">${DASH_OPTIONS.map((d) => `<button type="button" class="f-pill ${(it.isAdded ? (it.strokeDash || "none") : (bc?.strokeDash || "none")) === d.id ? "active" : ""}" data-sdash="${d.id}">${d.name}</button>`).join("")}</div>
       ` : ""}
     </div>
-    ${it.isAdded ? renderGeometrySection(it) + renderEffectPicker(it.effect) : ""}
+    ${renderGeometrySection(it, fig)}${it.isAdded ? renderEffectPicker(it.effect) : ""}
     <div class="sec">
       <div class="sec-hd"><span>层级与拆解</span></div>
       ${renderZRow()}
@@ -537,7 +533,13 @@ function renderPropsTab(body, fig) {
       </div>
     </div>`;
 
-  bindCommonHeader(); bindZRow(body); bindGeometrySection(it);
+  bindCommonHeader(); bindZRow(body); bindGeometrySection(it, fig);
+  bindQuickSwatchRow(body, "fill", (hex) => {
+    pushHistory();
+    if (it.isAdded) { it.fillMode = curFillMode === "gradient" ? "gradient" : "solid"; it.fillHex = hex; if (it.addType === "raw_svg") it.colorHex = hex; }
+    else if (bc) { bc.fillMode = curFillMode === "none" ? "solid" : curFillMode; bc.colorHex = hex; }
+    commitChange();
+  });
   const stxt = document.getElementById("inShapeTxt");
   if (stxt) { bindImeGuard(stxt); stxt.oninput = () => { it.innerText = stxt.value; it.text = stxt.value; commitChange(true); }; stxt.onchange = () => commitChange(false); }
   document.getElementById("btnShapeTxtCol")?.addEventListener("click", (e) => openColorStudio(e.currentTarget, {

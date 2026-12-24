@@ -1,6 +1,7 @@
 /* Curated Scientific & Presentation Vector Shapes (Zero Novelty Clipart) + 6 Publication-Palette SmartArt Generators */
 
 import { ACADEMIC_SMARTART_META, buildAcademicSmartArtItems } from "/js/academic-presets.js";
+import { findOpenCanvasSlot } from "/js/canvas-placement.js";
 import { APP, commitChange, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
 
 function regPoly(n, x, y, w, h, rotDeg = -90) {
@@ -223,8 +224,8 @@ export function insertSmartArt(presetId) {
   const fig = getCurFig();
   if (!fig) return;
   const sc = getScene(fig.id);
-  const vw = fig.width || 900, vh = fig.height || 540;
-  const cx = Math.round(vw / 2), cy = Math.round(vh / 2);
+  const slot = findOpenCanvasSlot(440, 260, fig);
+  const cx = Math.round(slot.x + 220), cy = Math.round(slot.y + 130);
   const ts = Date.now().toString(36).slice(-4);
   const items = [];
   let seq = 0;

@@ -132,15 +132,26 @@ function renderTemplateStudio() {
   const renderCustomThumb = (t) => {
     if (t.thumbSvg) return t.thumbSvg;
     const fw = Math.max(t.width || 900, 1), fh = Math.max(t.height || 540, 1);
-    const els = (t.items || []).slice(0, 48).map((it) => {
+    const els = (t.items || []).slice(0, 120).map((it) => {
       const rx = ((it.x || 0) / fw) * 180, ry = ((it.y || 0) / fh) * 110;
-      const rw = Math.max(4, ((it.w ?? it.width ?? 60) / fw) * 180);
-      const rh = Math.max(3, ((it.h ?? it.height ?? 20) / fh) * 110);
+      const rw = Math.max(3, ((it.w ?? it.width ?? 60) / fw) * 180);
+      const rh = Math.max(2.5, ((it.h ?? it.height ?? 20) / fh) * 110);
       if (it.addType === "connector") {
         const x2 = ((it.x2 ?? (it.x || 0) + 40) / fw) * 180, y2 = ((it.y2 ?? (it.y || 0)) / fh) * 110;
         return `<line x1="${rx.toFixed(1)}" y1="${ry.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${escAttr(it.colorHex || "#475569")}" stroke-width="0.9"/>`;
       }
-      if (it.addType === "chart") return `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" rx="2" fill="#e8f0f8" stroke="#3b6ea5" stroke-width="0.8"/>`;
+      if (it.addType === "image" && it.dataUri) {
+        return `<image href="${escAttr(it.dataUri)}" x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" preserveAspectRatio="xMidYMid slice"/>`;
+      }
+      if (it.addType === "chart" && it.svgMarkup) {
+        const inner = it.svgMarkup.replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
+        const ow = Math.max(it.origW || it.w || 280, 1), oh = Math.max(it.origH || it.h || 195, 1);
+        return `<svg x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" viewBox="0 0 ${ow} ${oh}" preserveAspectRatio="xMidYMid meet">${inner}</svg>`;
+      }
+      if (it.addType === "raw_svg" && it.svgMarkup) {
+        const sx = 180 / fw, sy = 110 / fh;
+        return `<g transform="scale(${sx.toFixed(4)},${sy.toFixed(4)})">${it.svgMarkup}</g>`;
+      }
       if (it.addType === "text") return `<rect x="${rx.toFixed(1)}" y="${(ry + rh * 0.3).toFixed(1)}" width="${Math.min(rw, 42).toFixed(1)}" height="${Math.max(2.2, Math.min(5, rh * 0.35)).toFixed(1)}" rx="1" fill="${escAttr(it.colorHex || "#334155")}" opacity="0.65"/>`;
       return `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" rx="2" fill="${escAttr(it.fillHex || "#f1f5f9")}" fill-opacity="${Math.min(0.85, Math.max(0.2, it.fillOpacity ?? 0.5))}" stroke="${escAttr(it.strokeHex || "#64748b")}" stroke-width="0.7"/>`;
     }).join("");
@@ -194,9 +205,16 @@ async function applyTemplateItems(rawItems, title, tplW = 900, tplH = 540) {
   if (!rawItems.length) return;
   let fig = getCurFig();
   const hasExisting = Boolean(fig && ((fig.blocks || []).length > 0 || (getScene(fig.id).addedItems || []).length > 0));
+  const tw = Math.max(320, Math.min(2400, Math.round(tplW || 900)));
+  const th = Math.max(240, Math.min(2400, Math.round(tplH || 540)));
   if (_applyMode === "new_canvas" && hasExisting) {
-    const created = await _onCreateBlankFig(title, Math.round(tplW || 900), Math.round(tplH || 540));
+    const created = await _onCreateBlankFig(title, tw, th);
     if (created) fig = created;
+  } else if (fig && !hasExisting && (fig.width !== tw || fig.height !== th)) {
+    fig.width = tw;
+    fig.height = th;
+    fig.viewBox = `0 0 ${tw} ${th}`;
+    apiPost("/api/ops", { figId: fig.id, actor: "human", note: `适配模板画布 ${tw}×${th}`, ops: [{ op: "set_canvas", width: tw, height: th }] }).catch((err) => { console.warn("template set_canvas skipped:", err); });
   }
   if (!fig) return;
   const sc = getScene(fig.id);
@@ -213,6 +231,7 @@ async function applyTemplateItems(rawItems, title, tplW = 900, tplH = 540) {
   APP.selectedIds = newIds;
   closeTemplateModal();
   commitChange();
+  requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("sfs:fit-viewport")));
   showToast(`已套用“${title}”（${newIds.length} 个独立可拆改矢量组件，双击文字直接改）`);
 }
 

@@ -1,5 +1,6 @@
 /* Canvas Right-Click Context Menu: Overlap Layer Picker (with live hover ring), Z-Order, Explode & Group */
 
+import { cropSelectionToAiRef, searchSimilarForSelection } from "/js/ai-region-tools.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { openMathModal } from "/js/math-modal.js";
 import { APP, commitChange, escAttr, findGroupOf, findItem, getBc, getCurFig, isLocked, pushHistory } from "/js/state.js";
@@ -50,14 +51,20 @@ export function updateFloatBar() {
       <button class="fb-btn" data-fb="dist_h" type="button">横等距</button>
       <button class="fb-btn" data-fb="dist_v" type="button">竖等距</button>
       <span class="fb-sep"></span>
-      <button class="fb-btn ai" data-fb="ask_ai" type="button">AI</button>
+      <button class="fb-btn ai" data-fb="crop_ai" type="button">AI 改这块</button>
+      <button class="fb-btn" data-fb="search_sim" type="button">搜相似图</button>
+      <button class="fb-btn danger" data-fb="del" type="button">删</button>`;
+  } else if (it.isAiRegion) {
+    html = `<button class="fb-btn ai" data-fb="crop_ai" type="button">截取给 AI 改</button>
+      <button class="fb-btn" data-fb="search_sim" type="button">搜相似参考图</button>
+      <span class="fb-sep"></span>
       <button class="fb-btn danger" data-fb="del" type="button">删</button>`;
   } else {
     const lockSvg = locked
       ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`
       : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.3-2.2"/></svg>`;
     html = `<button class="fb-btn" data-fb="brush" type="button">格式刷</button>
-      <button class="fb-btn" data-fb="swap" type="button">同型互换</button>
+      <button class="fb-btn" data-fb="swap" type="button">互换</button>
       <button class="fb-btn ${locked ? "active" : ""}" data-fb="lock" type="button" aria-label="${locked ? "解锁" : "锁定"}" title="${locked ? "解锁" : "锁定"}">${lockSvg}</button>
       <button class="fb-btn" data-fb="z_up" type="button" aria-label="上移一层">↑</button>
       <button class="fb-btn" data-fb="z_down" type="button" aria-label="下移一层">↓</button>
@@ -65,7 +72,7 @@ export function updateFloatBar() {
       ${it.addType === "chart" && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="chart" type="button">改图表</button>` : ""}
       ${it.addType === "formula" && !locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="math" type="button">改公式</button>` : ""}
       ${canExp ? `<span class="fb-sep"></span><button class="fb-btn ai" data-fb="explode" type="button">打散零件</button>` : ""}
-      ${!locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="dup" type="button">复制</button><button class="fb-btn ai" data-fb="ask_ai" type="button">AI</button><button class="fb-btn danger" data-fb="del" type="button">删</button>` : ""}`;
+      ${!locked ? `<span class="fb-sep"></span><button class="fb-btn" data-fb="dup" type="button">复制</button><button class="fb-btn ai" data-fb="crop_ai" type="button">AI 改</button><button class="fb-btn" data-fb="search_sim" type="button">搜相似</button><button class="fb-btn danger" data-fb="del" type="button">删</button>` : ""}`;
   }
   fb.innerHTML = html;
   fb.classList.add("show");
@@ -94,6 +101,8 @@ export function updateFloatBar() {
       else if (a === "halo") { pushHistory(); if (it.isAdded) it.whiteHalo = !it.whiteHalo; else getBc(fig.id, it.id).whiteHalo = !getBc(fig.id, it.id).whiteHalo; commitChange(); }
       else if (a === "brush") activateFormatPainter(1);
       else if (a === "swap") { APP.sideTab = "swap"; _renderSidebar(); }
+      else if (a === "crop_ai") cropSelectionToAiRef({ openDrawer: true, focusPrompt: true });
+      else if (a === "search_sim") searchSimilarForSelection();
       else if (a === "ask_ai") { _toggleAiDrawer(true); document.getElementById("aiPromptInput")?.focus(); }
     };
   });

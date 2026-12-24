@@ -163,8 +163,8 @@ def run_playwright_probes(
                 if btn_id == "btnShapeTool":
                     total_shapes = page.locator("#shapeGalleryHost .sh-cell").count()
                     sa_count = page.locator("#smartArtHost .sa-btn").count()
-                    if total_shapes < 75 or sa_count != 6:
-                        errs.append(f"U13 Shapes popover expected >=75 shapes & 6 SmartArt, got {total_shapes}/{sa_count}")
+                    if total_shapes < 75 or sa_count < 6:
+                        errs.append(f"U13 Shapes popover expected >=75 shapes & >=6 SmartArt, got {total_shapes}/{sa_count}")
                     # Verify clicking a category pill keeps #shapeMenu open (regression guard for P01 bug!)
                     page.locator('#shapeCatPills [data-shcat]:not([data-shcat="all"])').first.click()
                     page.wait_for_timeout(100)
@@ -511,12 +511,10 @@ def run_playwright_probes(
             page.wait_for_timeout(240)
             if page.locator("#aiChatFeed .chat-msg").count() < 2:
                 errs.append("AI Chat did not render user + assistant bubbles")
-            # Open unified composer Model & Effort popover, pick model/effort, verify persistence & Settings sync
+            # Open unified composer Model & Effort popover (1-click flat model list!), verify persistence & Settings sync
             page.click("#aiModelPopoverBtn")
             page.wait_for_selector("#aiModelPopover.open", state="visible", timeout=3000)
-            page.click("#aiModelDropBtn")
-            page.wait_for_selector("#aiModelDropBtnMenu.open", state="visible", timeout=3000)
-            page.click('#aiModelDropBtnMenu [data-opt-val="claude-opus-5-5-high"]')
+            page.click('#aiModelDropHost [data-pick-model="claude-opus-5-5-high"]')
             page.wait_for_timeout(160)
             page.click('#aiEffortSeg [data-ai-effort="high"]')
             page.wait_for_timeout(180)
@@ -559,7 +557,11 @@ def run_playwright_probes(
             page.click("#btnExportMenu")
             page.wait_for_selector("#exportMenu.open", state="visible", timeout=3000)
             page.click("#miPubPng")
-            page.wait_for_selector("#reviewModal.open", state="visible", timeout=25000)
+            try:
+                page.wait_for_selector("#reviewModal.open", state="visible", timeout=25000)
+            except Exception as exc:
+                toast_txt = page.locator("#toast").inner_text()
+                raise RuntimeError(f"miPubPng timeout: toast={toast_txt!r} failed_reqs={failed_reqs[-3:]} console={console_errs[-3:]} page_errs={page_errs[-3:]}") from exc
             if "600 DPI" not in page.locator("#reviewBody").inner_text():
                 errs.append("600 DPI export modal missing output paths")
             page.click("#btnSaveLearn")

@@ -2,15 +2,16 @@
 @layer layout {
   /* Single 46px Top Bar */
   .topbar {
-    height: 46px;
+    height: 48px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 0 12px;
+    padding: 0 14px;
     background: var(--chrome);
     border-bottom: 1px solid var(--line);
+    box-shadow: var(--sh-sm);
     position: relative;
     z-index: var(--z-topbar);
   }
@@ -472,10 +473,11 @@
 
   /* Right Unified Inspector (Format Props + Same-Type Swap) */
   .right-inspector {
-    width: 276px;
+    width: 282px;
     flex-shrink: 0;
     background: var(--chrome);
-    border-left: 1px solid var(--line);
+    border-left: 1px solid var(--line-strong);
+    box-shadow: -3px 0 14px rgba(15, 23, 42, 0.045);
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -527,8 +529,9 @@
     transition: opacity var(--dur-fast) var(--ease-out);
   }
   .ai-drawer.open {
-    width: 372px;
+    width: 392px;
     border-left-width: 1px;
+    box-shadow: -4px 0 18px rgba(15, 23, 42, 0.06);
     opacity: 1;
     pointer-events: auto;
   }

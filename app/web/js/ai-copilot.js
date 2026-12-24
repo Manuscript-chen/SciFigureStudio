@@ -16,10 +16,15 @@ let _sseSource = null;
 let _aiTimer = null;
 let _aiStartMs = 0;
 let _wideThumbUrl = "";
+let _streamState = null; // { runId, modelLabel, stage, text }
+let _onCropRegion = () => {};
+let _onSearchSimilar = () => {};
 
 export function registerCopilotCallbacks(cbs) {
   if (cbs.bootApp) _bootApp = cbs.bootApp;
   if (cbs.onFitViewport) _onFitViewport = cbs.onFitViewport;
+  if (cbs.onCropRegion) _onCropRegion = cbs.onCropRegion;
+  if (cbs.onSearchSimilar) _onSearchSimilar = cbs.onSearchSimilar;
 }
 
 function storeKey(figId = APP.figId) {
@@ -173,24 +178,40 @@ export function renderAiChatFeed() {
   renderSessionBar(store);
   const msgs = getActiveSession(store).msgs || [];
 
-  if (!msgs.length) {
+  if (!msgs.length && !_streamState) {
     host.innerHTML = `
       <div class="chat-welcome">
         <div class="chat-w-title">描述你想怎么改这张图</div>
-        <p>直接读取当前画布坐标与选中项，在左侧实时修改，每步改动均可撤回。</p>
+        <p>直接读取当前画布坐标、选中元素或框选截图，在左侧实时修改，每步改动均可撤回。</p>
         <div class="chat-suggests">
+          <button type="button" class="chat-sug-btn" data-chat-act="crop_region">截取当前选中/画布区域让 AI 改</button>
+          <button type="button" class="chat-sug-btn" data-chat-act="search_sim">按当前内容检索类似顶刊公开参考图</button>
           <button type="button" class="chat-sug-btn" data-chat-q="fix_overlap">自动散开重叠文字与公式</button>
-          <button type="button" class="chat-sug-btn" data-chat-p="请按国自然/Nature 实物图鉴风格优化当前图：去掉多余圆角文字框与重色顶栏，改用无框炭墨宋体标注、羽化透视薄面与底层外绕连线，严禁穿框压字。">切换国自然实物图鉴风格</button>
-          <button type="button" class="chat-sug-btn" data-chat-p="请基于当前课题搭建三层轻薄透视架构（羽化薄台 + 精干工程器件 + 无白边科学微标本 + 走廊外绕回流线），保证零压线零重叠。">搭建三层轻薄透视架构</button>
+          <button type="button" class="chat-sug-btn" data-chat-p="请按 Nature 与 IEEE 顶刊克制风格优化当前图：统一深海蓝、松青与暖陶配色，清理多余杂框，确保零压线零重叠。">按顶刊风格统一配色与排版</button>
         </div>
       </div>`;
     host.querySelectorAll("[data-chat-q]").forEach((b) => b.onclick = () => runQuickLocalFix(b.dataset.chatQ));
+    host.querySelectorAll("[data-chat-act]").forEach((b) => b.onclick = () => {
+      if (b.dataset.chatAct === "crop_region") _onCropRegion();
+      else if (b.dataset.chatAct === "search_sim") _onSearchSimilar();
+    });
     host.querySelectorAll("[data-chat-p]").forEach((b) => b.onclick = () => {
       const inp = document.getElementById("aiPromptInput");
       if (inp) { inp.value = b.dataset.chatP; inp.focus(); }
     });
     return;
   }
+
+  const streamHtml = _streamState ? `
+    <div class="chat-msg is-ai is-streaming" id="aiStreamMsg">
+      <div class="chat-bubble">
+        <div class="chat-ai-hd">
+          <span>${escAttr(_streamState.stage || "正在执行...")}</span>
+          ${_streamState.modelLabel ? `<span class="chat-model-badge">${escAttr(_streamState.modelLabel)}</span>` : ""}
+        </div>
+        <div class="chat-body-pre">${escAttr(_streamState.text || "正在连接 Antigravity 模型并读取画布...")}<span class="chat-streaming-cursor"></span></div>
+      </div>
+    </div>` : "";
 
   host.innerHTML = msgs.map((m) => {
     if (m.role === "user") {
@@ -202,14 +223,18 @@ export function renderAiChatFeed() {
     const bullets = Array.isArray(m.bullets) && m.bullets.length
       ? `<ul class="chat-bullets">${m.bullets.map((x) => `<li>${escAttr(x)}</li>`).join("")}</ul>` : "";
     const rb = m.canRollback ? `<div class="chat-msg-acts"><button type="button" class="btn-sm btn-xs" data-chat-rb="1">撤回此轮改动</button></div>` : "";
+    const metaTag = [m.modelLabel, m.durationSec ? `${m.durationSec}s` : ""].filter(Boolean).join(" · ");
     return `<div class="chat-msg is-ai ${m.isErr ? "is-err" : ""}">
       <div class="chat-bubble">
-        <div class="chat-ai-hd">${escAttr(m.title || "AI 共绘助手")}</div>
-        <div>${escAttr(m.text)}</div>
+        <div class="chat-ai-hd">
+          <span>${escAttr(m.title || "AI 共绘助手")}</span>
+          ${metaTag ? `<span class="chat-model-badge">${escAttr(metaTag)}</span>` : ""}
+        </div>
+        <div class="chat-body-pre">${escAttr(m.text)}</div>
         ${bullets}${rb}
       </div>
     </div>`;
-  }).join("");
+  }).join("") + streamHtml;
   host.querySelectorAll("[data-chat-rb]").forEach((b) => {
     b.onclick = async () => {
       const r = await apiPost("/api/ops", { figId: APP.figId, actor: "human", note: "撤回 AI 改动", ops: [{ op: "rollback" }] });
@@ -282,9 +307,15 @@ export async function refreshAiContextPreview() {
 
 export async function runQuickLocalFix(action) {
   await flushSyncScene(false);
-  const labels = { fix_punct: "修标点", fix_halo: "挡线白底", fix_align: "对齐选中元件", fix_overlap: "散开重叠文字" };
-  appendChatMsg("user", labels[action] || action, { target: "瞬时优化" });
-  const r = await apiPost("/api/ai/quick", { figId: APP.figId, action, selectedIds: APP.selectedIds });
+  const labels = { fix_punct: "修标点", fix_halo: "挡线白底", fix_align: "对齐选中元件", fix_overlap: "散开重叠文字与公式" };
+  appendChatMsg("user", labels[action] || action, { target: "本地瞬时整理" });
+  const r = await apiPost("/api/ai/quick", {
+    figId: APP.figId,
+    action,
+    selectedIds: APP.selectedIds,
+    clientBboxes: action === "fix_overlap" ? APP.bboxMap : undefined,
+    clientOverlaps: action === "fix_overlap" ? APP.overlapPairs : undefined,
+  });
   if (!r.ok) {
     appendChatMsg("ai", humanError(r, "快捷优化失败"), { title: "未执行", isErr: true });
     showToast(humanError(r, "快捷优化失败"));
@@ -292,11 +323,15 @@ export async function runQuickLocalFix(action) {
   }
   if (r.changed > 0) {
     await _bootApp();
-    appendChatMsg("ai", `已完成：${r.note || "画布优化"}（共调整 ${r.changed} 处）。`, { title: "瞬时优化完成", canRollback: true });
-    showToast(r.note || "已优化");
+    appendChatMsg("ai", r.summary || `已完成：${r.note || "画布优化"}（共调整 ${r.changed} 处）。`, {
+      title: "整理完成",
+      bullets: Array.isArray(r.details) ? r.details.slice(0, 6) : [],
+      canRollback: true,
+    });
+    showToast(r.summary || r.note || "已优化");
   } else {
-    appendChatMsg("ai", r.note || "当前画布已经整洁，无需修改。", { title: "检查通过" });
-    showToast(r.note || "当前无需修改");
+    appendChatMsg("ai", r.summary || "当前画布已经整洁，未检测到需要调整的碰撞。", { title: "检查通过" });
+    showToast(r.summary || "当前无需修改");
   }
 }
 
@@ -305,10 +340,15 @@ export async function runInAppAi() {
   const req = (inp?.value || "").trim();
   if (!req) { showToast("请先输入想让 AI 修改的内容"); inp?.focus(); return; }
   await flushSyncScene(false);
-  const tgt = APP.selectedIds.length ? `选中 ${APP.selectedIds.length} 项` : "当前整图";
+  const tgt = APP.aiRefName
+    ? `${APP.aiRefName}`
+    : (APP.selectedIds.length ? `选中 ${APP.selectedIds.length} 项` : "当前整图");
   appendChatMsg("user", req, { target: tgt });
   if (inp) inp.value = "";
-  setAiBusyUi(true, "正在读取画布并执行修改...");
+  const curModelLbl = document.getElementById("aiModelBtnLabel")?.textContent?.trim() || "默认模型";
+  _streamState = { runId: "", modelLabel: curModelLbl, stage: "正在连接 Antigravity...", text: "" };
+  renderAiChatFeed();
+  setAiBusyUi(true, `正在调用 ${curModelLbl}...`);
   const r = await apiPost("/api/ai/run", {
     figId: APP.figId,
     instruction: req,
@@ -318,10 +358,15 @@ export async function runInAppAi() {
     effort: APP.aiConfig?.effort || "",
   });
   if (!r.ok) {
+    _streamState = null;
     setAiBusyUi(false);
     const msg = humanError(r, "启动 AI 助手失败");
     appendChatMsg("ai", msg, { title: "未启动", isErr: true });
     showToast(msg);
+  } else if (_streamState) {
+    _streamState.runId = r.runId || "";
+    if (r.modelLabel) _streamState.modelLabel = r.modelLabel;
+    renderAiChatFeed();
   }
 }
 
@@ -357,18 +402,42 @@ export function connectLiveEvents() {
       const d = JSON.parse(ev.data);
       if (d.sessionId) updateBoundSessionId(d.figId, d.sessionId);
       setAiBusyUi(Boolean(d.running), d.stage || "");
+      if (d.running) {
+        _streamState = {
+          runId: d.runId || _streamState?.runId || "",
+          modelLabel: d.modelLabel || _streamState?.modelLabel || "",
+          stage: d.stage || _streamState?.stage || "正在处理...",
+          text: _streamState?.text || "",
+        };
+        renderAiChatFeed();
+      }
+    } catch (err) { void err; }
+  });
+  _sseSource.addEventListener("ai_stream", (ev) => {
+    try {
+      const d = JSON.parse(ev.data);
+      const prevTxt = _streamState?.text || "";
+      const nextTxt = d.fullText || (d.delta ? prevTxt + d.delta : prevTxt);
+      _streamState = {
+        runId: d.runId || _streamState?.runId || "",
+        modelLabel: d.modelLabel || _streamState?.modelLabel || "",
+        stage: "正在回复...",
+        text: nextTxt,
+      };
+      renderAiChatFeed();
     } catch (err) { void err; }
   });
   _sseSource.addEventListener("ai_done", (ev) => {
     try {
       const d = JSON.parse(ev.data);
       if (d.sessionId) updateBoundSessionId(d.figId, d.sessionId);
+      _streamState = null;
       setAiBusyUi(false);
       const reply = (d.reply || "").trim() || (d.ok ? "已完成画布修改。" : "本次修改未完成。");
-      const lines = reply.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      appendChatMsg("ai", lines[0] || reply, {
-        title: d.cancelled ? "已停止" : (d.ok ? "修改完成" : "执行遇到问题"),
-        bullets: lines.slice(1, 5),
+      appendChatMsg("ai", reply, {
+        title: d.cancelled ? "已停止" : (d.ok ? "AI 回复" : "执行遇到问题"),
+        modelLabel: d.modelLabel || "",
+        durationSec: d.durationSec || 0,
         isErr: !d.ok && !d.cancelled,
         canRollback: Boolean(d.ok),
       });

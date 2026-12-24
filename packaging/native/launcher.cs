@@ -195,19 +195,21 @@ namespace SciFigureStudioShell
             try { SetProcessDPIAware(); } catch { }
         }
 
-        public static void ApplyStudioWindowChrome(IntPtr hwnd)
+        public static void ApplyStudioWindowChrome(IntPtr hwnd, bool dark = false)
         {
             if (hwnd == IntPtr.Zero) return;
             try
             {
                 int round = DWMWCP_ROUND;
                 DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
-                // Direction A Gallery surface: #FFFFFF caption, #181C24 ink, #CBD2DC border (COLORREF 0x00BBGGRR)
-                int caption = 0x00FFFFFF;
+                int darkFlag = dark ? 1 : 0;
+                DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkFlag, sizeof(int));
+                // Match app topbar exactly: #FFFFFF light / #1D2027 dark (COLORREF 0x00BBGGRR)
+                int caption = dark ? 0x0027201D : 0x00FFFFFF;
                 DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref caption, sizeof(int));
-                int text = 0x00241C18;
+                int text = dark ? 0x00F2EEEC : 0x00241C18;
                 DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, ref text, sizeof(int));
-                int border = 0x00DCD2CB;
+                int border = dark ? 0x003D342E : 0x00DCD2CB;
                 DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
             }
             catch { }
@@ -854,6 +856,19 @@ namespace SciFigureStudioShell
                 core.Settings.AreBrowserAcceleratorKeysEnabled = true;
                 core.Settings.IsZoomControlEnabled = true;
                 core.Settings.AreHostObjectsAllowed = false;
+                core.WebMessageReceived += (s2, e2) =>
+                {
+                    try
+                    {
+                        string raw = e2.WebMessageAsJson ?? "";
+                        if (raw.IndexOf("\"theme\"", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            bool isDark = raw.IndexOf("\"dark\"", StringComparison.OrdinalIgnoreCase) >= 0;
+                            BeginInvoke((Action)(() => NativeWin32.ApplyStudioWindowChrome(Handle, isDark)));
+                        }
+                    }
+                    catch { }
+                };
 
                 core.NavigationStarting += (s2, e2) =>
                 {

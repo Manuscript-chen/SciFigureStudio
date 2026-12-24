@@ -46,8 +46,9 @@ function applyVecRecolor(g, fillHex, strokeHex, kind, fillOp, svgRoot = null, gi
     ? buildGradientDef(svgRoot, `grad_${gid}`, fillHex || "#2563eb", bc?.fillHex2 || "", fillOp ?? (kind === "plate" ? 0.28 : 0.25), bc?.gradAngle ?? 90)
     : "";
   shapes.forEach((sh, idx) => {
-    const f = (sh.getAttribute("fill") || "").trim().toLowerCase();
-    const s = (sh.getAttribute("stroke") || "").trim().toLowerCase();
+    const f = (sh.style?.fill || sh.getAttribute("fill") || "").trim().toLowerCase();
+    const s = (sh.style?.stroke || sh.getAttribute("stroke") || "").trim().toLowerCase();
+    const isWhite = ["#fff", "#ffffff", "white", "rgb(255, 255, 255)", "rgb(255,255,255)"].includes(f);
     if (strokeMode === "none") {
       sh.setAttribute("stroke", "none"); sh.style.stroke = "";
     } else if (strokeHex && s && s !== "none") {
@@ -60,9 +61,10 @@ function applyVecRecolor(g, fillHex, strokeHex, kind, fillOp, svgRoot = null, gi
       sh.setAttribute("fill", "none"); sh.style.fill = "";
     } else if (gradUrl && f && f !== "none") {
       sh.setAttribute("fill", gradUrl); sh.style.fill = "";
-    } else if (fillHex && f && f !== "none" && !["#fff", "#ffffff", "white"].includes(f)) {
+    } else if (fillHex && f && f !== "none" && !isWhite) {
       const isEdge = kind === "plate" && idx === shapes.length - 1 && shapes.length >= 2;
-      sh.setAttribute("fill", isEdge ? fillHex : hexRgba(fillHex, fillOp ?? (kind === "plate" ? 0.26 : 0.22)));
+      const op = bc?.addType === "raw_svg" ? Math.max(0.65, fillOp ?? 0.95) : (fillOp ?? (kind === "plate" ? 0.26 : 0.22));
+      sh.setAttribute("fill", isEdge ? fillHex : hexRgba(fillHex, op));
       sh.style.fill = "";
     }
   });
@@ -383,17 +385,25 @@ export function renderCanvas() {
           const sx = (item.w || vw0) / vw0, sy = (item.h || vh0) / vh0;
           g.innerHTML = `<g transform="translate(${(item.x || 0).toFixed(1)},${(item.y || 0).toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) translate(${(-vx).toFixed(1)},${(-vy).toFixed(1)})">${item.svgMarkup || ""}</g>`;
         } else {
-          g.innerHTML = item.svgMarkup || "";
           const dx = (item.x || 0) - (item.origX || 0);
           const dy = (item.y || 0) - (item.origY || 0);
-          const scVal = item.scale || 1;
-          const cx = (item.origX || 0) + (item.w || 20) / 2, cy = (item.origY || 0) + (item.h || 20) / 2;
+          const ow = Math.max(item.origW || item.w || 20, 1);
+          const oh = Math.max(item.origH || item.h || 20, 1);
+          const sx = ((item.w || ow) / ow) * (item.scale || 1);
+          const sy = ((item.h || oh) / oh) * (item.scale || 1);
+          const ox = item.origX || 0, oy = item.origY || 0;
           const pts = [];
           if (dx || dy) pts.push(`translate(${dx.toFixed(1)},${dy.toFixed(1)})`);
-          if (Math.abs(scVal - 1) >= 0.002) pts.push(`translate(${cx.toFixed(1)},${cy.toFixed(1)}) scale(${scVal.toFixed(4)}) translate(${(-cx).toFixed(1)},${(-cy).toFixed(1)})`);
-          if (pts.length) g.setAttribute("transform", pts.join(" "));
+          if (Math.abs(sx - 1) >= 0.002 || Math.abs(sy - 1) >= 0.002) {
+            pts.push(`translate(${ox.toFixed(1)},${oy.toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) translate(${(-ox).toFixed(1)},${(-oy).toFixed(1)})`);
+          }
+          g.innerHTML = pts.length ? `<g transform="${pts.join(" ")}">${item.svgMarkup || ""}</g>` : (item.svgMarkup || "");
         }
-        if (item.colorHex || item.strokeHex) applyVecRecolor(g, item.colorHex, item.strokeHex || item.colorHex, item.kind, item.fillOpacity ?? 1.0);
+        const rFill = item.fillHex || item.colorHex || "";
+        const rStroke = item.strokeHex || item.colorHex || "";
+        if (rFill || rStroke || item.fillMode === "none" || item.strokeMode === "none") {
+          applyVecRecolor(g, rFill, rStroke, item.kind, item.fillOpacity ?? 1.0, svg, item.id, item);
+        }
       } else if (item.addType === "image") {
         g.innerHTML = renderImageItemMarkup(svg, item);
       } else if (item.addType === "shape") {
@@ -414,16 +424,8 @@ export function renderCanvas() {
         if (item.effect && item.effect !== "none") {
           applyEffectAttributes(g, item.effect, bb, svg, item.strokeHex || item.fillHex || item.colorHex || "#1e56c5");
         }
-        const dx = item.addType === "raw_svg" ? ((item.x || 0) - (item.origX || 0)) : 0;
-        const dy = item.addType === "raw_svg" ? ((item.y || 0) - (item.origY || 0)) : 0;
-        const scVal = item.addType === "raw_svg" ? (item.scale || 1) : 1;
         APP.rawBboxMap[item.id] = { x: bb.x, y: bb.y, width: bb.width, height: bb.height };
-        APP.bboxMap[item.id] = {
-          x: bb.x + dx + bb.width * (1 - scVal) / 2,
-          y: bb.y + dy + bb.height * (1 - scVal) / 2,
-          width: bb.width * scVal,
-          height: bb.height * scVal,
-        };
+        APP.bboxMap[item.id] = { x: bb.x, y: bb.y, width: bb.width, height: bb.height };
         renderedStack.push(item.id);
       } catch (err) {
         // Skip empty SVG nodes

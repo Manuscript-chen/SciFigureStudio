@@ -284,7 +284,15 @@
           <span class="ai-ref-chip is-hidden" id="aiRefPill"></span>
           <button type="button" class="ai-ref-x is-hidden" id="btnClearAiRef" title="移除参考图" aria-label="移除参考图">×</button>
         </div>
-        <textarea class="ai-textarea" id="aiPromptInput" placeholder="描述你想如何修改这张图..."></textarea>
+        <div class="ai-ref-preview-row is-hidden" id="aiRefPreviewRow">
+          <img class="ai-ref-thumb" id="aiRefPreviewImg" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="已关联参考图预览" />
+          <div class="ai-ref-prev-meta">
+            <span class="ai-ref-prev-name" id="aiRefPreviewName">参考图</span>
+            <span class="sec-sub">AI 将结合这张图执行修改</span>
+          </div>
+          <button type="button" class="btn-sm btn-xs" id="btnClearAiRefPrev">移除</button>
+        </div>
+        <textarea class="ai-textarea" id="aiPromptInput" placeholder="描述你想如何修改这张图（可直接提问或框选局部区域）..."></textarea>
         <input type="file" id="aiRefFileInp" accept=".png,.jpg,.jpeg,.webp" class="is-hidden" />
         <div class="ai-comp-foot">
           <div class="row" style="gap:3px;min-width:0;">
@@ -396,7 +404,8 @@
   <button type="button" class="drop-item" data-qaction="fix_halo"><strong>跨线文字挡线白底</strong><span>给压线标注自动添加纯白轮廓晕</span></button>
   <button type="button" class="drop-item" data-qaction="fix_punct"><strong>一键修正中文标点</strong><span>统一全角标点与中英文间距</span></button>
   <div class="drop-sep"></div>
-  <button type="button" class="drop-item" id="btnToggleAiSearch"><strong>检索顶刊公开参考图</strong><span>按关键词查找开放获取论文原图</span></button>
+  <button type="button" class="drop-item" id="btnToggleAiSearch"><strong>检索顶刊公开参考图</strong><span>按关键词查找带预览的开放获取原图</span></button>
+  <button type="button" class="drop-item" id="btnCropSelToAi"><strong>截取选中/当前图交给 AI</strong><span>把当前画面裁成参考图并关联输入框</span></button>
 </div>
 
 <!-- AI Header More & Session History Popover -->

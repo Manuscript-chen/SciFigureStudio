@@ -230,6 +230,17 @@ class AgyBridge:
             fig_id = reset_fig
         return 200, self.snapshot(project_dir, fig_id, force_refresh=False)
 
+    def resolve_label(self, model_id: str) -> str:
+        clean = str(model_id or "").strip()
+        if not clean:
+            return "默认模型"
+        with self._lock:
+            pool = list(self._models_cache) if self._models_cache else list(FALLBACK_MODELS)
+        for item in pool:
+            if item.get("id") == clean:
+                return str(item.get("label") or clean)
+        return clean
+
     def build_command(
         self,
         prompt: str,
@@ -258,16 +269,12 @@ class AgyBridge:
                     eff_effort = tier
                 else:
                     eff_effort = ""
-        print_timeout = str(os.environ.get("SCIFIGURE_PRINT_TIMEOUT") or "1200s").strip()
-        if not re.match(r"^\d+[smh]$", print_timeout):
-            print_timeout = "1200s"
         cmd = [
             self.agy_bin, "-p", prompt,
             "--output-format", "stream-json",
             "--mode", "auto",
             "--dangerously-skip-permissions",
             "--disable-slash-commands",
-            "--print-timeout", print_timeout,
             "--add-dir", str(app_dir),
         ]
         if eff_model:

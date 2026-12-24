@@ -1,5 +1,6 @@
 /* Canvas Pointer Interactions: Snap Guides, Overlap Alt-Click Cycle, Right-Click Menu, Drag, Resize & IME Editor */
 
+import { onAiRegionCreated } from "/js/ai-region-tools.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { closeContextMenu, openContextMenu, updateFloatBar } from "/js/context-menu.js";
 import { openMathModal } from "/js/math-modal.js";
@@ -12,20 +13,15 @@ import { applyBrushTo, duplicateSelected, hitTestStackAtPoint, setTool } from "/
 
 let _renderSidebar = () => {};
 let _toggleAiDrawer = () => {};
-
 export function registerInteractionCallbacks(cbs) {
   if (cbs.renderSidebar) _renderSidebar = cbs.renderSidebar;
   if (cbs.toggleAiDrawer) _toggleAiDrawer = cbs.toggleAiDrawer;
 }
-
 export function clientToSvg(cx, cy) {
   const svg = document.getElementById("mainSvg");
   const r = svg.getBoundingClientRect();
   const vb = (svg.getAttribute("viewBox") || "0 0 900 540").split(/[\s,]+/).map(Number);
-  return {
-    x: (vb[0] || 0) + (cx - r.left) * ((vb[2] || 900) / Math.max(r.width, 1)),
-    y: (vb[1] || 0) + (cy - r.top) * ((vb[3] || 540) / Math.max(r.height, 1)),
-  };
+  return { x: (vb[0] || 0) + (cx - r.left) * ((vb[2] || 900) / Math.max(r.width, 1)), y: (vb[1] || 0) + (cy - r.top) * ((vb[3] || 540) / Math.max(r.height, 1)) };
 }
 
 export function computeSnap(movingIds, rawDdx, rawDdy) {
@@ -274,9 +270,12 @@ export function startCornerResize(e, id, corner) {
       it.x = Math.round((cx - nw / 2) * 10) / 10; it.y = Math.round((cy - nh / 2) * 10) / 10;
       it.w = nw; it.h = nh; renderCanvas();
     } else if (it.addType === "raw_svg") {
-      const ratio = Math.max(0.35, Math.min(2.8, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
-      it.scale = Math.round(origSc * ratio * 100) / 100;
-      renderCanvas();
+      const ratio = Math.max(0.35, Math.min(3.0, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
+      if (!it.origW) it.origW = orig.w;
+      if (!it.origH) it.origH = orig.h;
+      const nw = Math.round(orig.w * ratio * 10) / 10, nh = Math.round(orig.h * ratio * 10) / 10;
+      it.x = Math.round((cx - nw / 2) * 10) / 10; it.y = Math.round((cy - nh / 2) * 10) / 10;
+      it.w = nw; it.h = nh; it.scale = 1; renderCanvas();
     } else if (it.addType === "text") {
       const ratio = Math.max(0.5, Math.min(2.8, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
       it.fontSize = Math.max(8, Math.min(72, Math.round(origFs * ratio)));
@@ -335,15 +334,8 @@ export function startConnectorHandleDrag(e, item, endWhich) {
 }
 
 let _activeInlineFinish = null;
-
-export function isInlineEditorOpen() {
-  const inp = document.getElementById("inlineEditor");
-  return Boolean(inp && inp.style.display === "block");
-}
-
-export function closeInlineTextEditor(ok = false) {
-  if (_activeInlineFinish) _activeInlineFinish(ok);
-}
+export function isInlineEditorOpen() { const inp = document.getElementById("inlineEditor"); return Boolean(inp && inp.style.display === "block"); }
+export function closeInlineTextEditor(ok = false) { if (_activeInlineFinish) _activeInlineFinish(ok); }
 
 export function openInlineTextEditor(item) {
   const fig = getCurFig();
@@ -566,8 +558,8 @@ export function initStageEvents() {
           id: nid, isAiRegion: true, kind: "region", label: `AI 圈选区 ${(sc.aiRegions || []).length + 1}`,
           rect: { x: Math.round(Math.min(startPt.x, curPt.x)), y: Math.round(Math.min(startPt.y, curPt.y)), w: Math.round(Math.abs(curPt.x - startPt.x)), h: Math.round(Math.abs(curPt.y - startPt.y)) },
         });
-        setTool("select"); APP.selectedIds = [nid]; _toggleAiDrawer(true); commitChange();
-        document.getElementById("aiPromptInput")?.focus();
+        setTool("select"); APP.selectedIds = [nid]; commitChange();
+        setTimeout(() => onAiRegionCreated(), 40);
       }
     };
     window.addEventListener("pointermove", om); window.addEventListener("pointerup", ou);

@@ -1,5 +1,6 @@
 /* Visual 104-Preset Publication & Modeling Scientific Chart Gallery Modal (Smart Recommender + Instant Search + Visual Spreadsheet + Custom Palette Dropdown) */
 
+import { findOpenCanvasSlot } from "/js/canvas-placement.js";
 import { CHART_CATS, CHART_GALLERY, ensureChartCatalog } from "/js/chart-catalog.js";
 import { renderProChartParams } from "/js/chart-pro-params.js";
 import { createChartSheetController } from "/js/chart-sheet.js";
@@ -377,12 +378,12 @@ export function initChartModal() {
       _editingChartItem.h = spec.height;
       _editingChartItem.whiteBg = !spec.transparent;
     } else {
-      const vw = fig.width || 900, vh = fig.height || 540;
+      const slot = findOpenCanvasSlot(spec.width, spec.height, fig);
       const id = `add_chart_${Date.now().toString(36).slice(-5)}`;
       sc.addedItems.push({
         id, isAdded: true, addType: "chart", kind: "microplot", label: spec.title || p.name,
         chartSpec: spec, svgMarkup: res.innerGroup, origW: res.rawW, origH: res.rawH,
-        x: Math.round(vw / 2 - spec.width / 2), y: Math.round(vh / 2 - spec.height / 2),
+        x: slot.x, y: slot.y,
         w: spec.width, h: spec.height, whiteBg: !spec.transparent, cardBorder: !spec.transparent,
       });
       APP.selectedIds = [id];

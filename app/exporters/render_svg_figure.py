@@ -737,7 +737,7 @@ def render_svg(svg_path: str, png_path: str, print_cm: float = 15.4, gray_out: s
             })));
             await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         }""")
-        page2.locator("svg").screenshot(path=png_abs)
+        page2.locator("svg").first.screenshot(path=png_abs)
         browser.close()
 
     im = Image.open(png_abs).convert("RGB")

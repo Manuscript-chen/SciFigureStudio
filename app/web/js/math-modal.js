@@ -3,6 +3,7 @@
  * Accents/Derivatives, Full Greek Alphabet, Relations/Arrows) + 8 Presets + Color Studio Integration.
  */
 
+import { findOpenCanvasSlot } from "/js/canvas-placement.js";
 import { openColorStudio } from "/js/color-studio.js";
 import {
   APP,
@@ -346,15 +347,14 @@ export function initMathModal() {
       APP.selectedIds = [_editingMathItem.id];
     } else {
       const nid = `add_math_${Date.now().toString(36)}`;
-      const cx = Math.round(((fig.width || 900) - _lastRendered.width) / 2);
-      const cy = Math.round(((fig.height || 540) - _lastRendered.height) / 2);
+      const slot = findOpenCanvasSlot(_lastRendered.width, _lastRendered.height, fig);
       sc.addedItems.push({
         id: nid, isAdded: true, addType: "formula", kind: "formula",
         label: `公式·${_lastRendered.latex.slice(0, 14)}`,
         latex: _lastRendered.latex,
         svgMarkup: _lastRendered.innerGroup,
         origW: _lastRendered.width, origH: _lastRendered.height,
-        x: Math.max(24, cx), y: Math.max(24, cy),
+        x: slot.x, y: slot.y,
         w: _lastRendered.width, h: _lastRendered.height,
         whiteBg: true, colorHex: _lastRendered.color, fontSize: _lastRendered.fontSize,
         rotate: 0, zOffset: 16, locked: false,

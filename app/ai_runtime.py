@@ -154,11 +154,20 @@ def append_ai_trace(project_dir: pathlib.Path, run_id: str, evt: Dict[str, Any])
         LOGGER.debug("Trace write skipped: %s", exc)
 
 
-def parse_agy_stream_event(evt: Dict[str, Any]) -> Tuple[str, str, str]:
-    """Extract (conversation_id, stage_label, reply_text) from agy --output-format stream-json."""
+_TOOL_STAGE_HINTS = (
+    ("inspect", "正在读取画布结构与坐标..."),
+    ("apply", "正在实时修改画布元素..."),
+    ("render", "正在渲染画布并检查视觉效果..."),
+    ("search", "正在检索公开学术参考与素材..."),
+)
+
+
+def parse_agy_stream_event(evt: Dict[str, Any]) -> Tuple[str, str, str, str]:
+    """Extract (conversation_id, stage_label, text_delta, final_response) from agy stream-json."""
     cid = str(evt.get("conversation_id") or evt.get("conversationId") or "")
     stage = ""
-    reply = ""
+    delta = ""
+    final_resp = ""
     su = evt.get("step_update") if isinstance(evt.get("step_update"), dict) else None
     if su:
         cid = cid or str(su.get("conversation_id") or "")
@@ -166,24 +175,78 @@ def parse_agy_stream_event(evt: Dict[str, Any]) -> Tuple[str, str, str]:
         state = str(su.get("state") or "")
         tname = str(su.get("tool_name") or "")
         if stype == "tool" and tname:
-            stage = f"正在调用 {tname}..." if state == "ACTIVE" else f"已完成 {tname}"
+            cmd_blob = f"{tname} {su.get('command') or ''} {su.get('tool_input') or ''} {su.get('input') or ''}".lower()
+            if state == "ACTIVE":
+                if "read_file" in tname or "view_file" in tname:
+                    stage = "正在查看参考图与画布预览..."
+                else:
+                    matched = next((lbl for kw, lbl in _TOOL_STAGE_HINTS if kw in cmd_blob), "")
+                    stage = matched or f"正在调用 {tname}..."
+            else:
+                stage = f"已完成 {tname}"
         elif stype == "agent_response":
-            stage = "正在规划与总结..."
-            for k in ("response", "text", "content", "output"):
-                if isinstance(su.get(k), str) and su[k].strip():
-                    reply = su[k].strip()
-                    break
-    for k in ("result", "response", "text", "delta"):
-        if isinstance(evt.get(k), str) and evt[k].strip():
-            reply = evt[k].strip()
-            break
-    if not reply and isinstance(evt.get("message"), dict):
+            if isinstance(su.get("text_delta"), str) and su["text_delta"]:
+                delta = su["text_delta"]
+                stage = "正在生成回复..."
+            else:
+                stage = "正在规划与总结..."
+                for k in ("response", "text", "content", "output"):
+                    if isinstance(su.get(k), str) and su[k].strip():
+                        final_resp = su[k].strip()
+                        break
+    res_obj = evt.get("result")
+    if isinstance(res_obj, dict):
+        cid = cid or str(res_obj.get("conversation_id") or "")
+        for k in ("response", "text", "output"):
+            if isinstance(res_obj.get(k), str) and res_obj[k].strip():
+                final_resp = res_obj[k].strip()
+                break
+    elif isinstance(res_obj, str) and res_obj.strip():
+        final_resp = res_obj.strip()
+    if not final_resp and not delta:
+        for k in ("response", "text"):
+            if isinstance(evt.get(k), str) and evt[k].strip():
+                final_resp = evt[k].strip()
+                break
+        if not final_resp and isinstance(evt.get("delta"), str) and evt["delta"]:
+            delta = evt["delta"]
+    if not final_resp and isinstance(evt.get("message"), dict):
         c = evt["message"].get("content")
-        if isinstance(c, str):
-            reply = c.strip()
+        if isinstance(c, str) and c.strip():
+            final_resp = c.strip()
         elif isinstance(c, list):
-            reply = "".join(x.get("text", "") for x in c if isinstance(x, dict)).strip()
-    return cid, stage, reply
+            joined = "".join(x.get("text", "") for x in c if isinstance(x, dict)).strip()
+            if joined:
+                final_resp = joined
+    return cid, stage, delta, final_resp
+
+
+def resolve_ref_image_file(project_dir: pathlib.Path, raw_path: str) -> Tuple[Optional[pathlib.Path], str]:
+    """Safely resolve a previewable reference/search image strictly inside <project_dir>/drafts/."""
+    clean = str(raw_path or "").strip()
+    if not clean:
+        return None, ""
+    ok_p, _, resolved = validate_safe_path(clean, must_exist=True, expect_dir=False, allow_extensions=ALLOWED_REF_EXTS)
+    if not ok_p or resolved is None:
+        return None, ""
+    drafts_root = (project_dir / "drafts").resolve()
+    try:
+        resolved.resolve().relative_to(drafts_root)
+    except ValueError:
+        return None, ""
+    mime_map = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+    return resolved, mime_map.get(resolved.suffix.lower(), "application/octet-stream")
+
+
+def format_model_label(agy_cfg: Any, model_id: str, effort: str) -> str:
+    """Return a short human-readable model + effort label for chat headers and status pills."""
+    base = agy_cfg.resolve_label(model_id) if hasattr(agy_cfg, "resolve_label") else (model_id or "默认模型")
+    eff_map = {"low": "低", "medium": "中", "high": "高", "xhigh": "极高", "max": "最高", "none": "关"}
+    tag = eff_map.get(str(effort or "").lower(), "")
+    if tag:
+        base = re.sub(r"\s*\((High|Medium|Low|XHigh|Max)\)\s*$", "", base, flags=re.I).strip()
+        return f"{base} · {tag}"
+    return base
 
 
 def handle_render_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:

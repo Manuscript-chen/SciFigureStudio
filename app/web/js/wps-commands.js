@@ -146,10 +146,10 @@ function collectAtomicChildren(rootG) {
   function walk(node) {
     for (const ch of Array.from(node.children || [])) {
       const tag = ch.tagName.toLowerCase();
-      if (["defs", "title", "desc", "metadata"].includes(tag)) continue;
+      if (["defs", "title", "desc", "metadata", "style", "clippath", "mask", "lineargradient", "radialgradient", "filter", "marker"].includes(tag)) continue;
       if (ch.getAttribute("data-hit-pad") === "1" || ch.getAttribute("display") === "none") continue;
       if (ATOM_TAGS.has(tag)) out.push(ch);
-      else if (tag === "g") walk(ch);
+      else if (tag === "g" || tag === "svg") walk(ch);
     }
   }
   walk(rootG);
@@ -160,7 +160,8 @@ export function canExplodeBlock(id) {
   const fig = getCurFig();
   if (!fig || !id) return false;
   const it = findItem(id, fig);
-  if (!it || it.isAdded || it.isAiRegion || it.kind === "text") return false;
+  if (!it || it.isAiRegion || it.kind === "text") return false;
+  if (it.addType === "shape" && String(it.innerText || it.text || "").trim()) return true;
   const node = document.querySelector(`.svg-atom[data-bid="${id}"]`);
   if (!node) return false;
   return collectAtomicChildren(node).length >= 2;
@@ -170,10 +171,33 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
   const fig = getCurFig();
   if (!fig || !id) return false;
   const it = findItem(id, fig);
-  if (!it || it.isAdded || it.isAiRegion || isLocked(id, fig)) {
+  if (!it || it.isAiRegion || isLocked(id, fig)) {
     showToast("当前对象不支持打散或已锁定");
     return false;
   }
+  const sc = getScene(fig.id);
+  // Shape with inner text -> split into standalone editable shape + standalone editable textbox!
+  if (it.addType === "shape" && String(it.innerText || it.text || "").trim()) {
+    const txt = String(it.innerText || it.text || "").trim();
+    const nid = `exp_txt_${Date.now().toString(36)}`;
+    pushHistory();
+    it.innerText = "";
+    it.text = "";
+    sc.addedItems.push({
+      id: nid, isAdded: true, addType: "text", kind: "text", label: txt.slice(0, 14),
+      x: Math.round((it.x || 0) + 4), y: Math.round((it.y || 0) + Math.max(2, ((it.h || 40) - 24) / 2)),
+      w: Math.max(40, Math.round((it.w || 120) - 8)), h: Math.max(24, Math.min(it.h || 40, 32)),
+      text: txt, fontFamily: "Noto Sans SC, Microsoft YaHei, sans-serif",
+      fontSize: it.fontSize || 12.5, bold: Boolean(it.bold), italic: false, underline: false,
+      textAlign: "middle", valign: "middle", colorHex: it.textColor || "#111827", whiteHalo: false,
+      boxFill: "", boxStroke: "", rx: 4, rotate: it.rotate || 0, zOffset: (it.zOffset || 10) + 2, locked: false,
+    });
+    APP.selectedIds = [nid];
+    commitChange();
+    showToast("已将图形与文字拆分为 2 个独立元件（Ctrl+Z 可复原）");
+    return true;
+  }
+
   const svg = document.getElementById("mainSvg");
   const rootG = document.querySelector(`.svg-atom[data-bid="${id}"]`);
   if (!svg || !rootG) return false;
@@ -184,13 +208,13 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
   }
 
   const rctm = svg.getCTM();
-  const sc = getScene(fig.id);
-  const baseZ = (sc.blocks[id]?.zOffset || 0) + 1;
+  const baseZ = ((it.isAdded ? it.zOffset : sc.blocks[id]?.zOffset) || 0) + 1;
   const createdIds = [];
   const ser = new XMLSerializer();
+  const defsHtml = Array.from(rootG.querySelectorAll("defs")).map((d) => ser.serializeToString(d)).join("");
 
   pushHistory();
-  children.forEach((ch, idx) => {
+  children.slice(0, 120).forEach((ch, idx) => {
     let bb = null;
     try { bb = ch.getBBox(); } catch (err) { bb = null; }
     if (!bb || (bb.width < 0.8 && bb.height < 0.8)) return;
@@ -232,7 +256,8 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
     const clone = ch.cloneNode(true);
     clone.removeAttribute("transform");
     const inner = ser.serializeToString(clone);
-    const wrapped = matrixAttr ? `<g transform="${matrixAttr}">${inner}</g>` : inner;
+    const needDefs = defsHtml && inner.includes("url(#") ? defsHtml : "";
+    const wrapped = matrixAttr ? `${needDefs}<g transform="${matrixAttr}">${inner}</g>` : `${needDefs}${inner}`;
     const nid = `exp_part_${Date.now().toString(36)}_${idx}`;
     const tagZh = { rect: "小框", path: "路径", polygon: "多边形", circle: "圆点", ellipse: "椭圆", line: "线段", polyline: "折线", image: "图片" }[tag] || "零件";
     sc.addedItems.push({
@@ -241,16 +266,18 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
       label: `${(it.label || "模块").slice(0, 8)}·${tagZh}${idx + 1}`,
       svgMarkup: wrapped,
       origX: Math.round(rx * 10) / 10, origY: Math.round(ry * 10) / 10,
+      origW: Math.max(4, Math.round(rw * 10) / 10), origH: Math.max(4, Math.round(rh * 10) / 10),
       x: Math.round(rx * 10) / 10, y: Math.round(ry * 10) / 10,
       w: Math.max(4, Math.round(rw * 10) / 10), h: Math.max(4, Math.round(rh * 10) / 10),
-      scale: 1, opacity: null, colorHex: "", strokeHex: "", fillOpacity: null,
+      scale: 1, opacity: null, colorHex: "", fillHex: "", strokeHex: "", fillOpacity: null,
       zOffset: baseZ, locked: false,
     });
     createdIds.push(nid);
   });
 
   if (!createdIds.length) return false;
-  getBc(fig.id, id).hidden = true;
+  if (it.isAdded) sc.addedItems = sc.addedItems.filter((x) => x.id !== id);
+  else getBc(fig.id, id).hidden = true;
   APP.selectedIds = [createdIds[0]];
   commitChange();
   showToast(`已打散为 ${createdIds.length} 个独立小零件（Ctrl+Z 可复原）`);

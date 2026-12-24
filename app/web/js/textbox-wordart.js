@@ -1,5 +1,6 @@
 /* Customizable Textbox (Horizontal/Vertical/Box/Spacing), 12 Editorial Academic Title/Badge Presets & SVG Effects */
 
+import { findOpenCanvasSlot } from "/js/canvas-placement.js";
 import { APP, commitChange, escAttr, getCurFig, getScene, hexRgba, pushHistory, showToast } from "/js/state.js";
 
 export const EFFECT_PRESETS = [
@@ -213,10 +214,11 @@ export function insertTextboxPreset(presetId) {
   const vw = fig.width || 900, vh = fig.height || 540;
   const c = pr.cfg;
   const bw = c.w || 176, bh = c.h || 42;
+  const slot = findOpenCanvasSlot(bw, bh, fig);
   const item = {
     id: `add_txt_${Date.now().toString(36).slice(-5)}`,
     isAdded: true, addType: "text", kind: "text", label: pr.name,
-    x: Math.round(vw / 2 - bw / 2), y: Math.round(vh / 2 - bh / 2), w: bw, h: bh,
+    x: slot.x, y: slot.y, w: bw, h: bh,
     text: c.text, fontSize: c.fontSize || 12.5, fontFamily: "Noto Sans SC, Microsoft YaHei, sans-serif",
     lineHeight: 1.36, letterSpacing: 0, textAlign: "middle", valign: "middle",
     vertical: Boolean(c.vertical), bold: Boolean(c.bold), italic: false, underline: false, strike: false,
@@ -239,10 +241,11 @@ export function insertWordArtPreset(waId) {
   const vw = fig.width || 900, vh = fig.height || 540;
   const bw = wa.boxFill ? 136 : 186;
   const bh = wa.boxFill ? 34 : 44;
+  const slot = findOpenCanvasSlot(bw, bh, fig);
   const item = {
     id: `add_wa_${Date.now().toString(36).slice(-5)}`,
     isAdded: true, addType: "text", kind: "text", isWordArt: true, wordArtId: wa.id, label: `标题 · ${wa.name}`,
-    x: Math.round(vw / 2 - bw / 2), y: Math.round(vh / 2 - bh / 2), w: bw, h: bh,
+    x: slot.x, y: slot.y, w: bw, h: bh,
     text: wa.sample, fontSize: wa.fs || 20, fontFamily: "Noto Sans SC, Microsoft YaHei, sans-serif",
     lineHeight: 1.25, letterSpacing: wa.boxFill ? 0.5 : 1, textAlign: "middle", valign: "middle",
     bold: wa.bold, italic: false, underline: false, strike: false,

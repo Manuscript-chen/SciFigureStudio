@@ -9,6 +9,7 @@ import {
 } from "/js/ai-copilot.js";
 import { applyAiConfigSnapshot, fetchAiConfig, initAiConfigUi } from "/js/ai-config-ui.js";
 import { initAiRefSearch } from "/js/ai-ref-search.js";
+import { cropSelectionToAiRef, searchSimilarForSelection } from "/js/ai-region-tools.js";
 import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { closeChartModal, initChartModal, insertAutoSubfigBadge, isChartModalOpen, openChartModal } from "/js/chart-modal.js";
 import { closeQuickDropdown, initQuickDropdowns, isQuickDropOpen } from "/js/color-dropdown.js";
@@ -307,7 +308,12 @@ async function bootApp() {
   requestAnimationFrame(fitViewport);
 }
 
-registerCopilotCallbacks({ bootApp, onFitViewport: fitViewport });
+registerCopilotCallbacks({
+  bootApp,
+  onFitViewport: fitViewport,
+  onCropRegion: () => cropSelectionToAiRef({ openDrawer: true, focusPrompt: true }),
+  onSearchSimilar: () => searchSimilarForSelection(),
+});
 registerMobileUiCallbacks({
   togglePopover, closeAllPopovers, renderShapePicker, setTool,
   openInlineTextEditor, deleteSelected, fitViewport, bootApp,
@@ -456,6 +462,7 @@ function initUI() {
   document.getElementById("aiContextDetails")?.addEventListener("toggle", (ev) => { if (ev.target.open) refreshAiContextPreview(); });
 
   document.querySelectorAll("[data-qaction]").forEach((b) => b.onclick = () => { closeAllPopovers(); runQuickLocalFix(b.dataset.qaction); });
+  document.getElementById("btnCropSelToAi")?.addEventListener("click", () => { closeAllPopovers(); cropSelectionToAiRef({ openDrawer: true, focusPrompt: true }); });
   document.getElementById("btnRunInAppAi").onclick = () => runInAppAi();
   document.getElementById("btnCancelAi").onclick = () => cancelInAppAi();
   document.getElementById("btnCopyExtAi").onclick = () => {
@@ -570,6 +577,7 @@ function initUI() {
     if (e.code === "Space") { APP.spaceDown = false; document.getElementById("canvasStage").classList.remove("panning"); }
   });
   window.addEventListener("resize", () => { closeAllPopovers(); fitViewport(); });
+  window.addEventListener("sfs:fit-viewport", fitViewport);
   window.addEventListener("beforeunload", () => {
     disconnectLiveEvents();
     if (APP.dirtySync) {

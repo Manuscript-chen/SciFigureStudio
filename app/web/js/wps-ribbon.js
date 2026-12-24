@@ -70,6 +70,7 @@ export function applyStudioTheme(theme, persist = true) {
   const mode = theme === "dark" ? "dark" : "light";
   APP.studioTheme = mode;
   document.documentElement.setAttribute("data-theme", mode);
+  try { window.chrome?.webview?.postMessage({ type: "theme", mode }); } catch (err) { void err; }
   if (persist) {
     try { localStorage.setItem(THEME_KEY, mode); } catch (err) { void err; }
   }

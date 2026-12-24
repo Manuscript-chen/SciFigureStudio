@@ -1,5 +1,6 @@
 /* Designer-Grade Scientific Specimen, CC0 Real-Photo, Bioicons & Lucide Vector Library */
 
+import { findOpenCanvasSlot } from "/js/canvas-placement.js";
 import { insertPhotoOntoCanvas, keyWhiteFeathered } from "/js/specimen-tools.js";
 import { APP, apiGet, apiPost, commitChange, escAttr, findItem, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
 
@@ -341,10 +342,10 @@ function applyPickedIcon(iconId) {
       closeIconModal(); commitChange(); showToast(`已互换为同类型图标“${ic.n}”`); return;
     }
   }
-  const vw = fig.width || 900, vh = fig.height || 540;
+  const slot = findOpenCanvasSlot(48, 48, fig);
   const item = {
     id: `add_ic_${Date.now().toString(36).slice(-5)}`, isAdded: true, addType: "shape", kind: "module", shapeType: iconId,
-    label: ic.n, x: Math.round(vw / 2 - 24), y: Math.round(vh / 2 - 24), w: 48, h: 48,
+    label: ic.n, x: slot.x, y: slot.y, w: 48, h: 48,
     fillMode: "solid", fillHex: _curTint, fillOpacity: 0.95, strokeMode: "solid", strokeHex: _curTint, strokeWidth: 1.7, rx: 0,
   };
   sc.addedItems.push(item);
@@ -357,11 +358,11 @@ function applyPickedVectorAsset(asset, prefix = "bi") {
   if (!fig || !asset) return;
   const sc = getScene(fig.id);
   const uid = `${prefix}_${Date.now().toString(36).slice(-5)}`;
-  const vw = fig.width || 900, vh = fig.height || 540;
   const isSpatial = asset.c === "spatial_air";
   const bw = isSpatial ? 260 : (prefix === "sp" ? 96 : 136);
   const bh = isSpatial ? 110 : (prefix === "sp" ? 80 : 112);
-  const gx = Math.round(vw / 2 - bw / 2), gy = Math.round(vh / 2 - bh / 2);
+  const slot = findOpenCanvasSlot(bw, bh, fig);
+  const gx = slot.x, gy = slot.y;
   const wrapped = `<g transform="translate(${gx},${gy})">${buildBioiconInnerGroup(asset, uid, bw, bh)}</g>`;
   pushHistory();
   if (_swapTargetId) {
@@ -404,11 +405,12 @@ async function runOnlineAssetSearch() {
 async function applyPickedOnlineAsset(asset) {
   const fig = getCurFig();
   if (!fig || !asset || !asset.localPath) { showToast("该素材未成功缓存到本地，请重试"); return; }
-  const vw = fig.width || 900, vh = fig.height || 540;
   const isSvg = String(asset.localPath).toLowerCase().endsWith(".svg");
+  const aw = isSvg ? 72 : 240, ah = isSvg ? 72 : 180;
+  const slot = findOpenCanvasSlot(aw, ah, fig);
   const op = isSvg
-    ? { op: "add_raw_svg", label: String(asset.title || "开源图标").slice(0, 24), svg_file: asset.localPath, color: _onlineKind === "icon" ? _curTint : "", x: Math.round(vw / 2 - 36), y: Math.round(vh / 2 - 36), w: 72, h: 72 }
-    : { op: "add_image", label: String(asset.title || "开放实景").slice(0, 24), path: asset.localPath, x: Math.round(vw / 2 - 120), y: Math.round(vh / 2 - 90), w: 240, h: 180, clip_shape: "roundrect", rx: 8, frame_border: false };
+    ? { op: "add_raw_svg", label: String(asset.title || "开源图标").slice(0, 24), svg_file: asset.localPath, color: _onlineKind === "icon" ? _curTint : "", x: slot.x, y: slot.y, w: aw, h: ah }
+    : { op: "add_image", label: String(asset.title || "开放实景").slice(0, 24), path: asset.localPath, x: slot.x, y: slot.y, w: aw, h: ah, clip_shape: "roundrect", rx: 8, frame_border: false };
   const res = await apiPost("/api/ops", { figId: fig.id, actor: "human", note: `插入在线开源素材 ${asset.title}`, ops: [op] });
   if (res.ok && res.scene) {
     APP.scenes[fig.id] = res.scene;

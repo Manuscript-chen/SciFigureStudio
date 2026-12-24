@@ -145,17 +145,21 @@ def do_install(target_dir: pathlib.Path, create_shortcuts: bool, write_registry:
         if marker.exists():
             marker.unlink()
 
+    native_shell = target / "科研图匠 SciFigureStudio.exe"
     pyw = target / "runtime" / "pythonw.exe"
     launcher = target / "app" / "desktop_launcher.pyw"
     ico = target / "app" / "SciFigureStudio.ico"
     uninst_bat = target / "一键卸载科研图匠.bat"
 
+    launch_target = str(native_shell) if native_shell.exists() else str(pyw)
+    launch_args = "" if native_shell.exists() else f'-s -X utf8 "{launcher}"'
+
     if create_shortcuts:
         desk_lnk = _desktop_dir() / "科研图匠.lnk"
         _create_shortcut(
             desk_lnk,
-            str(pyw),
-            f'-s -X utf8 "{launcher}"',
+            launch_target,
+            launch_args,
             str(target),
             f"{ico},0",
             "科研图匠 · 离线矢量科研绘图桌面工作台",
@@ -163,8 +167,8 @@ def do_install(target_dir: pathlib.Path, create_shortcuts: bool, write_registry:
         sm_dir = _start_menu_programs_dir() / "科研图匠"
         _create_shortcut(
             sm_dir / "科研图匠.lnk",
-            str(pyw),
-            f'-s -X utf8 "{launcher}"',
+            launch_target,
+            launch_args,
             str(target),
             f"{ico},0",
             "启动科研图匠桌面工作台",

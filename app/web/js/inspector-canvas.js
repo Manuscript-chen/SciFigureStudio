@@ -1,8 +1,21 @@
 /* Direct Human-Centric Canvas Size, Image Masking, Geometry & Connector Style Inspector Helpers */
 
 import { cropRealPixelRoiCallout, togglePhotoCutout } from "/js/specimen-tools.js";
-import { APP, apiPost, commitChange, escAttr, getScene, pushHistory, showToast } from "/js/state.js";
+import { APP, apiPost, commitChange, escAttr, getBc, pushHistory, showToast } from "/js/state.js";
 import { renderCanvas } from "/js/svg-render.js";
+
+const QUICK_SWATCHES = ["#1F3C63", "#2D7268", "#B85D3B", "#3B4992", "#8C6428", "#475569", "#DC2626", "#FFFFFF"];
+
+export function renderQuickSwatchRow(groupId, curHex = "") {
+  const cur = String(curHex || "").toUpperCase();
+  return `<div class="quick-sw-row">${QUICK_SWATCHES.map((hx) => `<button type="button" class="quick-sw ${cur === hx ? "active" : ""}" data-qsw="${groupId}" data-qhex="${hx}" style="background:${hx};" aria-label="快捷配色 ${hx}"></button>`).join("")}</div>`;
+}
+
+export function bindQuickSwatchRow(body, groupId, onPick) {
+  body.querySelectorAll(`[data-qsw="${groupId}"]`).forEach((b) => {
+    b.onclick = () => onPick(b.dataset.qhex);
+  });
+}
 
 const CANVAS_PRESETS = [
   { name: "16:9 横版", w: 960, h: 540 },
@@ -126,30 +139,80 @@ export function bindImageCraftSection(body, it) {
   document.getElementById("imgHInp")?.addEventListener("change", (e) => { pushHistory(); it.h = Math.max(20, Number(e.target.value) || 120); commitChange(); });
 }
 
-export function renderGeometrySection(it) {
-  if (!it?.isAdded || it.addType === "connector") return "";
+export function renderGeometrySection(it, fig = null) {
+  if (!it || it.addType === "connector" || it.isAiRegion) return "";
+  const bb = APP.bboxMap?.[it.id] || APP.rawBboxMap?.[it.id];
+  const gx = Math.round(it.isAdded ? (it.x ?? bb?.x ?? 0) : (bb?.x ?? 0));
+  const gy = Math.round(it.isAdded ? (it.y ?? bb?.y ?? 0) : (bb?.y ?? 0));
+  const gw = Math.round(it.isAdded ? (it.w ?? it.width ?? bb?.width ?? 80) : (bb?.width ?? 80));
+  const gh = Math.round(it.isAdded ? (it.h ?? it.height ?? bb?.height ?? 48) : (bb?.height ?? 48));
+  const bc = (!it.isAdded && fig) ? getBc(fig.id, it.id) : null;
+  const rot = Math.round(it.isAdded ? (it.rotate || 0) : (bc?.rotate || 0));
   return `<div class="sec">
     <div class="sec-hd"><span>位置与尺寸</span><span class="sec-sub">px / °</span></div>
     <div class="grid-2">
-      <label class="num-field"><span>X</span><input type="number" class="in-num" id="geoX" value="${Math.round(it.x || 0)}"/></label>
-      <label class="num-field"><span>Y</span><input type="number" class="in-num" id="geoY" value="${Math.round(it.y || 0)}"/></label>
-      <label class="num-field"><span>宽</span><input type="number" class="in-num" id="geoW" value="${Math.round(it.w ?? it.width ?? 80)}"/></label>
-      <label class="num-field"><span>高</span><input type="number" class="in-num" id="geoH" value="${Math.round(it.h ?? it.height ?? 48)}"/></label>
+      <label class="num-field"><span>X</span><input type="number" class="in-num" id="geoX" value="${gx}"/></label>
+      <label class="num-field"><span>Y</span><input type="number" class="in-num" id="geoY" value="${gy}"/></label>
+      <label class="num-field"><span>宽</span><input type="number" class="in-num" id="geoW" value="${gw}"/></label>
+      <label class="num-field"><span>高</span><input type="number" class="in-num" id="geoH" value="${gh}"/></label>
     </div>
-    <div class="slider-row" style="margin-top:4px;"><label>旋转</label><input type="range" id="slGeoRot" min="-180" max="180" value="${Math.round(it.rotate || 0)}"/><span class="val">${Math.round(it.rotate || 0)}°</span></div>
+    <div class="slider-row" style="margin-top:4px;"><label>旋转</label><input type="range" id="slGeoRot" min="-180" max="180" value="${rot}"/><span class="val">${rot}°</span></div>
   </div>`;
 }
 
-export function bindGeometrySection(it) {
-  if (!it?.isAdded || it.addType === "connector") return;
-  document.getElementById("geoX")?.addEventListener("change", (e) => { pushHistory(); it.x = Number(e.target.value) || 0; commitChange(); });
-  document.getElementById("geoY")?.addEventListener("change", (e) => { pushHistory(); it.y = Number(e.target.value) || 0; commitChange(); });
-  document.getElementById("geoW")?.addEventListener("change", (e) => { pushHistory(); it.w = Math.max(8, Number(e.target.value) || 60); if ("width" in it) it.width = it.w; commitChange(); });
-  document.getElementById("geoH")?.addEventListener("change", (e) => { pushHistory(); it.h = Math.max(8, Number(e.target.value) || 40); if ("height" in it) it.height = it.h; commitChange(); });
+export function bindGeometrySection(it, fig = null) {
+  if (!it || it.addType === "connector" || it.isAiRegion) return;
+  const ensureRawOrig = () => {
+    if (it.addType === "raw_svg") {
+      const rb = APP.rawBboxMap?.[it.id] || APP.bboxMap?.[it.id];
+      if (!it.origW) it.origW = it.w || rb?.width || 80;
+      if (!it.origH) it.origH = it.h || rb?.height || 60;
+      if (it.origX == null) it.origX = it.x ?? rb?.x ?? 0;
+      if (it.origY == null) it.origY = it.y ?? rb?.y ?? 0;
+    }
+  };
+  if (it.isAdded) {
+    document.getElementById("geoX")?.addEventListener("change", (e) => { pushHistory(); it.x = Number(e.target.value) || 0; commitChange(); });
+    document.getElementById("geoY")?.addEventListener("change", (e) => { pushHistory(); it.y = Number(e.target.value) || 0; commitChange(); });
+    document.getElementById("geoW")?.addEventListener("change", (e) => {
+      pushHistory();
+      ensureRawOrig();
+      it.w = Math.max(8, Number(e.target.value) || 60);
+      if ("width" in it) it.width = it.w;
+      commitChange();
+    });
+    document.getElementById("geoH")?.addEventListener("change", (e) => {
+      pushHistory();
+      ensureRawOrig();
+      it.h = Math.max(8, Number(e.target.value) || 40);
+      if ("height" in it) it.height = it.h;
+      commitChange();
+    });
+    document.getElementById("slGeoRot")?.addEventListener("input", (e) => {
+      it.rotate = Number(e.target.value);
+      const v = e.target.parentElement?.querySelector(".val");
+      if (v) v.textContent = `${it.rotate}°`;
+      commitChange(true);
+    });
+    return;
+  }
+  if (!fig) return;
+  const bc = getBc(fig.id, it.id);
+  const rawBb = APP.rawBboxMap?.[it.id] || APP.bboxMap?.[it.id];
+  document.getElementById("geoX")?.addEventListener("change", (e) => { pushHistory(); bc.dx = Math.round((Number(e.target.value) || 0) - (rawBb?.x || 0)); commitChange(); });
+  document.getElementById("geoY")?.addEventListener("change", (e) => { pushHistory(); bc.dy = Math.round((Number(e.target.value) || 0) - (rawBb?.y || 0)); commitChange(); });
+  document.getElementById("geoW")?.addEventListener("change", (e) => {
+    const rw = Math.max(rawBb?.width || 1, 1);
+    pushHistory(); bc.scale = Math.max(0.25, Math.min(3.5, (Number(e.target.value) || rw) / rw)); commitChange();
+  });
+  document.getElementById("geoH")?.addEventListener("change", (e) => {
+    const rh = Math.max(rawBb?.height || 1, 1);
+    pushHistory(); bc.scale = Math.max(0.25, Math.min(3.5, (Number(e.target.value) || rh) / rh)); commitChange();
+  });
   document.getElementById("slGeoRot")?.addEventListener("input", (e) => {
-    it.rotate = Number(e.target.value);
+    bc.rotate = Number(e.target.value);
     const v = e.target.parentElement?.querySelector(".val");
-    if (v) v.textContent = `${it.rotate}°`;
+    if (v) v.textContent = `${bc.rotate}°`;
     commitChange(true);
   });
 }

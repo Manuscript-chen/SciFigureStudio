@@ -8,6 +8,7 @@ Single-figure hardcoding is strictly prohibited.
 from __future__ import annotations
 
 import pathlib
+import sys
 from typing import Any, Dict, List
 
 PROMPT_VERSION = "v2.2"
@@ -45,6 +46,7 @@ def build_canvas_ai_prompt(
 ) -> Dict[str, Any]:
     """Build transparent, versioned generic system prompt for in-app SciFigureStudio AI."""
     fig_id = fig_meta.get("id", "fig_1")
+    py_exe = sys.executable or "python"
     proj_rules = [r.get("summary", "") for r in memories.get("projectRules", [])[-4:] if r.get("summary")]
     user_prefs = [p.get("summary", "") for p in memories.get("userPreferences", [])[-4:] if p.get("summary")]
 
@@ -79,7 +81,7 @@ def build_canvas_ai_prompt(
             "  - 对嵌入框架内部的紧凑微图（`w < 240` 或 `h < 120`）：务必传 `card_border:false`；若为纯缩略热图/3D微图/散点微图（`< 140px`），**必须传 `borderless:true` 且 `style_spec.colorbar:false`**，引擎将彻底隐藏 3D/2D 坐标刻度与图例并严格视口裁切，杜绝刻度数字或图例溢界污染邻近文字！\n"
             "  - 对流程框架/架构图/卡片/概念图/手绘决策树：逐一还原每一个节点文字、子图微件、连接方向、特殊图形与排版对齐，确保文字绝不截断、绝不重叠、绝不压线；**长图例与长标签 `add_text` 必须留足 +25% 宽度余量且右缘缩进在图表边框内侧 >=10px（绝不跨框截字），纵排图例每行 `h` 必须小于行距至少 3px 以防相邻行盒重叠**。\n"
             f"步骤 3（软件内实景渲染与并排视觉自查——强制执行）：执行渲染与并排对比命令：\n"
-            f"  python \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n"
+            f"  \"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n"
             "  立刻用读图工具打开返回的 `comparePath`（左：目标参考图，右：SciFigureStudio 实渲图），以**出版级审稿人零容忍眼光**逐块做像素级目视比对（**严禁把 2D 脚本指标 `overlaps=0 / oob=0` 当作达标证明！**）：\n"
             "  检查清单：① 构图与各区宽高比例、留白均衡是否 1:1 对齐；② **3D 图表（`bar3d`/`area3d_stacked`/`surface3d_custom`）的前后排深度遮挡关系、柱宽间距、视角 `elev/azim`、立体纵深与坐标轴标签贴合度（轴标题绝不与刻度数字碰撞）**；③ 地理热力/物理场图底图是否干净无地名文字杂讯（城市网格优先 `street_nolabels`）、海洋流线/风场/波浪是否被陆地岸线干净裁切不跨陆地乱画；④ 配色色相、明度与色阶是否精准；⑤ 字体家族、字重、字号落差、加粗/斜体与换行是否精准；⑥ 所有箭头粗细、对齐、弧度、虚实与文字零压线；⑦ 图表内部数据标签、图例、刻度朝向与微图标细节是否齐全锐利。\n"
             "步骤 4（高效迭代精修与收敛预算）：\n"
@@ -87,9 +89,9 @@ def build_canvas_ai_prompt(
             "  - **严格时间与检索预算（严禁超时空画布）**：外部素材/底图检索最多执行 **2~3 条命令**（多枚图标用 `--query \"a|b|c|d\" --kind icon --max-results 1` 一次并行拿齐；地理底图直接选定 1 种合适 `style` 拉取，勿反复试多种样式；**严禁对下载的 `.svg` 图标逐一 `read_file` 或写 Python 像素采样脚本拖延时间**，Iconify `.svg` 直接传给 `add_raw_svg(svg_file=...)` 即可），务必在启动后 **2.5 分钟内完成首次完整 `apply --ops-file`**，把剩余时间留给 `render --compare` 与高保真视觉精修；全流程控制在 **2 轮视觉自查精修以内**（最多调用 3 次 `render`），一旦达到高保真且零重叠零越界立刻停止微调、用 3~5 句简洁中文汇报完成情况与可编辑层数。\n\n"
             f"{_CANVAS_OPS_CHEATSHEET}\n\n"
             "命令示例：\n"
-            f"  python \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
-            f"  python \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops-file \"ops.json\"\n"
-            f"  python \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n\n"
+            f"  \"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
+            f"  \"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops-file \"ops.json\"\n"
+            f"  \"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n\n"
             f"参考图路径：{ref_image_path}\n"
             f"选中范围：{sel_note}\n"
             f"用户要求：{instruction or '请1:1高保真复现参考图，保持所有元素可拆改编辑。'}"
@@ -103,9 +105,9 @@ def build_canvas_ai_prompt(
             "2. 零穿框、零压字、零截断：连线优先走外侧留白走廊 `waypoints` 或底层线网，跨线文字配纯白防压底晕；\n"
             "3. 严禁调用扩散生图伪造实景照片或贴假亚克力摆件。\n\n"
             "【标准执行流程】\n"
-            f"1. 先运行 inspect 读取精确坐标、锁定状态与碰撞诊断：\n   python \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
-            f"2. 调用 apply 批量执行画布修改（复杂操作可写入临时 JSON 用 `--ops-file`）：\n   python \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops '[...]'\n"
-            f"3. 改完运行 render 渲染实景图并用读图工具目视确认零重叠零压线，最后用 2~3 句简洁中文汇报改动：\n   python \"{tools_py}\" --server {server_url} render --fig {fig_id}\n\n"
+            f"1. 若用户仅提问或咨询建议，可直接简洁中文回答；若需要修改当前画布，先运行 inspect 读取精确坐标、锁定状态与碰撞诊断：\n   \"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
+            f"2. 调用 apply 批量执行画布修改（复杂操作可写入临时 JSON 用 `--ops-file`）：\n   \"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops '[...]'\n"
+            f"3. 改完运行 render 渲染实景图并目视确认零重叠零压线，最后用 2~3 句简洁中文汇报改动：\n   \"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id}\n\n"
             f"{_CANVAS_OPS_CHEATSHEET}\n\n"
             f"选中范围：{sel_note}\n"
             f"用户要求：{instruction or '（尚未填写具体修改内容）'}"
