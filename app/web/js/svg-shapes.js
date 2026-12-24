@@ -28,14 +28,15 @@ export function buildShapeItem(id, shapeType, x, y, w, h) {
 
 export function buildConnectorItem(id, x1, y1, x2, y2) {
   const cfg = APP.activeConnCfg || {};
-  const cStyle = cfg.conn || APP.activeConn || "straight";
-  const cName = cfg.name || CONNECTOR_STYLES.find((c) => c.id === cStyle)?.name || "箭头";
+  const preset = CONNECTOR_STYLES.find((c) => c.id === APP.activeConn) || {};
+  const cStyle = cfg.conn || preset.conn || APP.activeConn || "straight";
+  const cName = cfg.name || preset.name || "箭头";
   return {
     id, isAdded: true, addType: "connector", kind: "connector",
     connStyle: cStyle, label: `连线·${cName}`,
     x: Math.round(x1), y: Math.round(y1), x2: Math.round(x2), y2: Math.round(y2),
-    midRatio: 0.5, curveOffset: 34, colorHex: "#1e3a5f", strokeWidth: 1.8,
-    strokeDash: cfg.dash || (cStyle === "dashed_arrow" ? "6,4" : "none"),
+    midRatio: 0.5, curveOffset: 34, colorHex: "#1e3a5f", strokeWidth: Number(cfg.sw || preset.sw || 1.8),
+    strokeDash: cfg.dash || preset.dash || (cStyle === "dashed_arrow" ? "6,4" : "none"),
     startMarker: cfg.startM || (cStyle === "bi_arrow" ? "arrow" : "none"),
     endMarker: cfg.endM ?? "arrow", zOffset: 10, locked: false,
   };

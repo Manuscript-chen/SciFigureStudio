@@ -7,6 +7,7 @@ const SWATCH_TINTS = ["#1c2026", "#1f3c63", "#2d7268", "#b85d3b", "#4a6f94", "#5
 
 export const SPECIMEN_CATEGORIES = [
   { id: "all", name: "全部实物与微件" },
+  { id: "climate_sci", name: "气候生态与学科徽标" },
   { id: "hardware", name: "端侧硬件设备" },
   { id: "energy_city", name: "能源交通与低空" },
   { id: "ai_algo", name: "AI算法微图元" },

@@ -48,6 +48,11 @@ TILE_PROVIDERS: Dict[str, Dict[str, Any]] = {
         "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
         "attr": "ESRI World Dark Gray Base",
     },
+    "street_nolabels": {
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        "attr": "ESRI World Light Gray Base (Unlabeled Urban Road Network)",
+        "contrast": 1.35,
+    },
     "street_gray": {
         "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
         "attr": "OpenStreetMap Contributors (Grayscale Street Layer)",
@@ -418,6 +423,8 @@ def fetch_basemap_tile(
         gray = ImageOps.grayscale(cropped.convert("RGB"))
         gray = ImageEnhance.Contrast(gray).enhance(1.15)
         cropped = gray.convert("RGBA")
+    elif prov.get("contrast"):
+        cropped = ImageEnhance.Contrast(cropped.convert("RGB")).enhance(float(prov["contrast"])).convert("RGBA")
 
     cache_dir = project_dir / "drafts" / "ai_search_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)

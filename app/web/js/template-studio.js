@@ -5,7 +5,8 @@ import { serializeCleanSvg } from "/js/svg-render.js";
 
 const TPL_CATS = [
   { id: "all", name: "全部视觉模板" },
-  { id: "custom", name: "顶刊/数模复现与自存" },
+  { id: "benchmark", name: "顶刊/数模标杆模板" },
+  { id: "custom", name: "个人自存模板" },
   { id: "isometric", name: "空间立体与层叠" },
   { id: "flowchart", name: "算法与求解流程" },
   { id: "architecture", name: "AI模型与系统架构" },
@@ -44,15 +45,21 @@ export function closeTemplateModal() {
 async function ensureBuiltinTemplates() {
   if (_loadedBuiltins && _builtinTemplates.length) return;
   try {
-    const resp = await fetch("/assets/templates_pub.json", { cache: "no-store" });
-    if (resp.ok) {
-      const list = await resp.json();
-      if (Array.isArray(list)) {
-        _builtinTemplates = list;
-        _loadedBuiltins = true;
-      }
+    const [rPub, rBench] = await Promise.all([
+      fetch("/assets/templates_pub.json", { cache: "no-store" }),
+      fetch("/assets/templates_benchmark.json", { cache: "no-store" }).catch((err) => { console.warn("benchmark templates load skipped:", err); return { ok: false }; }),
+    ]);
+    const benchList = rBench.ok ? await rBench.json() : [];
+    const pubList = rPub.ok ? await rPub.json() : [];
+    const merged = [
+      ...(Array.isArray(benchList) ? benchList.map((t) => ({ ...t, benchmark: true })) : []),
+      ...(Array.isArray(pubList) ? pubList : []),
+    ];
+    if (merged.length) {
+      _builtinTemplates = merged;
+      _loadedBuiltins = true;
     }
-  } catch (err) { void err; }
+  } catch (err) { console.warn("Failed loading built-in templates:", err); }
 }
 
 export async function openTemplateStudio(initialCat = "all") {
@@ -92,10 +99,19 @@ function renderTemplateStudio() {
     });
   }
 
+  const titleEl = document.getElementById("tplModalTitle");
+  if (titleEl) {
+    titleEl.textContent = `顶刊与数模构图及标杆复现模板库（${_builtinTemplates.length + _customTemplates.length} 套可拆改）`;
+  }
+
   tabsHost.innerHTML = TPL_CATS.map((c) => {
     const cnt = c.id === "custom"
       ? _customTemplates.length
-      : (c.id === "all" ? _builtinTemplates.length + _customTemplates.length : _builtinTemplates.filter((t) => t.cat === c.id).length);
+      : (c.id === "all"
+        ? _builtinTemplates.length + _customTemplates.length
+        : (c.id === "benchmark"
+          ? _builtinTemplates.filter((t) => t.benchmark).length
+          : _builtinTemplates.filter((t) => t.cat === c.id).length));
     return `<button type="button" class="ic-tab ${_curCat === c.id ? "active" : ""}" data-tcat="${c.id}">${c.name} (${cnt})</button>`;
   }).join("");
   tabsHost.querySelectorAll("[data-tcat]").forEach((b) => {
@@ -104,8 +120,9 @@ function renderTemplateStudio() {
 
   const q = (document.getElementById("tplSearchInp")?.value || "").trim().toLowerCase();
   const builtIns = _curCat === "custom" ? [] : _builtinTemplates.filter((t) => {
-    if (_curCat !== "all" && t.cat !== _curCat) return false;
-    if (q) return (t.name + " " + t.desc + " " + (t.venue || "")).toLowerCase().includes(q);
+    if (_curCat === "benchmark" && !t.benchmark) return false;
+    if (_curCat !== "all" && _curCat !== "benchmark" && t.cat !== _curCat) return false;
+    if (q) return `${t.name || ""} ${t.desc || ""} ${t.venue || ""} ${(t.tags || []).join(" ")}`.toLowerCase().includes(q);
     return true;
   });
   const customs = (_curCat === "all" || _curCat === "custom")
@@ -143,7 +160,7 @@ function renderTemplateStudio() {
     ...builtIns.map((t) => `
       <div class="tpl-card">
         <button type="button" class="tpl-card-main" data-apply-btpl="${escAttr(t.id)}">
-          <div class="tpl-thumb">${t.thumb}</div>
+          <div class="tpl-thumb">${t.thumb || renderCustomThumb(t)}</div>
           <div class="tpl-card-head"><strong>${escAttr(t.name)}</strong><span class="tpl-venue-tag">${escAttr(t.venue || "顶刊")}</span></div>
           <span class="tpl-desc">${escAttr(t.desc)}</span>
         </button>
@@ -155,7 +172,7 @@ function renderTemplateStudio() {
   gridHost.querySelectorAll("[data-apply-btpl]").forEach((b) => {
     b.onclick = () => {
       const tpl = _builtinTemplates.find((x) => x.id === b.dataset.applyBtpl);
-      if (tpl) applyTemplateItems(JSON.parse(JSON.stringify(tpl.items || [])), tpl.name);
+      if (tpl) applyTemplateItems(JSON.parse(JSON.stringify(tpl.items || [])), tpl.name, tpl.width || 900, tpl.height || 540);
     };
   });
   gridHost.querySelectorAll("[data-apply-utpl]").forEach((b) => {

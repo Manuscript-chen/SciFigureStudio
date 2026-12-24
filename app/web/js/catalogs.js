@@ -145,10 +145,14 @@ export const SHAPES_CATALOG = SHAPE_GROUPS.flatMap((g) => g.items);
 
 export const CONNECTOR_STYLES = [
   { id: "straight", name: "直线箭头", icon: `<svg viewBox="0 0 44 24"><line x1="6" y1="18" x2="35" y2="6" stroke="#24496e" stroke-width="1.8"/><polygon points="32,3 39,5 35,10" fill="#24496e"/></svg>` },
+  { id: "academic_thin", name: "学术细箭", conn: "straight", sw: 1.1, icon: `<svg viewBox="0 0 44 24"><line x1="6" y1="12" x2="35" y2="12" stroke="#1e293b" stroke-width="1.1"/><polygon points="33,9.5 39,12 33,14.5" fill="#1e293b"/></svg>` },
   { id: "elbow", name: "正交折线", icon: `<svg viewBox="0 0 44 24"><path d="M6,18 H22 V6 H35" fill="none" stroke="#24496e" stroke-width="1.8"/><polygon points="33,3 40,6 33,9" fill="#24496e"/></svg>` },
   { id: "curved", name: "贝塞尔弧线", icon: `<svg viewBox="0 0 44 24"><path d="M6,18 Q22,2 36,15" fill="none" stroke="#24496e" stroke-width="1.8"/><polygon points="33,17 40,17 37,11" fill="#24496e"/></svg>` },
+  { id: "curved_block", name: "宽带弧形箭", sw: 7.5, icon: `<svg viewBox="0 0 44 24"><path d="M7,19 Q18,5 32,9" fill="none" stroke="#658344" stroke-width="4.5" stroke-linecap="round"/><polygon points="29,4 39,10 29,15" fill="#658344"/></svg>` },
+  { id: "solid_block_arrow", name: "实心粗过渡箭", sw: 10, icon: `<svg viewBox="0 0 44 24"><polygon points="5,8 28,8 28,4 39,12 28,20 28,16 5,16" fill="#b91c1c"/></svg>` },
   { id: "bi_arrow", name: "双向协同线", icon: `<svg viewBox="0 0 44 24"><line x1="9" y1="12" x2="35" y2="12" stroke="#24496e" stroke-width="1.8"/><polygon points="5,12 11,8.5 11,15.5" fill="#24496e"/><polygon points="39,12 33,8.5 33,15.5" fill="#24496e"/></svg>` },
-  { id: "block_arrow", name: "实心块状箭", icon: `<svg viewBox="0 0 44 24"><polygon points="5,9 29,9 29,5 39,12 29,19 29,15 5,15" fill="#e6edf5" stroke="#24496e" stroke-width="1.4"/></svg>` },
+  { id: "dashed_feedback", name: "虚线回传箭", conn: "elbow", dash: "5,3", sw: 1.3, icon: `<svg viewBox="0 0 44 24"><path d="M6,18 H22 V6 H35" fill="none" stroke="#475569" stroke-width="1.4" stroke-dasharray="4 2.5"/><polygon points="33,3.5 39,6 33,8.5" fill="#475569"/></svg>` },
+  { id: "block_arrow", name: "镂空块状箭", icon: `<svg viewBox="0 0 44 24"><polygon points="5,9 29,9 29,5 39,12 29,19 29,15 5,15" fill="#e6edf5" stroke="#24496e" stroke-width="1.4"/></svg>` },
   { id: "double_chevron", name: "双折跨层箭", icon: `<svg viewBox="0 0 44 24"><path d="M8,6l10,6-10,6h6l10-6-10-6z M22,6l10,6-10,6h6l10-6-10-6z" fill="#24496e"/></svg>` },
 ];
 

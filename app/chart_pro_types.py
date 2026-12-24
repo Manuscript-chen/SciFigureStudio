@@ -91,7 +91,14 @@ def _apply_common_axes(ax: Any, title: str, xlabel: str, ylabel: str, spec: Dict
         ax.set_yticks(spec["yticks"])
     if spec.get("yticklabels"):
         ax.set_yticklabels(spec["yticklabels"], fontsize=max(6.5, fs - 1.0), **kw_f)
-    ax.tick_params(labelsize=max(6.5, fs - 1.0), colors=spec.get("tickColor", "#374151"), direction=spec.get("tickDir", "out"), width=0.8, length=3.0)
+    tdir = str(spec.get("tickDir", "out"))
+    ax.tick_params(
+        labelsize=max(6.0, fs - float(spec.get("tickFontDelta", 1.0))),
+        colors=spec.get("tickColor", "#374151"),
+        direction=tdir, width=0.8, length=3.0,
+        top=bool(spec.get("topTicks", tdir == "in" and not spec.get("cleanSpines", opts.get("cleanSpines", True)))),
+        right=bool(spec.get("rightTicks", tdir == "in" and not spec.get("cleanSpines", opts.get("cleanSpines", True)))),
+    )
     if spec.get("cleanSpines", opts.get("cleanSpines", True)):
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
@@ -136,36 +143,67 @@ def _draw_bar3d(fig: Any, headers: List[str], rows: List[List[str]], colors: Lis
     cmap = cm.get_cmap(str(spec.get("cmap") or cmap_name or "viridis"))
     vmax = max(float(np.max(mat)), 1e-6)
     norm = mcolors.Normalize(vmin=float(spec.get("vmin", 0.0)), vmax=float(spec.get("vmax", vmax)))
-    dx = float(spec.get("barDx", 0.42))
-    dy = float(spec.get("barDy", 0.34))
+    dx = float(spec.get("barDx", 0.54))
+    dy = float(spec.get("barDy", 0.44))
     bar_colors = spec.get("barColors") or []
+    elev = float(spec.get("elev", 24))
+    azim = float(spec.get("azim", -56))
 
+    # Exact back-to-front painter sorting along horizontal camera ray prevents tall rear bars clipping front bars
+    az_r = math.radians(azim)
+    cam_x, cam_y = math.cos(az_r), math.sin(az_r)
+    bars: List[Tuple[float, int, int, float, Any]] = []
     idx_c = 0
     for j in range(ny):
         for i in range(nx):
             val = mat[i, j]
             col = bar_colors[idx_c] if idx_c < len(bar_colors) else cmap(norm(val))
-            ax.bar3d(i - dx / 2, j - dy / 2, 0.0, dx, dy, val, color=col, shade=True, edgecolor=spec.get("edgeColor", "none"), linewidth=0.25)
+            depth = float(i) * cam_x + float(j) * cam_y
+            bars.append((depth, i, j, val, col))
             idx_c += 1
+    bars.sort(key=lambda item: item[0])
+
+    ax.computed_zorder = False
+    for rank, (_, i, j, val, col) in enumerate(bars):
+        ax.bar3d(
+            i - dx / 2.0, j - dy / 2.0, 0.0, dx, dy, max(val, 1e-4),
+            color=col, shade=True, edgecolor=spec.get("edgeColor", "none"),
+            linewidth=0.25, zsort="average", zorder=10 + rank,
+        )
 
     fs = float(opts.get("fontSize", 9.0))
+    ax.set_xlim(-0.55, nx - 0.45)
+    ax.set_ylim(-0.55, ny - 0.45)
     ax.set_xticks(np.arange(nx))
-    ax.set_xticklabels(x_cats, rotation=float(spec.get("xtickRotation", 35)), ha="right", fontsize=max(7.0, fs - 0.8))
+    ax.set_xticklabels(x_cats, rotation=float(spec.get("xtickRotation", 35)), ha="right", va="top", fontsize=max(7.2, fs - 0.6))
     ax.set_yticks(np.arange(ny))
-    ax.set_yticklabels(y_series, fontsize=max(7.0, fs - 0.6))
+    ax.set_yticklabels(y_series, fontsize=max(7.2, fs - 0.5))
+    ax.tick_params(axis="x", pad=0, labelsize=max(7.2, fs - 0.6))
+    ax.tick_params(axis="y", pad=2, labelsize=max(7.2, fs - 0.5))
+    ax.tick_params(axis="z", pad=4, labelsize=max(7.0, fs - 0.8))
     if spec.get("zlabel") or opts.get("ylabel"):
-        ax.set_zlabel(str(spec.get("zlabel") or opts.get("ylabel")), fontsize=fs - 0.4, labelpad=6)
+        ax.set_zlabel(str(spec.get("zlabel") or opts.get("ylabel")), fontsize=fs - 0.3, labelpad=6)
     if spec.get("zlim") and len(spec["zlim"]) == 2:
         ax.set_zlim(float(spec["zlim"][0]), float(spec["zlim"][1]))
-    ax.view_init(elev=float(spec.get("elev", 24)), azim=float(spec.get("azim", -56)))
-    pane_col = spec.get("paneColor", "#f8fafc")
+    else:
+        ax.set_zlim(0.0, vmax * 1.12)
+    ax.view_init(elev=elev, azim=azim)
+    box_asp = spec.get("boxAspect")
+    if isinstance(box_asp, (list, tuple)) and len(box_asp) == 3:
+        ax.set_box_aspect([float(v) for v in box_asp])
+    else:
+        ax.set_box_aspect((max(1.25, nx / 3.1), max(0.82, ny / 1.55), 0.96))
+    pane_col = spec.get("paneColor", "#f3f5f8")
     for axis_obj in (ax.xaxis, ax.yaxis, ax.zaxis):
         axis_obj.pane.fill = bool(pane_col)
         if pane_col:
             axis_obj.pane.set_facecolor(pane_col)
-        axis_obj.pane.set_edgecolor("#e2e8f0")
+        axis_obj.pane.set_edgecolor("#dce2ea")
+        axis_obj._axinfo["grid"]["color"] = "#dce2ea"
+        axis_obj._axinfo["grid"]["linewidth"] = 0.55
     if opts.get("title") and not opts.get("borderless"):
-        ax.set_title(opts["title"], fontsize=fs + 2.0, fontweight=spec.get("titleWeight", "normal"), pad=10, color="#1f2937")
+        ax.set_title(opts["title"], fontsize=fs + 2.0, fontweight=spec.get("titleWeight", "normal"), pad=8, color="#1f2937")
+    fig.subplots_adjust(left=0.04, right=0.87, bottom=0.08, top=0.91)
 
 
 def _draw_area3d_stacked(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
@@ -181,17 +219,20 @@ def _draw_area3d_stacked(fig: Any, headers: List[str], rows: List[List[str]], co
     for j, y in enumerate(ys):
         cum[j + 1] = cum[j] + y
 
-    dx = float(spec.get("depthX", (float(xs[-1] - xs[0]) if n > 1 else 10.0) * 0.085))
-    dy = float(spec.get("depthY", float(np.max(cum)) * 0.14 if np.max(cum) > 0 else 40.0))
+    dx = float(spec.get("depthX", (float(xs[-1] - xs[0]) if n > 1 else 10.0) * 0.062))
+    dy = float(spec.get("depthY", float(np.max(cum)) * 0.105 if np.max(cum) > 0 else 32.0))
     pal = list(spec.get("colors") or colors)
 
-    # Subtle 3D back-wall frame & horizontal gridlines
+    # Subtle 3D back-wall frame, horizontal & vertical gridlines
     x0, x1 = float(xs[0]), float(xs[-1])
-    ymax = float(spec.get("ylim", [0, max(float(np.max(cum)) * 1.38, 100.0)])[1])
+    ymax = float(spec.get("ylim", [0, max(float(np.max(cum)) * 1.34, 100.0)])[1])
     y_ticks = spec.get("yticks") or list(np.linspace(0, round(ymax / 200) * 200 if ymax >= 400 else ymax, 6))
     for yt in y_ticks:
-        ax.plot([x0, x0 + dx, x1 + dx], [yt, yt + dy, yt + dy], color="#e5e7eb", lw=0.7, zorder=0)
-    ax.plot([x0 + dx, x0 + dx, x1 + dx, x1 + dx], [dy, ymax + dy, ymax + dy, dy], color="#d1d5db", lw=0.8, zorder=0)
+        ax.plot([x0, x0 + dx, x1 + dx], [yt, yt + dy, yt + dy], color="#e5e7eb", lw=0.65, zorder=0)
+    x_ticks_v = spec.get("xticks") or list(np.linspace(x0, x1, min(10, max(4, n))))
+    for xt in x_ticks_v:
+        ax.plot([float(xt), float(xt) + dx, float(xt) + dx], [0, dy, ymax + dy], color="#f1f5f9", lw=0.55, zorder=0)
+    ax.plot([x0 + dx, x0 + dx, x1 + dx, x1 + dx], [dy, ymax + dy, ymax + dy, dy], color="#d1d5db", lw=0.75, zorder=0)
 
     def _darken(hex_c: str, factor: float) -> Tuple[float, float, float]:
         r, g, b = to_rgb(hex_c)
@@ -222,7 +263,9 @@ def _draw_area3d_stacked(fig: Any, headers: List[str], rows: List[List[str]], co
 
     ax.set_xlim(x0 - (x1 - x0) * 0.02, x1 + dx * 1.15)
     ax.set_ylim(0, ymax + dy * 1.05)
-    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": True, "showGrid": False}, opts)
+    a3_spec = {"xlabelPad": 10.0, **spec, "cleanSpines": True, "showGrid": False}
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), a3_spec, opts)
+    ax.tick_params(axis="x", pad=4)
     if opts.get("showLegend", True):
         ax.legend(handles=handles, loc=str(spec.get("legendLoc", "upper right")), frameon=True, facecolor="#ffffff", edgecolor="#d1d5db", framealpha=0.94, fontsize=max(7.2, float(opts.get("fontSize", 9.0)) - 0.8))
 
@@ -305,7 +348,7 @@ def _draw_line_gradient(fig: Any, headers: List[str], rows: List[List[str]], col
     if spec.get("dataLabels", True):
         fmt = str(spec.get("labelFmt", "{:.0f}" if np.all(np.abs(ys - np.round(ys)) < 1e-6) else "{:.2f}"))
         fs = float(opts.get("fontSize", 9.5))
-        y_off = (y_max - y_min) * float(spec.get("labelOffset", 0.055))
+        y_off = (y_max - y_min) * float(spec.get("labelOffset", 0.068))
         for x, y in zip(xs, ys):
             ax.text(x, y + y_off, fmt.format(y), ha="center", va="bottom", fontsize=fs, fontweight="bold", color="#374151", zorder=5)
 
@@ -402,20 +445,20 @@ def _draw_grid_map(fig: Any, headers: List[str], rows: List[List[str]], colors: 
     if spec.get("showCellLines", True):
         grid_col = str(spec.get("cellLineColor", "#ffffff"))
         for cx in np.linspace(float(xlim[0]), float(xlim[1]), nc + 1):
-            ax.axvline(cx, color=grid_col, lw=0.4, alpha=0.45, zorder=2.2)
+            ax.axvline(cx, color=grid_col, lw=0.38, alpha=0.35, zorder=2.2)
         for cy in np.linspace(float(ylim[0]), float(ylim[1]), nr + 1):
-            ax.axhline(cy, color=grid_col, lw=0.4, alpha=0.45, zorder=2.2)
+            ax.axhline(cy, color=grid_col, lw=0.38, alpha=0.35, zorder=2.2)
     if spec.get("cellNumbers", False):
         xs_c = np.linspace(float(xlim[0]), float(xlim[1]), nc, endpoint=False) + (float(xlim[1]) - float(xlim[0])) / (2 * nc)
         ys_c = np.linspace(float(ylim[1]), float(ylim[0]), nr, endpoint=False) - (float(ylim[1]) - float(ylim[0])) / (2 * nr)
-        nfs = float(spec.get("cellFontSize", 4.6))
+        nfs = float(spec.get("cellFontSize", 4.3))
         cell_fmt = str(spec.get("cellFmt", "{:.0f}"))
         for r_i in range(nr):
             for c_i in range(nc):
                 val = mat[r_i, c_i]
                 if math.isnan(val):
                     continue
-                ax.text(xs_c[c_i], ys_c[r_i], cell_fmt.format(val), ha="center", va="center", fontsize=nfs, color=spec.get("cellTextColor", "#1f2937"), zorder=3)
+                ax.text(xs_c[c_i], ys_c[r_i], cell_fmt.format(val), ha="center", va="center", fontsize=nfs, color=spec.get("cellTextColor", "#334155"), alpha=0.84, zorder=3)
     # Optional route polylines
     for rt in spec.get("routes") or []:
         pts = rt.get("points") or []
@@ -427,7 +470,7 @@ def _draw_grid_map(fig: Any, headers: List[str], rows: List[List[str]], colors: 
         cb.ax.tick_params(labelsize=max(6.5, fs - 1.2))
         if spec.get("colorbarLabel"):
             cb.set_label(str(spec["colorbarLabel"]), fontsize=fs - 0.4)
-    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": False, "showGrid": False}, opts)
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {"tickFontDelta": 1.6, **spec, "cleanSpines": False, "showGrid": False}, opts)
 
 
 def _fbm_noise_2d(ny: int, nx: int, seed: int, octaves: int = 5) -> np.ndarray:
@@ -454,7 +497,36 @@ def _fbm_noise_2d(ny: int, nx: int, seed: int, octaves: int = 5) -> np.ndarray:
     return acc / max(total_amp, 1e-6)
 
 
+def _extract_basemap_land(bm_arr: Optional[np.ndarray]) -> Tuple[Optional[np.ndarray], str]:
+    """Generically separate land vs ocean masks on ESRI Ocean Bathymetry or Dark Gray tiles."""
+    if bm_arr is None or bm_arr.ndim < 3:
+        return None, ""
+    rgb = bm_arr[:, :, :3].astype(float)
+    lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+    b_minus_r = rgb[:, :, 2] - rgb[:, :, 0]
+    # ESRI World Ocean Base: ocean has strong blue excess (B - R > 35), land is warm/neutral (B - R < 18)
+    if float(np.percentile(b_minus_r, 75)) > 35.0 and float(np.percentile(b_minus_r, 10)) < 25.0:
+        return (b_minus_r < 22.0), "ocean"
+    # ESRI World Dark Gray Base: ocean sits around lum ~35, land sits around lum ~58-72
+    if float(np.percentile(lum, 50)) < 52.0 and float(np.percentile(lum, 92)) > 48.0:
+        raw = (lum > 46.0).astype(np.uint8)
+        # 5x5 morphological opening strips tiny 2px ocean place-name text labels while keeping real islands intact
+        if raw.shape[0] > 8 and raw.shape[1] > 8:
+            er = raw.copy()
+            for dy in (-2, -1, 0, 1, 2):
+                for dx in (-2, -1, 0, 1, 2):
+                    er &= np.roll(np.roll(raw, dy, axis=0), dx, axis=1)
+            dl = er.copy()
+            for dy in (-2, -1, 0, 1, 2):
+                for dx in (-2, -1, 0, 1, 2):
+                    dl |= np.roll(np.roll(er, dy, axis=0), dx, axis=1)
+            raw = dl
+        return (raw > 0), "dark"
+    return None, ""
+
+
 def _draw_field_panel(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap_name: str, spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
+    from matplotlib.colors import LinearSegmentedColormap
     from matplotlib.patches import Polygon, Rectangle
 
     ax = fig.add_subplot(111)
@@ -464,10 +536,29 @@ def _draw_field_panel(fig: Any, headers: List[str], rows: List[List[str]], color
     nx, ny = 200, 160
     X, Y = np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny))
     bm_arr = _load_verified_basemap(spec.get("basemapPath"))
+    land_mask, bm_kind = _extract_basemap_land(bm_arr)
 
     if mode == "dem":
         if bm_arr is not None:
-            ax.imshow(bm_arr, origin="upper", extent=[0, 1, 0, 1], aspect="auto", alpha=float(spec.get("basemapAlpha", 1.0)), zorder=1)
+            if bm_kind == "ocean" and spec.get("enhanceBathymetry", True) and land_mask is not None:
+                rgb = bm_arr[:, :, :3].astype(float)
+                lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+                ocean_vals = lum[~land_mask]
+                lo = float(np.percentile(ocean_vals, 3)) if ocean_vals.size > 10 else 140.0
+                hi = float(np.percentile(ocean_vals, 98)) if ocean_vals.size > 10 else 235.0
+                t = np.clip((lum - lo) / max(hi - lo, 1.0), 0.0, 1.0)
+                bathy_cm = LinearSegmentedColormap.from_list("bathy", ["#072578", "#1045ad", "#2474d4", "#55a8ea", "#9bd6f8"])
+                styled = (bathy_cm(t)[:, :, :3] * 255.0).astype(np.uint8)
+                # Crisp pale sky-blue land surface matching bathymetric DEM convention
+                land_shade = np.clip((lum - 180.0) / 70.0, 0.0, 1.0)
+                styled[land_mask, 0] = np.clip(142 + land_shade[land_mask] * 36, 0, 255).astype(np.uint8)
+                styled[land_mask, 1] = np.clip(198 + land_shade[land_mask] * 26, 0, 255).astype(np.uint8)
+                styled[land_mask, 2] = np.clip(242 + land_shade[land_mask] * 10, 0, 255).astype(np.uint8)
+                ax.imshow(styled, origin="upper", extent=[0, 1, 0, 1], aspect="auto", zorder=1)
+                h_m, w_m = land_mask.shape
+                ax.contour(np.linspace(0, 1, w_m), np.linspace(1, 0, h_m), land_mask.astype(float), levels=[0.5], colors="#173b82", linewidths=0.72, zorder=2.5)
+            else:
+                ax.imshow(bm_arr, origin="upper", extent=[0, 1, 0, 1], aspect="auto", alpha=float(spec.get("basemapAlpha", 1.0)), zorder=1)
         else:
             fbm = _fbm_noise_2d(ny, nx, seed, octaves=5)
             if len(rows) >= 4 and len(rows[0]) >= 4:
@@ -494,63 +585,70 @@ def _draw_field_panel(fig: Any, headers: List[str], rows: List[List[str]], color
                     else:
                         Z += amp * np.exp(-((X - fx0) ** 2 / (rx * rx) + (Y - fy0) ** 2 / (ry * ry)))
             else:
-                # Neutral generic multi-octave terrain/bathymetry relief (zero single-figure bias)
                 Z = 0.68 * fbm + 0.32 * ((0.5 - X) * 0.6 + (0.5 - Y) * 0.4)
-            # Subtle northwest hillshade relief mixed with continuous colormap
             gy_z, gx_z = np.gradient(Z)
             shade = np.clip(0.5 + 0.5 * (-gx_z * 2.2 + gy_z * 2.2), 0.15, 0.95)
             ax.imshow(Z, origin="lower", extent=[0, 1, 0, 1], cmap=str(spec.get("cmap", "Blues_r")), aspect="auto", zorder=1)
             ax.imshow(shade, origin="lower", extent=[0, 1, 0, 1], cmap="gray", alpha=0.14, aspect="auto", zorder=1.5)
             ax.contour(X, Y, Z, levels=12, colors="#1e3a8a", linewidths=0.22, alpha=0.18, zorder=2)
     elif mode == "streamlines":
-        ax.set_facecolor("#182542")
-        if bm_arr is not None:
-            ax.imshow(bm_arr, origin="upper", extent=[0, 1, 0, 1], aspect="auto", alpha=float(spec.get("basemapAlpha", 0.55)), zorder=0.5)
+        ax.set_facecolor("#182548")
         psi = np.zeros((ny, nx), dtype=float)
-        # Multi-vortex mesoscale eddy superposition (organic swirling turbulence, no periodic stripes)
-        for _ in range(16):
+        for _ in range(15):
             vx, vy = rng.uniform(0.05, 0.95), rng.uniform(0.05, 0.95)
-            vr = rng.uniform(0.08, 0.22)
-            strength = rng.choice([-1.0, 1.0]) * rng.uniform(0.35, 1.0)
+            vr = rng.uniform(0.09, 0.22)
+            strength = rng.choice([-1.0, 1.0]) * rng.uniform(0.4, 1.0)
             psi += strength * np.exp(-((X - vx) ** 2 + (Y - vy) ** 2) / (2 * vr * vr))
-        psi += 0.32 * _fbm_noise_2d(ny, nx, seed + 5, octaves=4)
+        psi += 0.30 * _fbm_noise_2d(ny, nx, seed + 5, octaves=4)
         U = -np.gradient(psi, axis=0)
         V = np.gradient(psi, axis=1)
         spd = np.hypot(U, V)
-        spd_n = spd / (np.percentile(spd, 96) + 1e-6)
-        ax.imshow(np.clip(spd_n, 0, 1.2), origin="lower", extent=[0, 1, 0, 1], cmap="turbo", alpha=0.38, aspect="auto", zorder=1)
-        ax.streamplot(
+        spd_n = np.clip(spd / (np.percentile(spd, 95) + 1e-6), 0.0, 1.05)
+        flow_cm = LinearSegmentedColormap.from_list("ocean_flow", ["#162447", "#1e3a8a", "#1d7a8c", "#2eb872", "#b8d946", "#f2a629", "#d9483b"])
+        ax.imshow(spd_n, origin="lower", extent=[0, 1, 0, 1], cmap=flow_cm, alpha=0.72, aspect="auto", zorder=1)
+        st_obj = ax.streamplot(
             np.linspace(0, 1, nx), np.linspace(0, 1, ny), U, V,
-            color=np.clip(spd_n, 0, 1.2), cmap="turbo", density=2.8, linewidth=0.85,
-            arrowstyle="-", arrowsize=0.01, zorder=2,
+            color="#e2f1ff", density=3.1, linewidth=0.42, arrowstyle="-", arrowsize=0.01, zorder=2,
         )
+        st_obj.lines.set_alpha(0.44)
     elif mode == "wind_field":
-        ax.set_facecolor("#2c3852")
-        if bm_arr is not None:
-            ax.imshow(bm_arr, origin="upper", extent=[0, 1, 0, 1], aspect="auto", alpha=float(spec.get("basemapAlpha", 0.65)), zorder=0.5)
+        ax.set_facecolor("#213050")
         fbm = _fbm_noise_2d(ny, nx, seed + 11, octaves=3)
-        U = -1.0 - 0.22 * np.sin(Y * 3.2) + 0.28 * fbm
-        V = -0.32 + 0.30 * np.cos(X * 3.0 + Y * 1.8) + 0.22 * np.gradient(fbm, axis=1)
+        U = -1.0 - 0.24 * np.sin(Y * 3.0) + 0.30 * fbm
+        V = -0.34 + 0.28 * np.cos(X * 2.8 + Y * 1.9) + 0.24 * np.gradient(fbm, axis=1)
         spd = np.hypot(U, V)
-        ax.imshow(spd, origin="lower", extent=[0, 1, 0, 1], cmap="Blues_r", alpha=0.28, aspect="auto", zorder=1)
-        ax.streamplot(
+        wind_cm = LinearSegmentedColormap.from_list("wind_bg", ["#1c2844", "#293c63", "#405980", "#587499"])
+        ax.imshow(spd, origin="lower", extent=[0, 1, 0, 1], cmap=wind_cm, alpha=0.88, aspect="auto", zorder=1)
+        st_obj = ax.streamplot(
             np.linspace(0, 1, nx), np.linspace(0, 1, ny), U, V,
-            color="#cbd5e1", density=3.2, linewidth=0.58, arrowstyle="-", arrowsize=0.01, zorder=2,
+            color="#d8e6f8", density=3.0, linewidth=0.38, arrowstyle="-", arrowsize=0.01, zorder=2,
         )
+        st_obj.lines.set_alpha(0.40)
     else:  # wave_field
-        ax.set_facecolor("#293752")
-        if bm_arr is not None:
-            ax.imshow(bm_arr, origin="upper", extent=[0, 1, 0, 1], aspect="auto", alpha=float(spec.get("basemapAlpha", 0.65)), zorder=0.5)
+        ax.set_facecolor("#1d2d50")
         fbm = _fbm_noise_2d(ny, nx, seed + 19, octaves=4)
-        ax.imshow(fbm, origin="lower", extent=[0, 1, 0, 1], cmap="PuBu_r", alpha=0.25, aspect="auto", zorder=1)
-        n_w = 560
+        wave_cm = LinearSegmentedColormap.from_list("wave_bg", ["#182644", "#243a63", "#314d7c", "#3f6090"])
+        ax.imshow(fbm, origin="lower", extent=[0, 1, 0, 1], cmap=wave_cm, alpha=0.90, aspect="auto", zorder=1)
+        n_w = 1350
         qx = rng.uniform(0.01, 0.99, n_w)
         qy = rng.uniform(0.01, 0.99, n_w)
-        wlen = rng.uniform(0.012, 0.026, n_w)
-        ang = -0.35 + rng.normal(0, 0.14, n_w)
-        for wx, wy, wl, wa in zip(qx, qy, wlen, ang):
-            ax.plot([wx, wx + wl * math.cos(wa)], [wy, wy + wl * math.sin(wa)], color="#93c5fd", lw=0.75, alpha=0.38, zorder=2)
-        ax.scatter(qx[::2], qy[::2], s=rng.uniform(1.8, 5.5, len(qx[::2])), color="#bfdbfe", alpha=0.35, linewidths=0, zorder=2.2)
+        wlen = rng.uniform(0.008, 0.022, n_w)
+        ang = -0.38 + rng.normal(0, 0.16, n_w)
+        segs = np.stack([np.column_stack([qx, qy]), np.column_stack([qx + wlen * np.cos(ang), qy + wlen * np.sin(ang)])], axis=1)
+        from matplotlib.collections import LineCollection
+        ax.add_collection(LineCollection(segs, colors="#9ec5f8", linewidths=0.58, alpha=0.38, zorder=2))
+        ax.scatter(qx[::2], qy[::2], s=rng.uniform(1.0, 3.8, len(qx[::2])), color="#cfe5ff", alpha=0.42, linewidths=0, zorder=2.2)
+
+    # Composite crisp dark landmasses & thin coastlines cleanly ABOVE ocean currents/winds/waves
+    if mode != "dem" and land_mask is not None and spec.get("maskLand", True):
+        h_m, w_m = land_mask.shape
+        land_rgba = np.zeros((h_m, w_m, 4), dtype=np.uint8)
+        land_alpha = 215 if mode == "wind_field" else 245
+        land_rgba[land_mask] = [48, 52, 58, land_alpha]
+        ax.imshow(land_rgba, origin="upper", extent=[0, 1, 0, 1], aspect="auto", zorder=3.5)
+        ax.contour(np.linspace(0, 1, w_m), np.linspace(1, 0, h_m), land_mask.astype(float), levels=[0.5], colors="#a8b3c2", linewidths=0.68, zorder=3.8)
+    elif mode != "dem" and bm_arr is not None and land_mask is None:
+        ax.imshow(bm_arr, origin="upper", extent=[0, 1, 0, 1], aspect="auto", alpha=float(spec.get("basemapAlpha", 0.45)), zorder=0.5)
 
     # Optional coastline / landmass polygons
     for poly in spec.get("landPolys") or []:
@@ -566,22 +664,29 @@ def _draw_field_panel(fig: Any, headers: List[str], rows: List[List[str]], color
     if not spec.get("showTicks", False):
         ax.set_xticks([])
         ax.set_yticks([])
-    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": False, "showGrid": False}, opts)
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {"tickFontDelta": 1.6, **spec, "cleanSpines": False, "showGrid": False}, opts)
 
 
 def _draw_step_timeseries(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], spec: Dict[str, Any], opts: Dict[str, Any]) -> None:
     ax = fig.add_subplot(111)
     xs = _num_col(rows, 0)
     pal = list(spec.get("colors") or colors)
+    lw_def = float(spec.get("lw", 0.78))
+    has_lbl = False
     for j in range(1, len(headers)):
         ys = _num_col(rows, j)
         col = pal[(j - 1) % len(pal)]
-        if spec.get("useStep", False):
-            ax.step(xs, ys, where="post", color=col, lw=float(spec.get("lw", 0.95)), label=headers[j])
+        lbl = str(headers[j]).strip()
+        if lbl and not lbl.startswith("_"):
+            has_lbl = True
         else:
-            ax.plot(xs, ys, color=col, lw=float(spec.get("lw", 0.95)), label=headers[j])
-    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {**spec, "cleanSpines": False, "showGrid": True, "gridAxis": "both"}, opts)
-    if opts.get("showLegend", True):
+            lbl = ""
+        if spec.get("useStep", False):
+            ax.step(xs, ys, where="post", color=col, lw=lw_def, label=lbl or None)
+        else:
+            ax.plot(xs, ys, color=col, lw=lw_def, label=lbl or None)
+    _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), {"tickDir": "in", **spec, "cleanSpines": False, "showGrid": True, "gridAxis": "both"}, opts)
+    if opts.get("showLegend", True) and spec.get("showLegend", True) and has_lbl:
         ax.legend(loc=str(spec.get("legendLoc", "upper right")), frameon=True, facecolor="#ffffff", edgecolor="#94a3b8", framealpha=0.92, fontsize=max(6.5, float(opts.get("fontSize", 8.5)) - 1.2))
 
 

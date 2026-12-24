@@ -10,7 +10,7 @@ from __future__ import annotations
 import pathlib
 from typing import Any, Dict, List
 
-PROMPT_VERSION = "v1.8"
+PROMPT_VERSION = "v1.9"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -22,10 +22,10 @@ _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部
    - 细学术连线用 `width: 1.0~1.4`（箭尖自动按线宽比例缩小更精致）；宽带弧形箭用 `style:"curved_block"` 配 `width: 6~10`；实心粗过渡箭用 `style:"solid_block_arrow"`。
 6. 可编程声明式科研数据图（可双击编辑参数与 CSV）：`{"op":"add_chart","chart_type":"...","x":...,"y":...,"w":...,"h":...,"title":"...","xlabel":"...","ylabel":"...","palette":"npg|ieee|science|viridis|okabe_ito|...","custom_colors":["#hex1","#hex2"],"csv_data":"col1,col2\\n...","borderless":false,"card_border":false,"transparent":false,"font_family":"Times New Roman|Arial|Noto Sans SC","font_size":10,"style_spec":{...},"z_offset":12}`
    - 内置专业图表类型含：`bar3d`（三维分组柱图）、`area3d_stacked`（三维挤出堆叠面积）、`surface3d_custom`（三维连续曲面+色条+视角 `elev`/`azim`+CSV网格或高斯/波浪基函数）、`contour_annotated`（二维等值线/填色等高线+在线 `clabel`+色条+叠加折线/标记/框）、`scatter_field_2d`（高密彩色二维点阵场+色条+CSV点或同心环/网格/簇点阵+圆/线叠加）、`dual_axis_line`（双 Y 轴多系列折线/阶梯图）、`line_gradient`（线性梯度填充折线+数值标签）、`bar_split`（阈值虚线分隔排名柱状图）、`area_layered`（前后叠层面积对比+标注箭头）、`grid_map`（空间/矩阵热力图+支持 `NaN` 留白与 `colorbar`+路网底图+线路折线+单元格数值）、`field_panel`（地形/标量场 `dem` 支持 2D `csvData` 或 `features` 参数、`streamlines` 流线场、`wind_field` 风场、`wave_field` 波浪场+岸线+研究区框）、`step_timeseries`（高密脉冲/阶梯时序曲线）、`multi_series_custom`（通用组合线/散点/柱/阴影/参考线/标注），以及 `scatter|bar_err|line_band|box_jitter|violin|heatmap|radar|roc|hist_kde|waveform|pie|hbar|area|bubble|waterfall|funnel|sankey_flow|chord_ring` 等 130+ 种纯离线矢量图。
-7. 内置矢量标本与图标（365 项全库）：`{"op":"add_specimen","query":"英文或中文关键词或ID（覆盖98专业标本+40 Bioicons+211 Lucide+16 CC0实拍）","x":...,"y":...,"w":...,"h":...,"color":"","z_offset":20}`
+7. 内置矢量标本与图标（390+ 项本地离线库，优先直用免联网）：`{"op":"add_specimen","query":"英文或中文关键词或ID（覆盖130+专业实物/气候生态/行业徽标+40 Bioicons+211 Lucide+16 CC0实拍）","x":...,"y":...,"w":...,"h":...,"color":"","z_offset":20}`
 8. 软件内置公开素材/开源图标/真实地理底图检索（必须通过 `studio_tools.py search` 获取，下载后自带许可与缓存路径）：
    - 开源矢量图标（支持竖线 `|` 一次并行批量搜多个！）与开放实景/插画/SVG检索：`python "<tools_py>" --server <url> search --mode asset --kind icon|photo|svg --query "q1|q2|q3" --max-results 1`（实时检索 Iconify 20万+ 开源精细矢量图标、Openverse CC/PD 高清实景插画与 Wikimedia Commons 地图 SVG；多枚图标务必用 `|` 合并成**1 条批量命令** 2 秒拉齐！）
-   - 真实地理底图瓦片获取（全免 Key）：`python "<tools_py>" --server <url> search --mode map_tile --bbox lon0,lat0,lon1,lat1 --style street_gray|light_gray|dark_gray|ocean_bathymetry|satellite|osm`（`street_gray` 为密级灰度城市路网，`light_gray`/`dark_gray` 为无标签灰/暗底图，`ocean_bathymetry` 为真实 GEBCO 海洋地形与海岸线；直接传入 `grid_map`/`field_panel` 的 `style_spec.basemapPath`！）
+   - 真实地理底图瓦片获取（全免 Key）：`python "<tools_py>" --server <url> search --mode map_tile --bbox lon0,lat0,lon1,lat1 --style street_nolabels|light_gray|dark_gray|ocean_bathymetry|satellite|street_gray|osm`（**城市路网热力图优先用 `street_nolabels`**——纯白清晰路网零地名文字噪点；海洋地形用 `ocean_bathymetry`，洋流/风场/波浪底图用 `dark_gray` 引擎自动抠出干净陆地与海岸线；直接传入 `grid_map`/`field_panel` 的 `style_spec.basemapPath`！）
    - 公开素材合成入画布：`{"op":"add_image","path":"<search返回的ai_search_cache本地路径>","x":...,"y":...,"w":...,"h":...,"clip_shape":"none|circle|ellipse|roundrect","rx":8,"fit":"cover|contain","soft_edge":false,"opacity":1.0,"frame_border":false,"z_offset":10}`（严禁传入参考原图路径，系统 SHA-256 强制拦截）
 9. 自定义可编辑矢量微插画/导入开源图标 SVG：`{"op":"add_raw_svg","label":"名称","svg_file":"<可选：search返回的.svg路径>","raw_viewbox":"0 0 100 100","svg_markup":"<path .../>","color":"#hex","x":...,"y":...,"w":...,"h":...,"z_offset":20}`
    - 严禁在 `add_raw_svg` 内嵌 `<image>` 粘贴参考原图；当需要专业学科图标、精致地理轮廓或徽章时，优先用 `add_specimen` 或 `search --mode asset --kind icon|svg` + `svg_file` 导入精细开源矢量，严禁用粗糙简笔几何图形敷衍！
@@ -78,8 +78,8 @@ def build_canvas_ai_prompt(
             "  - 对流程框架/架构图/卡片/概念图/手绘决策树：逐一还原每一个节点文字、子图微件、连接方向、特殊图形与排版对齐，确保文字绝不截断、绝不重叠、绝不压线。\n"
             f"步骤 3（软件内实景渲染与并排视觉自查——强制执行）：执行渲染与并排对比命令：\n"
             f"  python \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"\n"
-            "  立刻用读图工具打开返回的 `comparePath`（左：目标参考图，右：SciFigureStudio 实渲图），逐块做像素级目视比对：\n"
-            "  检查清单：① 构图与各区宽高比例是否 1:1 对齐；② 配色色相与明度是否一致；③ 字体气质、字号、加粗/斜体与换行是否精准；④ 文字有无重叠、溢出框外或压住线条；⑤ 所有箭头起止点、弧度、虚实与颜色是否吻合；⑥ 图表坐标轴、刻度、数值分布、图例和标注是否贴合原图；⑦ 细节图标/符号/公式/底纹是否齐全。\n"
+            "  立刻用读图工具打开返回的 `comparePath`（左：目标参考图，右：SciFigureStudio 实渲图），以**出版级审稿人零容忍眼光**逐块做像素级目视比对（**严禁把 2D 脚本指标 `overlaps=0 / oob=0` 当作达标证明！**）：\n"
+            "  检查清单：① 构图与各区宽高比例、留白均衡是否 1:1 对齐；② **3D 图表（`bar3d`/`area3d_stacked`/`surface3d_custom`）的前后排深度遮挡关系、柱宽间距、视角 `elev/azim`、立体纵深与坐标轴标签贴合度（轴标题绝不与刻度数字碰撞）**；③ 地理热力/物理场图底图是否干净无地名文字杂讯（城市网格优先 `street_nolabels`）、海洋流线/风场/波浪是否被陆地岸线干净裁切不跨陆地乱画；④ 配色色相、明度与色阶是否精准；⑤ 字体家族、字重、字号落差、加粗/斜体与换行是否精准；⑥ 所有箭头粗细、对齐、弧度、虚实与文字零压线；⑦ 图表内部数据标签、图例、刻度朝向与微图标细节是否齐全锐利。\n"
             "步骤 4（高效迭代精修与收敛预算）：\n"
             "  - 把步骤 3 发现的全部偏差整理成**一次性批量 ops** 提交修正（重点核查 `render` 返回的 `overlapCount`、`textLineHitCount`、`textBorderHitCount` 与 `oobCount`，以及图表内部数据标签有无压住曲线或相互挤压，全部清零！），随后执行第 2 次 `render --compare` 并目视确认零重叠、零字压线、零字压框且高度还原；\n"
             "  - **严格时间与检索预算（严禁超时空画布）**：外部素材/底图检索最多执行 **2~3 条命令**（多枚图标用 `--query \"a|b|c|d\" --kind icon --max-results 1` 一次并行拿齐；地理底图直接选定 1 种合适 `style` 拉取，勿反复试多种样式；**严禁对下载的 `.svg` 图标逐一 `read_file` 或写 Python 像素采样脚本拖延时间**，Iconify `.svg` 直接传给 `add_raw_svg(svg_file=...)` 即可），务必在启动后 **2.5 分钟内完成首次完整 `apply --ops-file`**，把剩余时间留给 `render --compare` 与高保真视觉精修；全流程控制在 **2 轮视觉自查精修以内**（最多调用 3 次 `render`），一旦达到高保真且零重叠零越界立刻停止微调、用 3~5 句简洁中文汇报完成情况与可编辑层数。\n\n"

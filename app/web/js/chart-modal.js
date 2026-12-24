@@ -1,6 +1,7 @@
 /* Visual 104-Preset Publication & Modeling Scientific Chart Gallery Modal (Smart Recommender + Instant Search + Visual Spreadsheet + Custom Palette Dropdown) */
 
 import { CHART_CATS, CHART_GALLERY, ensureChartCatalog } from "/js/chart-catalog.js";
+import { renderProChartParams } from "/js/chart-pro-params.js";
 import { createChartSheetController } from "/js/chart-sheet.js";
 import { APP, apiPost, bindImeGuard, commitChange, escAttr, getCurFig, getScene, humanError, pushHistory, showToast } from "/js/state.js";
 import { mountCustomDropdown } from "/js/ui-dropdown.js";
@@ -19,6 +20,7 @@ const CHART_PALETTE_OPTIONS = [
 ];
 
 let _editingChartItem = null;
+let _curStyleSpec = {};
 let _curCat = "adv_cluster";
 let _curPresetId = "marginal_scatter";
 let _searchQuery = "";
@@ -89,6 +91,15 @@ function renderChartCategoriesAndCards() {
   }
 }
 
+function syncProParamsBar() {
+  const p = curPreset();
+  const host = document.getElementById("chartProParams");
+  renderProChartParams(host, p?.chartType || p?.id || "", _curStyleSpec, (k, v) => {
+    _curStyleSpec = { ..._curStyleSpec, [k]: v };
+    scheduleChartPreview(80);
+  });
+}
+
 function selectChartPreset(pid, resetData = false) {
   _curPresetId = pid;
   const p = curPreset();
@@ -96,6 +107,7 @@ function selectChartPreset(pid, resetData = false) {
   _curCat = p.cat;
   renderChartCategoriesAndCards();
   if (resetData) {
+    _curStyleSpec = JSON.parse(JSON.stringify(p.defaultStyleSpec || {}));
     document.getElementById("chartTitleInp").value = p.title;
     document.getElementById("chartXInp").value = p.xlabel;
     document.getElementById("chartYInp").value = p.ylabel;
@@ -109,12 +121,13 @@ function selectChartPreset(pid, resetData = false) {
     document.getElementById("chartWidthInp").value = String(p.w || 320);
     document.getElementById("chartHeightInp").value = String(p.h || 230);
   }
+  syncProParamsBar();
   scheduleChartPreview(60);
 }
 
 function readSpec() {
   const p = curPreset();
-  return {
+  const specOut = {
     chartType: p.chartType || p.id,
     variant: p.variant || "classic",
     palette: _paletteDrop?.getValue() || "npg",
@@ -131,6 +144,10 @@ function readSpec() {
     borderless: Boolean(document.getElementById("chartChkBorderless")?.checked),
     csvData: document.getElementById("chartCsvInp")?.value || "",
   };
+  if (_curStyleSpec && Object.keys(_curStyleSpec).length) {
+    specOut.styleSpec = JSON.parse(JSON.stringify(_curStyleSpec));
+  }
+  return specOut;
 }
 
 function renderRecommendations(res, preserveUserData = false) {
@@ -219,7 +236,9 @@ export async function openChartModal(existingItem = null) {
     const bl = document.getElementById("chartChkBorderless");
     if (bl) bl.checked = Boolean(sp.borderless);
     document.getElementById("chartCsvInp").value = sp.csvData || matched.csv;
+    _curStyleSpec = JSON.parse(JSON.stringify(sp.styleSpec || matched.defaultStyleSpec || {}));
     renderChartCategoriesAndCards();
+    syncProParamsBar();
     _sheetCtrl?.refreshFromCsv();
   } else {
     selectChartPreset(_curPresetId || "marginal_scatter", true);

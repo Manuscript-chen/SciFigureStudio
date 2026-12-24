@@ -161,6 +161,7 @@ def main() -> int:
     p_st.add_argument("--source-ref", default="")
     p_st.add_argument("--reusable-slots", default="")
     p_st.add_argument("--tags", default="")
+    p_st.add_argument("--builtin", action="store_true", help="Also write verified benchmark template into repo app/web/assets/templates_benchmark.json")
 
     args = ap.parse_args()
     srv = args.server.rstrip("/")
@@ -198,13 +199,24 @@ def main() -> int:
         sc = (boot.get("scenes") or {}).get(fig_id) or {}
         fig_meta = next((f for f in ((boot.get("payload") or {}).get("figures") or []) if f.get("id") == fig_id), {})
         items = sc.get("addedItems") or []
-        res = _http_json(f"{srv}/api/templates", {
+        tpl_payload = {
             "id": args.id, "name": args.name, "category": args.category, "venue": args.venue,
             "desc": args.desc, "sourceRef": args.source_ref, "reusableSlots": args.reusable_slots,
             "tags": args.tags, "width": fig_meta.get("width", 900), "height": fig_meta.get("height", 540),
             "items": items,
-        })
-        print(json.dumps(res, ensure_ascii=False, indent=2))
+        }
+        res = _http_json(f"{srv}/api/templates", tpl_payload)
+        if args.builtin and res.get("ok"):
+            bp = pathlib.Path(__file__).resolve().parent / "web" / "assets" / "templates_benchmark.json"
+            cur_list = json.loads(bp.read_text(encoding="utf-8")) if bp.exists() else []
+            cat_map = {"mcm_framework": "flowchart", "mcm_plot": "mcm_cumcm", "cumcm_plot": "mcm_cumcm", "nsfc_arch": "roadmap", "journal_fig": "architecture"}
+            entry = dict(res.get("template") or tpl_payload)
+            entry["cat"] = cat_map.get(args.category, args.category if args.category in ("isometric", "flowchart", "architecture", "mcm_cumcm", "roadmap", "radial", "pathway", "lens", "diagram") else "mcm_cumcm")
+            entry["benchmark"] = True
+            cur_list = [t for t in cur_list if str(t.get("id")) != str(entry.get("id"))]
+            cur_list.append(entry)
+            bp.write_text(json.dumps(cur_list, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        print(json.dumps({"ok": res.get("ok"), "id": (res.get("template") or {}).get("id"), "builtinSynced": bool(args.builtin and res.get("ok")), "totalCustom": len(res.get("templates") or [])}, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 
     if args.cmd == "inspect":

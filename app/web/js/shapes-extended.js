@@ -1,5 +1,6 @@
 /* Curated Scientific & Presentation Vector Shapes (Zero Novelty Clipart) + 6 Publication-Palette SmartArt Generators */
 
+import { ACADEMIC_SMARTART_META, buildAcademicSmartArtItems } from "/js/academic-presets.js";
 import { APP, commitChange, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
 
 function regPoly(n, x, y, w, h, rotDeg = -90) {
@@ -207,7 +208,7 @@ export const FULL_SHAPE_SECTIONS = [
   },
 ];
 
-/* 6 Restraint-Styled SmartArt Generators */
+/* 12 Restraint-Styled SmartArt & Academic Framework Presets */
 export const SMARTART_PRESETS = [
   { id: "sa_list", name: "并列", icon: `<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1" fill="#eff4fa" stroke="#1e3a5f" stroke-width="1.3"/><rect x="3" y="10" width="18" height="4" rx="1" fill="#edf8f6" stroke="#0f766e" stroke-width="1.3"/><rect x="3" y="16" width="18" height="4" rx="1" fill="#f1f5f9" stroke="#475569" stroke-width="1.3"/></svg>` },
   { id: "sa_hier", name: "总分", icon: `<svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="5" rx="1" fill="#1e3a5f"/><path d="M12,8v4M5,12h14M5,12v3M12,12v3M19,12v3" stroke="#475569" stroke-width="1.3" fill="none"/><rect x="2" y="15" width="6" height="5" rx="1" fill="#f1f5f9" stroke="#334155" stroke-width="1.2"/><rect x="9" y="15" width="6" height="5" rx="1" fill="#f1f5f9" stroke="#334155" stroke-width="1.2"/><rect x="16" y="15" width="6" height="5" rx="1" fill="#f1f5f9" stroke="#334155" stroke-width="1.2"/></svg>` },
@@ -215,6 +216,7 @@ export const SMARTART_PRESETS = [
   { id: "sa_flow", name: "流程", icon: `<svg viewBox="0 0 24 24"><polygon points="2,8 8,8 10,12 8,16 2,16" fill="#1e3a5f"/><polygon points="9,8 15,8 17,12 15,16 9,16 11,12" fill="#0f766e"/><polygon points="16,8 21,8 23,12 21,16 16,16 18,12" fill="#475569"/></svg>` },
   { id: "sa_pyramid", name: "金字塔", icon: `<svg viewBox="0 0 24 24"><polygon points="12,3 15.5,9 8.5,9" fill="#1e3a5f"/><polygon points="8,10 16,10 18.5,14.5 5.5,14.5" fill="#0f766e"/><polygon points="5,15.5 19,15.5 21.5,20 2.5,20" fill="#cbd5e1" stroke="#334155" stroke-width="1"/></svg>` },
   { id: "sa_layers", name: "架构", icon: `<svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="4.5" rx="1.5" fill="#fdf3ee" stroke="#c85a32" stroke-width="1.2"/><rect x="3" y="9.8" width="18" height="4.5" rx="1.5" fill="#eff4fa" stroke="#1e3a5f" stroke-width="1.2"/><rect x="3" y="16" width="18" height="4.5" rx="1.5" fill="#edf8f6" stroke="#0f766e" stroke-width="1.2"/></svg>` },
+  ...ACADEMIC_SMARTART_META,
 ];
 
 export function insertSmartArt(presetId) {
@@ -261,7 +263,10 @@ export function insertSmartArt(presetId) {
     w: Math.round(w), h: Math.round(h), scale: 1, zOffset: z, locked: false,
   });
 
-  if (presetId === "sa_list") {
+  const acadItems = buildAcademicSmartArtItems(presetId, cx, cy, { mkShape, mkTxt, mkConn, mkRaw });
+  if (acadItems && acadItems.length) {
+    items.push(...acadItems);
+  } else if (presetId === "sa_list") {
     // 3 Stacked Structured Horizontal List Rows with Numbered Accent Badges (matches icon!)
     const x0 = cx - 220, y0 = cy - 112;
     const rows = [
