@@ -144,11 +144,12 @@ export const SHAPE_GROUPS = [
 export const SHAPES_CATALOG = SHAPE_GROUPS.flatMap((g) => g.items);
 
 export const CONNECTOR_STYLES = [
-  { id: "straight", name: "直线箭头", icon: `<svg viewBox="0 0 44 24"><line x1="6" y1="18" x2="35" y2="6" stroke="#2563eb" stroke-width="2"/><polygon points="32,3 39,5 35,10" fill="#2563eb"/></svg>` },
-  { id: "elbow", name: "正交折线", icon: `<svg viewBox="0 0 44 24"><path d="M6,18 H22 V6 H35" fill="none" stroke="#2563eb" stroke-width="2"/><polygon points="33,3 40,6 33,9" fill="#2563eb"/></svg>` },
-  { id: "curved", name: "贝塞尔弧线", icon: `<svg viewBox="0 0 44 24"><path d="M6,18 Q22,2 36,15" fill="none" stroke="#2563eb" stroke-width="2"/><polygon points="33,17 40,17 37,11" fill="#2563eb"/></svg>` },
-  { id: "block_arrow", name: "实心块状箭", icon: `<svg viewBox="0 0 44 24"><polygon points="5,9 29,9 29,5 39,12 29,19 29,15 5,15" fill="#2563eb"/></svg>` },
-  { id: "double_chevron", name: "双折跨层箭", icon: `<svg viewBox="0 0 44 24"><path d="M8,6l10,6-10,6h6l10-6-10-6z M22,6l10,6-10,6h6l10-6-10-6z" fill="#2563eb"/></svg>` },
+  { id: "straight", name: "直线箭头", icon: `<svg viewBox="0 0 44 24"><line x1="6" y1="18" x2="35" y2="6" stroke="#24496e" stroke-width="1.8"/><polygon points="32,3 39,5 35,10" fill="#24496e"/></svg>` },
+  { id: "elbow", name: "正交折线", icon: `<svg viewBox="0 0 44 24"><path d="M6,18 H22 V6 H35" fill="none" stroke="#24496e" stroke-width="1.8"/><polygon points="33,3 40,6 33,9" fill="#24496e"/></svg>` },
+  { id: "curved", name: "贝塞尔弧线", icon: `<svg viewBox="0 0 44 24"><path d="M6,18 Q22,2 36,15" fill="none" stroke="#24496e" stroke-width="1.8"/><polygon points="33,17 40,17 37,11" fill="#24496e"/></svg>` },
+  { id: "bi_arrow", name: "双向协同线", icon: `<svg viewBox="0 0 44 24"><line x1="9" y1="12" x2="35" y2="12" stroke="#24496e" stroke-width="1.8"/><polygon points="5,12 11,8.5 11,15.5" fill="#24496e"/><polygon points="39,12 33,8.5 33,15.5" fill="#24496e"/></svg>` },
+  { id: "block_arrow", name: "实心块状箭", icon: `<svg viewBox="0 0 44 24"><polygon points="5,9 29,9 29,5 39,12 29,19 29,15 5,15" fill="#e6edf5" stroke="#24496e" stroke-width="1.4"/></svg>` },
+  { id: "double_chevron", name: "双折跨层箭", icon: `<svg viewBox="0 0 44 24"><path d="M8,6l10,6-10,6h6l10-6-10-6z M22,6l10,6-10,6h6l10-6-10-6z" fill="#24496e"/></svg>` },
 ];
 
 export const MARKER_OPTIONS = [
@@ -211,14 +212,14 @@ export const MATH_PRESETS = [
 ];
 
 export const GLOBAL_PALETTES = [
-  { id: "original", name: "原图配色", dots: ["#1e3a5f", "#0f766e", "#c85a32", "#64748b", "#d97706"], primary: "#1e3a5f", secondary: "#0f766e", accent: "#c85a32", ink: "#111318" },
-  { id: "npg_classic", name: "Nature / NPG", dots: ["#3C5488", "#00A087", "#E64B35", "#4DBBD5", "#F39B7F"], primary: "#3C5488", secondary: "#00A087", accent: "#E64B35", ink: "#17202e" },
-  { id: "science_aaas", name: "Science / AAAS", dots: ["#3B4992", "#008B45", "#EE0000", "#631879", "#008280"], primary: "#3B4992", secondary: "#008B45", accent: "#EE0000", ink: "#17202e" },
-  { id: "ieee_blue_orange", name: "IEEE 蓝橙", dots: ["#0072CE", "#D95319", "#4A5568", "#77AC30", "#7E2F8E"], primary: "#0072CE", secondary: "#4A5568", accent: "#D95319", ink: "#111827" },
-  { id: "okabe_ito", name: "Okabe-Ito 色盲友好", dots: ["#0072B2", "#009E73", "#D55E00", "#E69F00", "#CC79A7"], primary: "#0072B2", secondary: "#009E73", accent: "#D55E00", ink: "#111827" },
-  { id: "cell_morandi", name: "Cell 莫兰迪", dots: ["#4A6572", "#6B9080", "#C87D55", "#7B749B", "#C9A66B"], primary: "#4A6572", secondary: "#6B9080", accent: "#C87D55", ink: "#1f2933" },
-  { id: "lancet_teal", name: "Lancet 深青", dots: ["#00468B", "#0099B4", "#AD002A", "#42B540", "#925E9F"], primary: "#00468B", secondary: "#0099B4", accent: "#AD002A", ink: "#181e26" },
-  { id: "swiss_mono", name: "Swiss 极简冷灰", dots: ["#18181B", "#3F3F46", "#2563EB", "#71717A", "#CBD5E1"], primary: "#18181B", secondary: "#52525B", accent: "#2563EB", ink: "#111318" },
+  { id: "original", name: "原图配色", dots: ["#1F3C63", "#2D7268", "#B85D3B", "#6B7686", "#E6ECF2"], primary: "#1F3C63", secondary: "#2D7268", accent: "#B85D3B", ink: "#1C2026", neutralStroke: "#6B7686", neutralFill: "#F4F6F9" },
+  { id: "nature_ink", name: "Nature 墨蓝纸感", dots: ["#1F3C63", "#3B7A75", "#C05A3A", "#687484", "#EEF2F7"], primary: "#1F3C63", secondary: "#3B7A75", accent: "#C05A3A", ink: "#1B2028", neutralStroke: "#687484", neutralFill: "#F4F6F9" },
+  { id: "nsfc_slate", name: "国自然素蓝青", dots: ["#264E78", "#2D7268", "#B87A38", "#6E7B8B", "#EFF4F8"], primary: "#264E78", secondary: "#2D7268", accent: "#B87A38", ink: "#1E242C", neutralStroke: "#6E7B8B", neutralFill: "#F5F7FA" },
+  { id: "cell_sage", name: "Cell 鼠尾草暖灰", dots: ["#365B52", "#688276", "#B5674A", "#747E78", "#F1F4F1"], primary: "#365B52", secondary: "#688276", accent: "#B5674A", ink: "#1F2622", neutralStroke: "#747E78", neutralFill: "#F5F7F5" },
+  { id: "science_stone", name: "Science 暖石赭", dots: ["#374A60", "#7C6A58", "#A84938", "#7B756E", "#F4F1EC"], primary: "#374A60", secondary: "#7C6A58", accent: "#A84938", ink: "#23201D", neutralStroke: "#7B756E", neutralFill: "#F8F6F2" },
+  { id: "ieee_steel", name: "IEEE 钢灰钴蓝", dots: ["#264873", "#54687C", "#BE652E", "#6C7785", "#EDF1F7"], primary: "#264873", secondary: "#54687C", accent: "#BE652E", ink: "#1A2029", neutralStroke: "#6C7785", neutralFill: "#F4F6F9" },
+  { id: "pnas_terracotta", name: "PNAS 陶土靛灰", dots: ["#3C4F65", "#4E736A", "#9C593F", "#767B82", "#F4F1ED"], primary: "#3C4F65", secondary: "#4E736A", accent: "#9C593F", ink: "#1E2228", neutralStroke: "#767B82", neutralFill: "#F7F5F2" },
+  { id: "print_mono", name: "刊印黑白灰阶", dots: ["#22262C", "#525963", "#858D99", "#C5CBD3", "#F4F5F7"], primary: "#22262C", secondary: "#525963", accent: "#6E7682", ink: "#14171A", neutralStroke: "#6E7580", neutralFill: "#F4F5F7" },
 ];
 
 export const CANVAS_STYLES = [
@@ -242,15 +243,15 @@ export const PLATE_STYLES = [
 
 export const SWATCHES = [
   { hex: "", name: "原色" },
-  { hex: "#0f172a", name: "深墨" },
-  { hex: "#2563eb", name: "钴蓝" },
-  { hex: "#0284c7", name: "天蓝" },
-  { hex: "#0f766e", name: "松青" },
-  { hex: "#16a34a", name: "翠绿" },
-  { hex: "#d97706", name: "杏金" },
-  { hex: "#dc2626", name: "朱红" },
-  { hex: "#4338ca", name: "靛青" },
-  { hex: "#64748b", name: "岩灰" },
+  { hex: "#1c2026", name: "深墨" },
+  { hex: "#24496e", name: "墨蓝" },
+  { hex: "#4a6f8a", name: "钢蓝" },
+  { hex: "#2d7268", name: "松青" },
+  { hex: "#5a7c6f", name: "鼠尾草" },
+  { hex: "#b87a38", name: "赭金" },
+  { hex: "#b85d3b", name: "暖陶" },
+  { hex: "#7c5c52", name: "暖褐" },
+  { hex: "#646e7a", name: "岩灰" },
 ];
 
 export const ERROR_MESSAGES = {
@@ -279,5 +280,6 @@ export const ERROR_MESSAGES = {
   ERR_PPTX_TOOL_MISSING: "缺少 PPTX 转换脚本。",
   ERR_EXPORT_FAILED: "导出未完成，请重试。",
   ERR_PICKER_FAILED: "无法弹出目录选择器。",
+  ERR_PC_REQUIRED: "当前为手机离线独立模式：模板、图库、形状、文本框与 SVG 和高清 PNG 导出均可离线使用；如需 Python 图表、公式、AI 共绘或 PPTX 导出，请在设置中连接同一 Wi-Fi 下的电脑端。",
   ERR_NETWORK: "无法连接本地服务，请确认工作台仍在运行。",
 };

@@ -4,6 +4,7 @@ import { openChartModal } from "/js/chart-modal.js";
 import { openContextMenu } from "/js/context-menu.js";
 import { openIconStudio } from "/js/icon-library.js";
 import { openMathModal } from "/js/math-modal.js";
+import { getRemoteHost, setRemoteConnection, testAndConnectRemote } from "/js/offline-runtime.js";
 import { APP, apiGet, apiPost, escAttr, findItem, getCurFig, humanError, showToast } from "/js/state.js";
 import { openTemplateStudio } from "/js/template-studio.js";
 
@@ -142,6 +143,44 @@ function renderPairModalBody(data) {
   const rotBtn = document.getElementById("btnRotatePair");
   const copyBtn = document.getElementById("btnCopyPairUrl");
   if (!body) return;
+
+  if (data.offlineApp) {
+    _lastPairUrl = "";
+    rotBtn?.classList.add("is-hidden");
+    copyBtn?.classList.add("is-hidden");
+    const curHost = data.remoteHost || getRemoteHost();
+    body.innerHTML = `<div class="pair-off-card">
+      <strong>${curHost ? "已连接电脑端（混合增强模式）" : "手机离线独立模式"}</strong>
+      <p>${curHost
+        ? `当前已连接到 <code>${escAttr(curHost)}</code>，可直接调用电脑端的 104 套 Python 图表、LaTeX 公式、AI 共绘与 600 DPI 和 PPTX 导出。`
+        : "离线模式下已完整支持画布编辑、104 套顶刊模板、251 枚开源图库、91 种形状、文本框、同型互换与 SVG 和高清 PNG 导出。如需联动电脑端高级能力，在下方填入同一 Wi-Fi 下的电脑局域网地址即可。"}</p>
+      <div class="col-gap" style="margin-top:10px">
+        <input id="apkRemoteHostInput" class="inp" type="text" placeholder="例如 http://192.168.1.8:8788" value="${escAttr(curHost)}" />
+        <input id="apkRemotePinInput" class="inp" type="text" inputmode="numeric" maxlength="6" placeholder="可选：电脑端 6 位配对码（用于解锁 AI）" />
+        <div class="row-gap">
+          <button type="button" class="btn btn-primary" id="btnApkConnectPc">测试并连接电脑</button>
+          ${curHost ? '<button type="button" class="btn" id="btnApkDisconnectPc">切回离线独立模式</button>' : ""}
+        </div>
+      </div>
+    </div>`;
+    document.getElementById("btnApkConnectPc")?.addEventListener("click", async () => {
+      const h = document.getElementById("apkRemoteHostInput")?.value || "";
+      const p = document.getElementById("apkRemotePinInput")?.value || "";
+      showToast("正在连接电脑端...");
+      const res = await testAndConnectRemote(h, p);
+      if (!res.ok) { showToast(res.error || "连接失败"); return; }
+      showToast(res.partialPinError || "已连接电脑端，正在同步画布...");
+      closePairModal();
+      _cb.bootApp();
+    });
+    document.getElementById("btnApkDisconnectPc")?.addEventListener("click", () => {
+      setRemoteConnection("", "");
+      showToast("已切回手机离线独立模式");
+      closePairModal();
+      _cb.bootApp();
+    });
+    return;
+  }
 
   if (!data.lanMode) {
     _lastPairUrl = "";

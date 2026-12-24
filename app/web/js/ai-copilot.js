@@ -4,6 +4,7 @@ import {
   APP, apiGet, apiPost, escAttr, flushSyncScene, getCurFig, getScene,
   humanError, pushHistory, showToast,
 } from "/js/state.js";
+import { getRemoteHost, isOfflineApp, renderSvgToPngBlobOffline } from "/js/offline-runtime.js";
 import { serializeCleanSvg } from "/js/svg-render.js";
 
 const CHAT_STORE_PREFIX = "sfs_ai_sessions_v4:";
@@ -327,7 +328,12 @@ export async function cancelInAppAi() {
 
 export function connectLiveEvents() {
   if (_sseSource) _sseSource.close();
-  _sseSource = new EventSource("/api/events");
+  if (isOfflineApp() && !getRemoteHost()) {
+    const live = document.getElementById("sbLiveStatus");
+    if (live) live.textContent = "● 离线独立模式";
+    return;
+  }
+  _sseSource = new EventSource(`${getRemoteHost()}/api/events`);
   const live = document.getElementById("sbLiveStatus");
   _sseSource.onopen = () => { if (live) live.textContent = "● 已连接"; };
   _sseSource.onerror = () => { if (live) live.textContent = "○ 重连中"; };
@@ -370,6 +376,17 @@ export function disconnectLiveEvents() {
 }
 
 export function dlBlob(blob, filename) {
+  if (window.SciFigureAndroid && typeof window.SciFigureAndroid.saveFileBase64 === "function") {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const dataUrl = String(reader.result || "");
+      const b64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : "";
+      const saved = window.SciFigureAndroid.saveFileBase64(filename, blob.type || "application/octet-stream", b64);
+      if (saved) showToast(`已保存到手机下载目录：${saved}`);
+    };
+    reader.readAsDataURL(blob);
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url; a.download = filename; a.click();
@@ -378,8 +395,20 @@ export function dlBlob(blob, filename) {
 
 export async function doExportFastPng() {
   showToast("正在本地渲染高清 PNG...");
+  if (isOfflineApp() && !getRemoteHost()) {
+    try {
+      const blob = await renderSvgToPngBlobOffline(serializeCleanSvg(), 3);
+      if (!blob) { showToast("PNG 渲染失败"); return; }
+      dlBlob(blob, `${getCurFig()?.name || "fig"}_hd.png`);
+      showToast("高清 PNG 已生成");
+    } catch (err) {
+      void err;
+      showToast("离线 PNG 渲染失败");
+    }
+    return;
+  }
   try {
-    const resp = await fetch("/api/export/fast_png", {
+    const resp = await fetch(`${getRemoteHost()}/api/export/fast_png`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ svg: serializeCleanSvg(), scale: 3.0 }),

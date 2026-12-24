@@ -2,10 +2,10 @@
 
 一款面向中文科研与大创申报场景的独立桌面与手机 PWA 科研绘图软件：采用“极简悬浮画布”方向 A 界面（微灰画布衬托纯白论文图稿、1px 细线分隔、深墨黑单点强调，支持浅色画廊与深色画室外壳切换）。所有素材均来自开源专业图库与顶刊精排版式，完全离线本地运行，免外部 API 密钥，可直接联动本机 Antigravity 实时共绘，并一键导出 600 DPI 彩灰稿与原生可拆改 PPTX。
 
-## 独立封装与安装（免本机 Python）
+## 独立封装与安装（免本机 Python 与 Android 手机版）
 
-- **绿色免安装版**：解压 `dist/SciFigureStudio-v4.0.0-win64-portable.zip` 后，双击 `SciFigureStudio.exe` 即可打开软件。全程无黑框终端窗口，无需预先安装 Python，内置独立 Python 3.13 运行时并自动调用 Windows 内置 Edge 渲染 600 DPI PNG 与原生 PPTX。所有配置与默认示例工作区保存在同目录 `data` 文件夹内，关闭窗口自动回收后台服务进程。
-- **一键安装版**：运行 `dist/SciFigureStudio-v4.0.0-Setup.exe`，无需管理员权限，默认安装到当前用户目录并生成桌面快捷方式、开始菜单入口和独立卸载程序。个人图稿保存在 `%LOCALAPPDATA%\SciFigureStudio`，升级或卸载时不会删除已有图稿。
+- **Windows 64 位零未签名 EXE 独立版**：解压 `dist/SciFigureStudio-v4.0.0-win64.zip` 后，包内不包含任何自编译未签名 EXE（全部可执行程序均为 Python 与 OpenJS 官方有效数字签名，显著降低浏览器与杀软误报拦截）。双击 `启动科研图匠.vbs` 可绿色无黑框运行；双击 `一键安装到桌面和开始菜单.bat` 可免管理员权限安装到当前用户目录、生成专属图标快捷方式并注册系统卸载项，个人图稿保存在 `%LOCALAPPDATA%\SciFigureStudio`，升级或卸载不会误删。
+- **Android 离线混合手机版 APK**：将 `dist/SciFigureStudio-v4.0.0-android.apk`（1.22 MB，已签名）传到手机直接安装即可。断网独立状态下支持完整触控画布、104 套顶刊模板、251 枚开源图库、91 种形状与连线、文本框、同型互换、本地持久化与 SVG 和高清 PNG 导出（自动写入手机 `Downloads/SciFigureStudio` 并弹出系统分享）；在右上角设置填入同一 Wi-Fi 下电脑端地址后，可按需解锁电脑端的 104 套 Python 图表、LaTeX 公式、AI 共绘与 600 DPI 和 PPTX 导出。
 
 ## 源码模式快速启动
 
@@ -22,11 +22,12 @@
 - **精简无废料的科研形状、6 组精确智能图形与 104 套顶刊及数模纯矢量数据图（完整融合 ModelViz 与国赛/美赛可视化体系）**：保留 91 种科研连线、容器框、立体算子、标准流程图、论文三线表与 6 组精确几何智能图形，支持点击直放与拖拽实时轮廓预览；数据图表库扩充至 **74 个纯离线绘图引擎、104 套出版级纯矢量预设**（横跨 10 大中文分类），除完整囊括 22 类 ModelViz 顶刊复合图外，全面补齐国赛 CUMCM / 美赛 MCM 高频刚需图型（2D 帕累托前沿与膝点、线性规划可行域、龙卷风敏感性、熵权 TOPSIS 分解、甘特排期、SPC 控制图、ODE 相轨矢量场、非线性分岔图、极坐标风玫瑰、双对数幂律标度、PR 曲线与 F1 等值线、概率校准双面板、深度学习 Loss/Metric 双面板、蒙特卡洛置信扇形图、STL 时序分解、Bland-Altman 一致性、Kaplan-Meier 生存曲线、ECDF 累积分布、斜率与哑铃对比、三级贝塞尔桑基流、矩形树图、双环旭日图、马赛克列联表、3D 条带演化与社团网络拓扑），内置 8 套去霓虹化顶刊学术配色、跨 104 套实时关键词搜索与智能选图（支持负面排除如“不要三维”）、CSV 与 Excel 直接导入、自动警告与空白图质检及一键导出可复现 Python 绘图脚本；同时提供 9 分类纯矢量矩阵与分段公式编辑器。
 - **一级同型互换与独立多轮 AI 共绘对话**：支持 3D 元件、Bioicons 彩色科研插图、Lucide 线性图标、同家族形状、文本框与标题徽章、连线与图表的一键同型互换（不丢文字与坐标）；右上角 `AI 对话` 打开专属多轮会话窗，支持分屏与宽屏切换及单轮撤回。
 
-## 开发者门禁与 Windows 发布打包
+## 开发者门禁与 Windows 和 Android 发布打包
 
 ```bash
 python scripts/preflight.py --fast
 python scripts/preflight.py --negative-probes
 python packaging/build_windows_release.py
+python mobile/build_android_apk.py
 python packaging/verify_release_artifacts.py
 ```

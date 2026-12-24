@@ -1,6 +1,7 @@
 /* Single-Owner Frontend State, API Bridge, Async Race Tokens, History & IME Guard */
 
 import { ERROR_MESSAGES, GLOBAL_PALETTES } from "/js/catalogs.js";
+import { isOfflineApp, offlineApiGet, offlineApiPost } from "/js/offline-runtime.js";
 
 export const APP = {
   boot: null,
@@ -83,6 +84,7 @@ export function humanError(res, fallback = "操作未完成，请稍后重试。
 }
 
 export async function apiGet(path) {
+  if (isOfflineApp()) return offlineApiGet(path);
   try {
     const r = await fetch(path, { cache: "no-store" });
     const data = await r.json();
@@ -94,6 +96,7 @@ export async function apiGet(path) {
 }
 
 export async function apiPost(path, body) {
+  if (isOfflineApp()) return offlineApiPost(path, body);
   try {
     const r = await fetch(path, {
       method: "POST",
@@ -193,8 +196,19 @@ export function showToast(msg) {
   _toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
 }
 
+const _LEGACY_PAL_ALIAS = {
+  npg_classic: "nature_ink",
+  science_aaas: "science_stone",
+  ieee_blue_orange: "ieee_steel",
+  okabe_ito: "nsfc_slate",
+  cell_morandi: "cell_sage",
+  lancet_teal: "pnas_terracotta",
+  swiss_mono: "print_mono",
+};
+
 export function getPal(pid) {
-  return GLOBAL_PALETTES.find((p) => p.id === pid) || GLOBAL_PALETTES[0];
+  const mapped = _LEGACY_PAL_ALIAS[pid] || pid;
+  return GLOBAL_PALETTES.find((p) => p.id === mapped) || GLOBAL_PALETTES[0];
 }
 
 export function bindImeGuard(el) {
