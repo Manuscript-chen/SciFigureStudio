@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Tuple
 
 import numpy as np
 
-from chart_advanced import ADVANCED_CHART_TYPES, render_advanced_into_figure
+from chart_advanced import ADVANCED_CHART_TYPES, apply_advanced_layout, render_advanced_into_figure
 
 LOGGER = logging.getLogger("scifigure.chart")
 _CHART_LOCK = threading.Lock()
@@ -245,17 +245,25 @@ def _draw_line_band(ax: Any, headers: List[str], rows: List[List[str]], colors: 
             col_idx += 1
         c = colors[series_i % len(colors)]
         x_cur = xs[:len(ys)]
-        sx, sy = _smooth_curve(x_cur, ys, 140)
-        ax.plot(sx, sy, color=c, linewidth=2.1, label=clean_name, zorder=3)
-        ax.scatter(x_cur, ys, s=28, color=c, marker=markers[series_i % len(markers)], edgecolors="#ffffff", linewidths=0.85, zorder=4)
-        if sds is not None and len(sds) == len(ys):
-            _, s_lo = _smooth_curve(x_cur, ys - sds, 140)
-            _, s_hi = _smooth_curve(x_cur, ys + sds, 140)
-            ax.fill_between(sx, s_lo, s_hi, color=c, alpha=0.16, edgecolor="none", zorder=2)
+        variant = opts.get("variant", "classic")
+        if variant == "errbar" and sds is not None and len(sds) == len(ys):
+            ax.errorbar(x_cur, ys, yerr=sds, color=c, lw=1.9, marker=markers[series_i % len(markers)], markersize=5.0,
+                        markeredgecolor="#ffffff", markeredgewidth=0.7, capsize=3.0, elinewidth=1.1, label=clean_name, zorder=4)
+        else:
+            sx, sy = _smooth_curve(x_cur, ys, 140)
+            ax.plot(sx, sy, color=c, linewidth=2.1, label=clean_name, zorder=3)
+            ax.scatter(x_cur, ys, s=28, color=c, marker=markers[series_i % len(markers)], edgecolors="#ffffff", linewidths=0.85, zorder=4)
+            if sds is not None and len(sds) == len(ys):
+                _, s_lo = _smooth_curve(x_cur, ys - sds, 140)
+                _, s_hi = _smooth_curve(x_cur, ys + sds, 140)
+                ax.fill_between(sx, np.maximum(s_lo, 1e-6) if variant == "logy" else s_lo, s_hi, color=c, alpha=0.16, edgecolor="none", zorder=2)
         series_i += 1
+    if opts.get("variant") == "logy":
+        ax.set_yscale("log")
     ax.margins(x=0.05, y=0.10)
     if opts.get("showLegend", True) and series_i >= 1:
-        ax.legend(frameon=False, fontsize=max(7.4, opts["fontSize"] - 1.2), loc="lower right")
+        leg_loc = "upper right" if opts.get("variant") == "logy" else ("lower left" if opts.get("variant") == "errbar" else "lower right")
+        ax.legend(frameon=False, fontsize=max(7.4, opts["fontSize"] - 1.2), loc=leg_loc)
 
 
 def _extract_group_columns(headers: List[str], rows: List[List[str]]) -> Tuple[List[str], List[np.ndarray]]:
@@ -287,8 +295,10 @@ def _extract_group_columns(headers: List[str], rows: List[List[str]]) -> Tuple[L
 def _draw_box_jitter(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
     names, arrays = _extract_group_columns(headers, rows)
     pos = np.arange(1, len(names) + 1)
+    horiz = opts.get("variant") == "horizontal"
     bp = ax.boxplot(
-        arrays, positions=pos, widths=0.44, patch_artist=True, showfliers=False,
+        arrays, positions=pos, widths=0.44, vert=not horiz, patch_artist=True, showfliers=horiz,
+        flierprops={"marker": "D", "markersize": 4.5, "markerfacecolor": colors[2 % len(colors)], "markeredgecolor": "#ffffff", "markeredgewidth": 0.6},
         medianprops={"color": "#111827", "linewidth": 1.8},
         whiskerprops={"color": "#64748b", "linewidth": 1.0},
         capprops={"color": "#64748b", "linewidth": 1.0},
@@ -301,10 +311,15 @@ def _draw_box_jitter(ax: Any, headers: List[str], rows: List[List[str]], colors:
         patch.set_edgecolor(c)
         patch.set_alpha(0.24)
         jit = pos[i] + rng.uniform(-0.13, 0.13, size=len(arr))
-        ax.scatter(jit, arr, s=24, color=c, edgecolors="#ffffff", linewidths=0.65, alpha=0.92, zorder=4)
-    ax.set_xticks(pos)
-    ax.set_xticklabels(names)
-    ax.margins(y=0.12)
+        ax.scatter(arr if horiz else jit, jit if horiz else arr, s=22, color=c, edgecolors="#ffffff", linewidths=0.65, alpha=0.90, zorder=4)
+    if horiz:
+        ax.set_yticks(pos)
+        ax.set_yticklabels(names)
+        ax.margins(x=0.10)
+    else:
+        ax.set_xticks(pos)
+        ax.set_xticklabels(names)
+        ax.margins(y=0.12)
 
 
 def _draw_violin(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
@@ -752,14 +767,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
                         "cleanSpines": clean_spines, "showGrid": show_grid, "transparent": transparent,
                     }
                     render_advanced_into_figure(fig, chart_type, headers, rows, colors, cmap_name, adv_opts)
-                    if chart_type in ("marginal_scatter", "pcoa_ellipse"):
-                        fig.subplots_adjust(left=0.15, right=0.96, bottom=0.14, top=0.90 if title else 0.96)
-                    elif chart_type == "cluster_heatmap":
-                        fig.subplots_adjust(left=0.05, right=0.86, bottom=0.18, top=0.90 if title else 0.96)
-                    elif chart_type == "pair_matrix":
-                        fig.subplots_adjust(left=0.13, right=0.97, bottom=0.12, top=0.91 if title else 0.97)
-                    elif chart_type not in ("chord_network", "surface_3d", "split_tri_heatmap", "waterfall_3d"):
-                        fig.tight_layout(pad=0.65)
+                    apply_advanced_layout(fig, chart_type, title)
                 else:
                     ax = fig.add_subplot(111, projection="polar") if chart_type == "radar" else fig.add_subplot(111)
                     ax.patch.set_alpha(0.0 if transparent else 1.0)

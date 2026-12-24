@@ -283,20 +283,27 @@ def _draw_raincloud(fig: Any, headers: List[str], rows: List[List[str]], colors:
     y_max = max(float(d.max()) for d in cols_data if len(d))
     y_sp = (y_max - y_min) or 1.0
 
+    half_only = opts.get("variant") == "half_violin"
     for i, vals in enumerate(cols_data):
         if len(vals) < 2:
             continue
         col = colors[i % len(colors)]
         grid = np.linspace(float(vals.min()) - y_sp * 0.08, float(vals.max()) + y_sp * 0.08, 120)
         dens = _kde1d(vals, grid, bw_scale=1.05)
-        dens = dens / (float(dens.max()) or 1.0) * 0.34
+        dens = dens / (float(dens.max()) or 1.0) * (0.42 if half_only else 0.34)
+        base_x = i + (0.02 if half_only else 0.08)
         # Right half-violin cloud
-        ax.fill_betweenx(grid, i + 0.08, i + 0.08 + dens, color=col, alpha=0.28, lw=0, zorder=2)
-        ax.plot(i + 0.08 + dens, grid, color=col, lw=1.35, zorder=3)
-        ax.plot([i + 0.08, i + 0.08], [grid[0], grid[-1]], color=col, lw=0.75, alpha=0.6, zorder=3)
+        ax.fill_betweenx(grid, base_x, base_x + dens, color=col, alpha=0.38 if half_only else 0.28, lw=0, zorder=2)
+        ax.plot(base_x + dens, grid, color=col, lw=1.45, zorder=3)
+        ax.plot([base_x, base_x], [grid[0], grid[-1]], color=col, lw=0.85, alpha=0.7, zorder=3)
+
+        q1, med, q3 = np.percentile(vals, [25, 50, 75])
+        if half_only:
+            ax.vlines(i - 0.08, q1, q3, color="#1e293b", lw=3.2, capstyle="round", zorder=4)
+            ax.scatter([i - 0.08], [med], s=30, facecolor="#ffffff", edgecolor="#1e293b", lw=1.2, zorder=5)
+            continue
 
         # Center narrow box + median
-        q1, med, q3 = np.percentile(vals, [25, 50, 75])
         iqr = q3 - q1
         w_lo = float(vals[vals >= q1 - 1.5 * iqr].min())
         w_hi = float(vals[vals <= q3 + 1.5 * iqr].max())
@@ -600,6 +607,8 @@ def _draw_chord_network(fig: Any, headers: List[str], rows: List[List[str]], col
         ax.set_title(opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827", pad=6)
 
 
+from chart_modeling_opt import OPT_CUSTOM_LAYOUT, OPT_DRAW_MAP
+from chart_modeling_sci import SCI_CUSTOM_LAYOUT, SCI_DRAW_MAP, SCI_SKIP_TIGHT
 from chart_modelviz_extra import EXTRA_DRAW_MAP
 from chart_polar_3d import POLAR_3D_DRAW_MAP
 
@@ -612,9 +621,30 @@ ADVANCED_DRAW_MAP = {
     "chord_network": _draw_chord_network,
     **POLAR_3D_DRAW_MAP,
     **EXTRA_DRAW_MAP,
+    **OPT_DRAW_MAP,
+    **SCI_DRAW_MAP,
 }
 
 ADVANCED_CHART_TYPES = set(ADVANCED_DRAW_MAP.keys())
+
+_CUSTOM_SUBPLOT_BOXES: Dict[str, Tuple[float, float, float, float]] = {
+    "marginal_scatter": (0.15, 0.96, 0.14, 0.90),
+    "pcoa_ellipse": (0.15, 0.96, 0.14, 0.90),
+    "cluster_heatmap": (0.05, 0.86, 0.18, 0.90),
+    "pair_matrix": (0.13, 0.97, 0.12, 0.91),
+    **OPT_CUSTOM_LAYOUT,
+    **SCI_CUSTOM_LAYOUT,
+}
+_SKIP_TIGHT_TYPES = {"chord_network", "surface_3d", "split_tri_heatmap", "waterfall_3d"} | SCI_SKIP_TIGHT
+
+
+def apply_advanced_layout(fig: Any, chart_type: str, title: str) -> None:
+    """Apply collision-free subplot margins or tight_layout tailored to each advanced chart type."""
+    if chart_type in _CUSTOM_SUBPLOT_BOXES:
+        left, right, bottom, top = _CUSTOM_SUBPLOT_BOXES[chart_type]
+        fig.subplots_adjust(left=left, right=right, bottom=bottom, top=top if title else min(0.97, top + 0.06))
+    elif chart_type not in _SKIP_TIGHT_TYPES:
+        fig.tight_layout(pad=0.65)
 
 
 def render_advanced_into_figure(

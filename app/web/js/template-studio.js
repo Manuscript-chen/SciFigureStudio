@@ -6,10 +6,14 @@ import { serializeCleanSvg } from "/js/svg-render.js";
 const TPL_CATS = [
   { id: "all", name: "全部视觉模板" },
   { id: "isometric", name: "空间立体与层叠" },
+  { id: "flowchart", name: "算法与求解流程" },
+  { id: "architecture", name: "AI模型与系统架构" },
+  { id: "mcm_cumcm", name: "数模机理与评价" },
+  { id: "roadmap", name: "基金大创技术路线" },
   { id: "radial", name: "环形与辐射机理" },
-  { id: "pathway", name: "通路与实验装置" },
-  { id: "lens", name: "局部放大与对比" },
-  { id: "diagram", name: "集合与层次演化" },
+  { id: "pathway", name: "实验装置与通路" },
+  { id: "lens", name: "放大对比与定位" },
+  { id: "diagram", name: "集合层次与因果" },
   { id: "custom", name: "我的自定义模板" },
 ];
 

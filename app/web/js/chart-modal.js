@@ -1,6 +1,6 @@
-/* Visual 38-Type Publication Scientific Chart Gallery Modal (ModelViz Smart Recommender + Visual Spreadsheet + Custom Palette Dropdown) */
+/* Visual 104-Preset Publication & Modeling Scientific Chart Gallery Modal (Smart Recommender + Instant Search + Visual Spreadsheet + Custom Palette Dropdown) */
 
-import { CHART_CATS, CHART_GALLERY } from "/js/chart-catalog.js";
+import { CHART_CATS, CHART_GALLERY, ensureChartCatalog } from "/js/chart-catalog.js";
 import { createChartSheetController } from "/js/chart-sheet.js";
 import { APP, apiPost, bindImeGuard, commitChange, escAttr, getCurFig, getScene, humanError, pushHistory, showToast } from "/js/state.js";
 import { mountCustomDropdown } from "/js/ui-dropdown.js";
@@ -8,19 +8,20 @@ import { mountCustomDropdown } from "/js/ui-dropdown.js";
 export { CHART_GALLERY };
 
 const CHART_PALETTE_OPTIONS = [
-  { value: "npg", label: "Nature · NPG", swatches: ["#E64B35", "#4DBBD5", "#00A087", "#3C5488", "#F39B7F"] },
-  { value: "modelviz", label: "ModelViz 莫兰迪", swatches: ["#4E79A7", "#76B7B2", "#E15759", "#F28E2B", "#59A14F"] },
-  { value: "earth_teal", label: "Earth 青褐双极", swatches: ["#0F766E", "#2DD4BF", "#D97706", "#B45309", "#475569"] },
-  { value: "warm_rose", label: "Nature 暖琥珀", swatches: ["#C85A32", "#E69F00", "#CC79A7", "#3C5488", "#5E8B7E"] },
-  { value: "okabe_ito", label: "Okabe-Ito 色盲友好", swatches: ["#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7"] },
-  { value: "ieee", label: "IEEE 期刊蓝青", swatches: ["#1D4ED8", "#0F766E", "#334155", "#0284C7", "#D97706"] },
-  { value: "science", label: "Science · AAAS", swatches: ["#3B4992", "#EE0000", "#008B45", "#631879", "#008280"] },
-  { value: "viridis", label: "Viridis 感知均匀", swatches: ["#440154", "#3B528B", "#21918C", "#5EC962", "#FDE725"] },
+  { value: "npg", label: "Nature · NPG", swatches: ["#2B4C7E", "#0F8B8D", "#D95D39", "#5C9EAD", "#E8AA42"] },
+  { value: "modelviz", label: "ModelViz 莫兰迪", swatches: ["#6A8D92", "#C9A66B", "#B77B72", "#8C9D82", "#7E7A9E"] },
+  { value: "earth_teal", label: "Earth 青褐双极", swatches: ["#264653", "#2A9D8F", "#E9C46A", "#F4A261", "#E76F51"] },
+  { value: "warm_rose", label: "Nature 暖琥珀", swatches: ["#D87A80", "#E8A86E", "#6BB8A1", "#6F9FD1", "#9B7EB8"] },
+  { value: "okabe_ito", label: "Okabe-Ito 色盲友好", swatches: ["#0072B2", "#009E73", "#D55E00", "#E69F00", "#56B4E9"] },
+  { value: "ieee", label: "IEEE 期刊蓝青", swatches: ["#1E3A5F", "#0F766E", "#C85A32", "#475569", "#2563EB"] },
+  { value: "science", label: "Science · AAAS", swatches: ["#3B4992", "#008B45", "#D62828", "#6C3483", "#008280"] },
+  { value: "viridis", label: "Viridis 感知均匀", swatches: ["#2A788E", "#22A884", "#440154", "#7AD151", "#E6B800"] },
 ];
 
 let _editingChartItem = null;
-let _curCat = "adv_reg";
+let _curCat = "adv_cluster";
 let _curPresetId = "marginal_scatter";
+let _searchQuery = "";
 let _lastResult = null;
 let _renderTimer = null;
 let _renderSeq = 0;
@@ -43,16 +44,31 @@ export function closeChartModal() {
   _editingChartItem = null;
 }
 
+function getVisiblePresets() {
+  const q = _searchQuery.trim().toLowerCase();
+  if (q) {
+    const catNameMap = Object.fromEntries(CHART_CATS.map((c) => [c.id, c.name.toLowerCase()]));
+    const hits = CHART_GALLERY.filter((p) => {
+      const hay = `${p.id} ${p.chartType || ""} ${p.name} ${p.tag || ""} ${(p.tags || []).join(" ")} ${catNameMap[p.cat] || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+    if (hits.length > 0) return hits;
+  }
+  return CHART_GALLERY.filter((x) => x.cat === _curCat);
+}
+
 function renderChartCategoriesAndCards() {
   const catHost = document.getElementById("chartCatSidebar");
   const cardHost = document.getElementById("chartVariantGrid");
   if (catHost) {
     catHost.innerHTML = CHART_CATS.map((c) => {
       const cnt = CHART_GALLERY.filter((x) => x.cat === c.id).length;
-      return `<button type="button" class="ch-cat-btn ${_curCat === c.id ? "active" : ""}" data-chcat="${c.id}">${c.name} (${cnt})</button>`;
+      const isAct = !_searchQuery.trim() && _curCat === c.id;
+      return `<button type="button" class="ch-cat-btn ${isAct ? "active" : ""}" data-chcat="${c.id}">${c.name} (${cnt})</button>`;
     }).join("");
     catHost.querySelectorAll("[data-chcat]").forEach((b) => {
       b.onclick = () => {
+        _searchQuery = "";
         _curCat = b.dataset.chcat;
         const first = CHART_GALLERY.find((x) => x.cat === _curCat);
         if (first) selectChartPreset(first.id, true);
@@ -61,7 +77,7 @@ function renderChartCategoriesAndCards() {
     });
   }
   if (cardHost) {
-    const items = CHART_GALLERY.filter((x) => x.cat === _curCat);
+    const items = getVisiblePresets();
     cardHost.innerHTML = items.map((p) => `
       <button type="button" class="ch-var-card ${_curPresetId === p.id ? "active" : ""}" data-chpid="${p.id}">
         <div class="ch-var-thumb">${p.thumb}</div>
@@ -76,6 +92,7 @@ function renderChartCategoriesAndCards() {
 function selectChartPreset(pid, resetData = false) {
   _curPresetId = pid;
   const p = curPreset();
+  if (!p) return;
   _curCat = p.cat;
   renderChartCategoriesAndCards();
   if (resetData) {
@@ -132,6 +149,7 @@ function renderRecommendations(res, preserveUserData = false) {
   document.getElementById("btnCloseChartRec")?.addEventListener("click", () => bar.classList.add("is-hidden"));
   bar.querySelectorAll("[data-rec-id]").forEach((b) => {
     b.onclick = () => {
+      _searchQuery = "";
       const hasCustom = preserveUserData && (document.getElementById("chartCsvInp")?.value || "").trim().length > 0;
       selectChartPreset(b.dataset.recId, !hasCustom);
       showToast(`已切换至推荐图型：${curPreset().name}`);
@@ -164,11 +182,17 @@ function scheduleChartPreview(delay = 180) {
   }, delay);
 }
 
-export function openChartModal(existingItem = null) {
+export async function openChartModal(existingItem = null) {
   _editingChartItem = existingItem;
   const m = document.getElementById("chartModal");
   if (!m) return;
-  document.getElementById("chartModalTitle").textContent = existingItem ? "编辑纯矢量科研图表" : "顶刊科研数据图表库（38 类纯矢量）";
+  await ensureChartCatalog();
+  _searchQuery = "";
+  const goalInp = document.getElementById("chartGoalInp");
+  if (goalInp) goalInp.value = "";
+  document.getElementById("chartModalTitle").textContent = existingItem
+    ? "编辑纯矢量科研图表"
+    : `顶刊与数模科研图表库（${CHART_GALLERY.length} 套纯矢量）`;
   document.getElementById("btnChartConfirm").textContent = existingItem ? "更新图表" : "插入画布";
   document.getElementById("chartRecBar")?.classList.add("is-hidden");
 
@@ -220,6 +244,7 @@ export function insertAutoSubfigBadge() {
 }
 
 async function runSmartRecommend(preserveUserData = false) {
+  await ensureChartCatalog();
   const goal = (document.getElementById("chartGoalInp")?.value || "").trim();
   const csvData = document.getElementById("chartCsvInp")?.value || "";
   const res = await apiPost("/api/chart/recommend", { goal, csvData, topK: 4 });
@@ -254,6 +279,10 @@ export function initChartModal() {
   const goalInp = document.getElementById("chartGoalInp");
   if (goalInp) {
     bindImeGuard(goalInp);
+    goalInp.addEventListener("input", () => {
+      _searchQuery = goalInp.value || "";
+      renderChartCategoriesAndCards();
+    });
     goalInp.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); runSmartRecommend(false); }
     });
@@ -267,6 +296,7 @@ export function initChartModal() {
     if (!f) return;
     const reader = new FileReader();
     reader.onload = async () => {
+      await ensureChartCatalog();
       const res = await apiPost("/api/chart/import-file", { fileName: f.name, base64Data: String(reader.result || "") });
       fileInp.value = "";
       if (!res.ok) { showToast(res.error || "表格导入失败"); return; }

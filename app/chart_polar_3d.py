@@ -286,7 +286,7 @@ def _draw_dual_axis(fig: Any, headers: List[str], rows: List[List[str]], colors:
     ax2.plot(sx, sy, color=c_line, lw=1.9, zorder=6)
     ax2.scatter(xs, line, s=26, facecolor="#ffffff", edgecolor=c_line, linewidths=1.35, label=headers[2], zorder=7)
 
-    step = max(1, len(x_lbls) // 7)
+    step = max(1, math.ceil(len(x_lbls) / 6))
     ax.set_xticks(xs[::step])
     ax.set_xticklabels(x_lbls[::step], fontsize=max(6.8, fs - 1.3))
     _clean_ax(ax, fs, clean_spines=False, grid_axis="y", show_grid=opts["showGrid"])
