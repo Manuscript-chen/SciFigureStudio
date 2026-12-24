@@ -252,22 +252,7 @@ export function renderAiDrawerMeta() {
   const targetStr = n ? `已选 ${n} 项` : ((sc.aiRegions || []).length ? `已圈选 ${sc.aiRegions.length} 处` : "整图");
   if (tgt) tgt.textContent = targetStr;
 
-  const badge = document.getElementById("topAiBadge");
-  const hist = sc.aiHistory || [];
-  if (badge) {
-    badge.textContent = String(hist.length);
-    badge.classList.toggle("is-hidden", !hist.length);
-  }
-  if (APP.aiConfig) {
-    applyAiConfigSnapshot(APP.aiConfig);
-  } else {
-    const sub = document.getElementById("aiSubbar");
-    if (sub) {
-      const ok = APP.boot?.agyAvailable;
-      const isPaired = Boolean(APP.boot?.isLoopback || APP.boot?.mobilePaired || APP.boot?.aiAuthorized);
-      sub.textContent = !isPaired ? "请先输入电脑配对码解锁" : (ok ? "本机免额外 API 实时共绘就绪" : "本机快捷优化就绪");
-    }
-  }
+  if (APP.aiConfig) applyAiConfigSnapshot(APP.aiConfig);
   const memCount = (APP.memories?.projectRules?.length || 0) + (APP.memories?.userPreferences?.length || 0);
   const memEl = document.getElementById("settingsMemCount");
   if (memEl) memEl.textContent = `${memCount} 条`;
@@ -349,13 +334,13 @@ export function connectLiveEvents() {
   if (_sseSource) _sseSource.close();
   if (isOfflineApp() && !getRemoteHost()) {
     const live = document.getElementById("sbLiveStatus");
-    if (live) { live.textContent = "● 离线模式"; live.classList.remove("is-hidden"); }
+    if (live) { live.textContent = "离线模式"; live.classList.remove("is-hidden"); }
     return;
   }
   _sseSource = new EventSource(`${getRemoteHost()}/api/events`);
   const live = document.getElementById("sbLiveStatus");
   _sseSource.onopen = () => { if (live) live.classList.add("is-hidden"); };
-  _sseSource.onerror = () => { if (live) { live.textContent = "○ 重连中"; live.classList.remove("is-hidden"); } };
+  _sseSource.onerror = () => { if (live) { live.textContent = "连接中断"; live.classList.remove("is-hidden"); } };
   _sseSource.addEventListener("scene_update", (ev) => {
     try {
       const d = JSON.parse(ev.data);

@@ -77,9 +77,8 @@
   .doc-tab {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
     height: 28px;
-    padding: 0 10px;
+    padding: 0 11px;
     border-radius: var(--r-sm);
     font-size: 12px;
     font-weight: 500;
@@ -89,23 +88,11 @@
     border: 1px solid transparent;
     transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
   }
-  .doc-tab .doc-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 99px;
-    background: var(--ink-3);
-    opacity: 0.4;
-    flex-shrink: 0;
-  }
   .doc-tab.active {
     background: var(--inset);
     color: var(--ink);
     font-weight: 600;
     border-color: var(--line-strong);
-  }
-  .doc-tab.active .doc-dot {
-    background: var(--sel-blue);
-    opacity: 1;
   }
   .doc-tab-new {
     width: 28px;
@@ -115,7 +102,7 @@
     place-items: center;
     color: var(--ink-2);
     flex-shrink: 0;
-    border: 1px dashed var(--line-strong);
+    border: 1px solid var(--line);
     transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
   }
 

@@ -52,7 +52,7 @@ function renderSessionDisplays() {
     let base = modelLabelFor(cfg.model || "", cfg.models);
     const effTag = SHORT_EFFORT_TAG[cfg.effort || ""];
     if (effTag) base = base.replace(/\s*\((High|Medium|Low|XHigh|Max)\)\s*$/i, "").trim();
-    triggerLbl.textContent = effTag ? `${base} · ${effTag}` : base;
+    triggerLbl.textContent = effTag ? `${base} (${effTag})` : base;
   }
 
   document.querySelectorAll("#aiEffortSeg [data-ai-effort]").forEach((b) => {

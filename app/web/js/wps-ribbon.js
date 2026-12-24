@@ -89,7 +89,6 @@ export function renderWpsDocTabs() {
   host.innerHTML = figs.map((f) => {
     const act = f.id === APP.figId;
     return `<button type="button" class="doc-tab ${act ? "active" : ""}" data-doctab="${escAttr(f.id)}" role="tab" aria-selected="${act}">
-      <span class="doc-dot" aria-hidden="true"></span>
       <span class="doc-name">${escAttr(f.name)}</span>
     </button>`;
   }).join("");
