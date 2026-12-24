@@ -230,6 +230,8 @@ def _search_commons_assets(
                 raw = _http_get(dl_url, timeout=8)
                 if len(raw) >= 256:
                     if is_svg and b"<svg" in raw[:512]:
+                        if len(raw) > 220 * 1024:
+                            continue
                         ext = ".svg"
                     elif raw[:3] == b"\xff\xd8\xff":
                         ext = ".jpg"

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import logging
 import pathlib
 import re
@@ -125,6 +126,32 @@ class AIJobTracker:
                 "active": active,
                 "latest": dict(latest) if latest else None,
             }
+
+
+def append_ai_trace(project_dir: pathlib.Path, run_id: str, evt: Dict[str, Any]) -> None:
+    """Persist compact tool/event trace for full transparency and per-figure provenance records."""
+    try:
+        tdir = project_dir / "drafts" / "ai_runs"
+        tdir.mkdir(parents=True, exist_ok=True)
+        su = evt.get("step_update") if isinstance(evt.get("step_update"), dict) else None
+        rec: Dict[str, Any] = {"ts": round(time.time(), 1)}
+        if su:
+            rec["type"] = su.get("step_type")
+            rec["state"] = su.get("state")
+            rec["tool"] = su.get("tool_name")
+            for k in ("tool_input", "input", "args", "command", "response", "text", "error"):
+                if k in su and su[k]:
+                    rec[k] = str(su[k])[:420]
+        else:
+            rec["event"] = evt.get("event") or evt.get("type")
+            for k in ("error", "result", "text", "response"):
+                if k in evt and evt[k]:
+                    rec[k] = str(evt[k])[:420]
+        if len(rec) > 1:
+            with (tdir / f"{run_id}.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        LOGGER.debug("Trace write skipped: %s", exc)
 
 
 def parse_agy_stream_event(evt: Dict[str, Any]) -> Tuple[str, str, str]:

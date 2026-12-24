@@ -33,7 +33,7 @@ WEB_DIR = APP_DIR / "web"
 sys.path.insert(0, str(APP_DIR))
 
 from agy_bridge import AgyBridge
-from ai_runtime import AIJobTracker, ReferenceRegistry, handle_render_request, handle_search_request, parse_agy_stream_event
+from ai_runtime import AIJobTracker, ReferenceRegistry, append_ai_trace, handle_render_request, handle_search_request, parse_agy_stream_event
 from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
@@ -213,7 +213,7 @@ class AppRuntime:
         ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref)
         run_id = self.jobs.start(fig_id, instruction, eff_ref)
         cmd, used_model, used_effort = self.agy_cfg.build_command(ctx["prompt"], APP_DIR, self.store.project_dir, fig_id, model_override=model, effort_override=effort)
-        cmd.extend(["--print-timeout", "480s"])
+        cmd.extend(["--print-timeout", "660s"])
 
         def worker() -> None:
             try:
@@ -237,6 +237,7 @@ class AppRuntime:
                         final_chunks.append(line)
                         continue
                     cid, stage, txt = parse_agy_stream_event(evt)
+                    append_ai_trace(self.store.project_dir, run_id, evt)
                     cid_changed = bool(cid and cid != cur_cid)
                     if cid:
                         cur_cid = cid
