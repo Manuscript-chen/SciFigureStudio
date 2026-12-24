@@ -170,7 +170,7 @@ export function startMoveDrag(e) {
   const snap = ids.map((id) => {
     const it = findItem(id, fig);
     if (!it) return null;
-    if (it.isAdded) return { id, kind: "added", it, x: it.x, y: it.y, x2: it.x2, y2: it.y2 };
+    if (it.isAdded) return { id, kind: "added", it, x: it.x, y: it.y, x2: it.x2, y2: it.y2, wps: Array.isArray(it.waypoints) ? it.waypoints.map((p) => [...p]) : null };
     if (it.isAiRegion) return { id, kind: "reg", it, x: it.rect.x, y: it.rect.y };
     const bc = getBc(fig.id, id);
     return { id, kind: "orig", bc, dx0: bc.dx || 0, dy0: bc.dy || 0, rawBb: APP.rawBboxMap[id] };
@@ -196,7 +196,7 @@ export function startMoveDrag(e) {
       } else if (s.kind === "added") {
         s.it.x = Math.round((s.x + ddx) * 10) / 10;
         s.it.y = Math.round((s.y + ddy) * 10) / 10;
-        if (s.it.addType === "connector") { s.it.x2 = Math.round(s.x2 + ddx); s.it.y2 = Math.round(s.y2 + ddy); }
+        if (s.it.addType === "connector") { s.it.x2 = Math.round(s.x2 + ddx); s.it.y2 = Math.round(s.y2 + ddy); if (s.wps) s.it.waypoints = s.wps.map((p) => [Math.round(p[0] + ddx), Math.round(p[1] + ddy)]); }
         if (node) {
           if (s.it.addType === "raw_svg") {
             const tx = (s.it.x || 0) - (s.it.origX || 0);
@@ -268,7 +268,7 @@ export function startCornerResize(e, id, corner) {
       if ("width" in target) target.width = target.w;
       if ("height" in target) target.height = target.h;
       renderCanvas();
-    } else if (it.addType === "formula" || it.addType === "chart") {
+    } else if (it.addType === "formula" || it.addType === "chart" || it.addType === "image") {
       const ratio = Math.max(0.4, Math.min(3.0, Math.hypot(pt.x - cx, pt.y - cy) / sDist));
       const nw = Math.round(orig.w * ratio * 10) / 10, nh = Math.round(orig.h * ratio * 10) / 10;
       it.x = Math.round((cx - nw / 2) * 10) / 10; it.y = Math.round((cy - nh / 2) * 10) / 10;
@@ -306,8 +306,9 @@ export function startConnectorHandleDrag(e, item, endWhich) {
   function onMove(ev) {
     const pt = clientToSvg(ev.clientX, ev.clientY);
     if (!changed) { pushHistory(); changed = true; }
-    if (endWhich === "start") { item.x = Math.round(pt.x); item.y = Math.round(pt.y); }
-    else if (endWhich === "end") { item.x2 = Math.round(pt.x); item.y2 = Math.round(pt.y); }
+    if (endWhich === "start") { item.x = Math.round(pt.x); item.y = Math.round(pt.y); if (Array.isArray(item.waypoints) && item.waypoints.length) item.waypoints[0] = [item.x, item.y]; }
+    else if (endWhich === "end") { item.x2 = Math.round(pt.x); item.y2 = Math.round(pt.y); if (Array.isArray(item.waypoints) && item.waypoints.length) item.waypoints[item.waypoints.length - 1] = [item.x2, item.y2]; }
+    else if (String(endWhich).startsWith("wp_") && Array.isArray(item.waypoints)) { const wi = Number(endWhich.slice(3)); if (item.waypoints[wi]) item.waypoints[wi] = [Math.round(pt.x), Math.round(pt.y)]; }
     else if (endWhich === "mid") {
       if (item.connStyle === "elbow") {
         const dx = Math.abs(item.x2 - item.x), dy = Math.abs(item.y2 - item.y);

@@ -217,10 +217,19 @@ def run_playwright_probes(
                 if page.locator('#mainSvg [data-bid^="add_txt_"]').count() < 1:
                     errs.append("Direct drag-to-create custom textbox failed")
 
-            # U13: Designer Vector Icon Studio (211 Lucide + 40 Bioicons)
+            # U13: Designer Vector Icon Studio (40 Bioicons default + 211 Lucide)
             page.click("#btnIconStudio")
             page.wait_for_selector("#iconModal.open", state="visible", timeout=4000)
-            page.wait_for_selector("#iconGridHost .ic-tile", state="visible", timeout=5000)
+            page.wait_for_selector("#iconGridHost .bio-tile", state="visible", timeout=5000)
+            if page.locator("#iconGridHost .bio-tile").count() < 30:
+                errs.append("U13 Bioicons gallery rendered too few items")
+            tint_disp = page.evaluate("() => getComputedStyle(document.getElementById('iconTintWrap')).display")
+            if tint_disp != "none":
+                errs.append(f"U13 #iconTintWrap should be hidden in Bioicons mode, got display={tint_disp}")
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_bioicons.png"))
+            page.click('[data-icmode="lucide"]')
+            page.wait_for_selector('.ic-tab[data-iccat="ai"]', state="visible", timeout=4000)
             page.click('.ic-tab[data-iccat="ai"]')
             page.wait_for_timeout(120)
             if page.locator("#iconGridHost .ic-tile").count() < 20:
@@ -229,13 +238,6 @@ def run_playwright_probes(
                 page.screenshot(path=str(screenshots_dir / "desktop_1440_icon_studio.png"))
             page.click('[data-icmode="bio"]')
             page.wait_for_selector("#iconGridHost .bio-tile", state="visible", timeout=4000)
-            if page.locator("#iconGridHost .bio-tile").count() < 30:
-                errs.append("U13 Bioicons gallery rendered too few items")
-            tint_disp = page.evaluate("() => getComputedStyle(document.getElementById('iconTintWrap')).display")
-            if tint_disp != "none":
-                errs.append(f"U13 #iconTintWrap should be hidden in Bioicons mode, got display={tint_disp}")
-            if screenshots_dir:
-                page.screenshot(path=str(screenshots_dir / "desktop_1440_bioicons.png"))
             page.locator("#iconGridHost .bio-tile").first.click()
             page.wait_for_timeout(180)
             if page.locator('#mainSvg [data-bid^="add_bi_"]').count() < 1:

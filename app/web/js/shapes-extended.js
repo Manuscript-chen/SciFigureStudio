@@ -115,6 +115,18 @@ export const FULL_SHAPE_SECTIONS = [
     ],
   },
   {
+    id: "atmosphere", name: "学术空气感与立体层", kind: "shape",
+    items: [
+      { id: "gossamer_diamond", name: "羽化透视菱形", icon: `<svg viewBox="0 0 32 22"><polygon points="16,3 30,11 16,19 2,11" fill="#4a6f94" fill-opacity="0.22" stroke="#4a6f94" stroke-opacity="0.45" stroke-width="0.9"/></svg>` },
+      { id: "fade_slab_25d", name: "融白 2.5D 薄台", icon: `<svg viewBox="0 0 32 22"><polygon points="6,5 26,5 30,17 2,17" fill="#2d7268" fill-opacity="0.22"/><rect x="2" y="17" width="28" height="2.4" rx="1" fill="#2d7268" fill-opacity="0.65"/></svg>` },
+      { id: "airspace_strata", name: "多层空域椭圆", icon: `<svg viewBox="0 0 32 22"><ellipse cx="16" cy="6" rx="11" ry="3" fill="#4a6f94" fill-opacity="0.2" stroke="#4a6f94" stroke-width="0.8"/><ellipse cx="16" cy="11" rx="12" ry="3" fill="#4a6f94" fill-opacity="0.14" stroke="#4a6f94" stroke-dasharray="2 1.5" stroke-width="0.8"/><ellipse cx="16" cy="16" rx="13" ry="3.2" fill="#4a6f94" fill-opacity="0.24" stroke="#4a6f94" stroke-width="0.8"/></svg>` },
+      { id: "geo_ellipsoid_3d", name: "3D 随机几何椭球", icon: `<svg viewBox="0 0 32 22"><ellipse cx="16" cy="11" rx="12" ry="7.5" fill="#4a6f94" fill-opacity="0.14" stroke="#334155" stroke-width="1"/><ellipse cx="16" cy="11" rx="12" ry="2.6" fill="none" stroke="#334155" stroke-dasharray="2 1.5" stroke-width="0.8"/><circle cx="10" cy="11" r="1.6" fill="#b85d3b"/><circle cx="22" cy="11" r="1.6" fill="#1f3c63"/></svg>` },
+      { id: "soft_wide_arrow_up", name: "柔彩上行宽箭", icon: `<svg viewBox="0 0 32 22"><polygon points="16,3 25,11 20,11 20,19 12,19 12,11 7,11" fill="#2d7268" fill-opacity="0.65"/></svg>` },
+      { id: "soft_wide_arrow_down", name: "柔彩下行宽箭", icon: `<svg viewBox="0 0 32 22"><polygon points="12,3 20,3 20,11 25,11 16,19 7,11 12,11" fill="#b87a38" fill-opacity="0.68"/></svg>` },
+      { id: "bus_branch_3", name: "三支路母线树", icon: `<svg viewBox="0 0 32 22"><path d="M3,11 H12 M12,4 V18 M12,4 H27 M12,11 H27 M12,18 H27" fill="none" stroke="#24496e" stroke-width="1.5"/></svg>` },
+    ],
+  },
+  {
     id: "containers", name: "容器与模块框", kind: "shape",
     items: [
       { id: "rect", name: "矩形" }, { id: "roundrect", name: "圆角矩形" }, { id: "pill", name: "胶囊框" },

@@ -8,14 +8,14 @@ import { mountCustomDropdown } from "/js/ui-dropdown.js";
 export { CHART_GALLERY };
 
 const CHART_PALETTE_OPTIONS = [
-  { value: "npg", label: "Nature · NPG", swatches: ["#2B4C7E", "#0F8B8D", "#D95D39", "#5C9EAD", "#E8AA42"] },
-  { value: "modelviz", label: "ModelViz 莫兰迪", swatches: ["#6A8D92", "#C9A66B", "#B77B72", "#8C9D82", "#7E7A9E"] },
-  { value: "earth_teal", label: "Earth 青褐双极", swatches: ["#264653", "#2A9D8F", "#E9C46A", "#F4A261", "#E76F51"] },
-  { value: "warm_rose", label: "Nature 暖琥珀", swatches: ["#D87A80", "#E8A86E", "#6BB8A1", "#6F9FD1", "#9B7EB8"] },
-  { value: "okabe_ito", label: "Okabe-Ito 色盲友好", swatches: ["#0072B2", "#009E73", "#D55E00", "#E69F00", "#56B4E9"] },
-  { value: "ieee", label: "IEEE 期刊蓝青", swatches: ["#1E3A5F", "#0F766E", "#C85A32", "#475569", "#2563EB"] },
-  { value: "science", label: "Science · AAAS", swatches: ["#3B4992", "#008B45", "#D62828", "#6C3483", "#008280"] },
-  { value: "viridis", label: "Viridis 感知均匀", swatches: ["#2A788E", "#22A884", "#440154", "#7AD151", "#E6B800"] },
+  { value: "npg", label: "Nature · 墨蓝松青", swatches: ["#264873", "#2D7268", "#C05A3A", "#5A829E", "#C4923E"] },
+  { value: "modelviz", label: "Cell · 莫兰迪纸感", swatches: ["#5B7E84", "#B8955A", "#A86C62", "#748C6F", "#6F6C8A"] },
+  { value: "earth_teal", label: "Earth · 青褐双极", swatches: ["#2A4A58", "#357E75", "#C7A256", "#C97D4F", "#B55842"] },
+  { value: "warm_rose", label: "PNAS · 暖陶鼠尾草", swatches: ["#B8686E", "#CA915B", "#568E7E", "#5A82AD", "#7F6D94"] },
+  { value: "okabe_ito", label: "Okabe-Ito · 色盲友好", swatches: ["#1D6396", "#238064", "#BD5924", "#C98D26", "#5895BE"] },
+  { value: "ieee", label: "IEEE · 钢灰钴蓝", swatches: ["#1F3C63", "#2D7268", "#B85D3B", "#526070", "#4A6F94"] },
+  { value: "science", label: "Science · 暖石靛青", swatches: ["#33486B", "#3B6E5C", "#A8443A", "#685874", "#47787C"] },
+  { value: "viridis", label: "Viridis · 柔化感知", swatches: ["#2B697C", "#3A8870", "#4C4E74", "#79A258", "#B89A42"] },
 ];
 
 let _editingChartItem = null;
@@ -101,6 +101,8 @@ function selectChartPreset(pid, resetData = false) {
     document.getElementById("chartYInp").value = p.ylabel;
     document.getElementById("chartWidthInp").value = String(p.w || 320);
     document.getElementById("chartHeightInp").value = String(p.h || 230);
+    const bl = document.getElementById("chartChkBorderless");
+    if (bl) bl.checked = Boolean(p.borderless || p.cat === "specimens");
     document.getElementById("chartCsvInp").value = p.csv;
     _sheetCtrl?.refreshFromCsv();
   } else {
@@ -126,6 +128,7 @@ function readSpec() {
     showLegend: Boolean(document.getElementById("chartChkLegend")?.checked),
     showSig: Boolean(document.getElementById("chartChkSig")?.checked),
     transparent: Boolean(document.getElementById("chartChkTrans")?.checked),
+    borderless: Boolean(document.getElementById("chartChkBorderless")?.checked),
     csvData: document.getElementById("chartCsvInp")?.value || "",
   };
 }
@@ -213,6 +216,8 @@ export async function openChartModal(existingItem = null) {
     document.getElementById("chartChkLegend").checked = sp.showLegend !== false;
     document.getElementById("chartChkSig").checked = sp.showSig !== false;
     document.getElementById("chartChkTrans").checked = Boolean(sp.transparent);
+    const bl = document.getElementById("chartChkBorderless");
+    if (bl) bl.checked = Boolean(sp.borderless);
     document.getElementById("chartCsvInp").value = sp.csvData || matched.csv;
     renderChartCategoriesAndCards();
     _sheetCtrl?.refreshFromCsv();
@@ -327,7 +332,7 @@ export function initChartModal() {
     }
   });
 
-  ["chartWidthInp", "chartHeightInp", "chartChkSpines", "chartChkGrid", "chartChkLegend", "chartChkSig", "chartChkTrans"].forEach((id) => {
+  ["chartWidthInp", "chartHeightInp", "chartChkSpines", "chartChkGrid", "chartChkLegend", "chartChkSig", "chartChkTrans", "chartChkBorderless"].forEach((id) => {
     document.getElementById(id)?.addEventListener("change", () => scheduleChartPreview(80));
   });
   document.getElementById("btnChartResetData")?.addEventListener("click", () => selectChartPreset(_curPresetId, true));

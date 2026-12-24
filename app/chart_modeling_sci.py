@@ -139,11 +139,22 @@ def _draw_bifurcation_plot(fig: Any, headers: List[str], rows: List[List[str]], 
                 x = rs * x * (1.0 - x); xp.append(rs); yp.append(x.copy())
             ax.scatter(np.concatenate(xp), np.concatenate(yp), s=0.95, color=colors[0], alpha=0.42, edgecolors="none", zorder=3)
             if opts.get("showSig", True):
-                for rc, lbl, col in ((3.0, "倍周期 $r_1=3.0$", colors[1 % len(colors)]), (3.57, "混沌起点 $r_\\infty$", colors[2 % len(colors)])):
+                r_span = max(r_hi - r_lo, 0.2)
+                annots = (
+                    (3.0, "倍周期 $r_1=3.0$", 3.0, colors[1 % len(colors)]),
+                    (3.57, "混沌区 $r>3.57$", min(r_hi - r_span * 0.18, 3.69), colors[2 % len(colors)]),
+                )
+                for rc, lbl, tx, col in annots:
                     if r_lo < rc < r_hi:
-                        ax.axvline(rc, color=col, lw=1.0, ls="--", zorder=4)
-                        ax.text(rc + 0.02, 0.96, lbl, fontsize=max(6.0, fs - 2.3), fontweight="bold", color=col, va="top")
-            ax.set_xlim(r_lo, r_hi); ax.set_ylim(0.0, 1.02)
+                        ax.plot([rc, rc], [0.0, 1.01], color=col, lw=0.95, ls="--", alpha=0.88, zorder=4)
+                        ax.annotate(
+                            lbl, xy=(rc, 0.995), xytext=(tx, 1.11),
+                            ha="center", va="center", fontsize=max(5.9, fs - 2.4), fontweight="bold", color=col,
+                            bbox={"boxstyle": "round,pad=0.16", "facecolor": "#ffffff", "edgecolor": col, "lw": 0.65, "alpha": 0.94},
+                            arrowprops={"arrowstyle": "-|>", "color": col, "lw": 0.85, "shrinkA": 2, "shrinkB": 1},
+                            zorder=7,
+                        )
+            ax.set_xlim(r_lo, r_hi); ax.set_ylim(0.0, 1.19); ax.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
         else:
             rs = np.linspace(r_lo, r_hi, 240); pos = rs[rs >= 0]
             ax.plot(rs[rs <= 0], np.zeros(int(np.sum(rs <= 0))), color=colors[0], lw=2.0, label="稳定分支")
@@ -237,9 +248,12 @@ def _draw_loglog_scaling(fig: Any, headers: List[str], rows: List[List[str]], co
             g = r[2] if len(r) >= 3 and r[2] else (headers[1] or "标度样本")
             groups.setdefault(g, ([], []))[0].append(_to_f(r[0])); groups[g][1].append(_to_f(r[1]))
     markers, alpha0 = ["o", "s", "^", "D"], 1.0
+    all_lx: List[float] = []
+    all_ly: List[float] = []
     for idx, (gn, (xl, yl)) in enumerate(groups.items()):
         xs, ys, col = np.asarray(xl, dtype=float), np.asarray(yl, dtype=float), colors[idx % len(colors)]
         lx, ly = np.log10(xs), np.log10(ys)
+        all_lx.extend(lx.tolist()); all_ly.extend(ly.tolist())
         alpha, b = np.polyfit(lx, ly, 1)
         if idx == 0:
             alpha0 = float(alpha)
@@ -255,8 +269,25 @@ def _draw_loglog_scaling(fig: Any, headers: List[str], rows: List[List[str]], co
             ax.plot([xm1, xm2, xm2, xm1], [ym1, ym1, ym2, ym1], color="#334155", lw=1.05, zorder=4)
             ax.text(math.sqrt(xm1 * xm2), ym1 * (0.82 if alpha >= 0 else 1.18), "1", ha="center", va="top" if alpha >= 0 else "bottom", fontsize=max(6.0, fs - 2.3), color="#334155", fontweight="bold")
             ax.text(xm2 * 1.08, math.sqrt(ym1 * ym2), f"{alpha:.2f}", ha="left", va="center", fontsize=max(6.2, fs - 2.1), color=col, fontweight="bold")
-    ax.set_xscale("log"); ax.set_yscale("log"); ax.margins(x=0.12, y=0.18)
-    _finish_ax(ax, opts, headers[0], headers[1], "both", "upper left" if alpha0 >= 0 else "lower left")
+    ax.set_xscale("log"); ax.set_yscale("log")
+    if all_lx and all_ly:
+        lx_lo, lx_hi = min(all_lx), max(all_lx)
+        ly_lo, ly_hi = min(all_ly), max(all_ly)
+        lx_sp, ly_sp = max(lx_hi - lx_lo, 0.5), max(ly_hi - ly_lo, 0.5)
+        ax.set_xlim(10.0 ** (lx_lo - 0.12 * lx_sp), 10.0 ** (lx_hi + 0.14 * lx_sp))
+        if alpha0 >= 0:
+            ax.set_ylim(10.0 ** (ly_lo - 0.15 * ly_sp), 10.0 ** (ly_hi + 0.44 * ly_sp))
+        else:
+            ax.set_ylim(10.0 ** (ly_lo - 0.44 * ly_sp), 10.0 ** (ly_hi + 0.15 * ly_sp))
+    else:
+        ax.margins(x=0.12, y=0.22)
+    _finish_ax(ax, opts, headers[0], headers[1], "both")
+    if opts["showLegend"]:
+        ax.legend(
+            frameon=True, facecolor="#ffffff", edgecolor="#e2e8f0", framealpha=0.90,
+            fontsize=max(5.8, fs - 2.4), loc="upper left" if alpha0 >= 0 else "lower left",
+            handlelength=1.4, handletextpad=0.45, borderpad=0.25, labelspacing=0.3,
+        )
 
 
 def _draw_pr_curve(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap: str, opts: Dict[str, Any]) -> None:
@@ -315,7 +346,7 @@ def _draw_calibration_curve(fig: Any, headers: List[str], rows: List[List[str]],
 
 def _draw_loss_dual_panel(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap: str, opts: Dict[str, Any]) -> None:
     fs = float(opts["fontSize"])
-    gs = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.0], hspace=0.16)
+    gs = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.0], hspace=0.32)
     ax1, ax2 = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[1, 0])
     ax2.sharex(ax1)
     for a in (ax1, ax2):
@@ -344,6 +375,7 @@ def _draw_loss_dual_panel(fig: Any, headers: List[str], rows: List[List[str]], c
                 ax1.axvline(bx, color="#94a3b8", lw=0.9, ls=":", zorder=2)
                 ax2.axvline(bx, color="#94a3b8", lw=0.9, ls=":", zorder=2)
                 ax2.scatter([bx], [by], s=75, marker="*", color=colors[2 % len(colors)], edgecolors="#ffffff", lw=0.7, zorder=7)
+    ax1.margins(x=0.04, y=0.14); ax2.margins(x=0.04, y=0.14)
     ax1.tick_params(labelbottom=False)
     _clean_ax(ax1, fs, clean_spines=opts["cleanSpines"], grid_axis="both", show_grid=opts["showGrid"])
     _clean_ax(ax2, fs, clean_spines=opts["cleanSpines"], grid_axis="both", show_grid=opts["showGrid"])
@@ -351,10 +383,11 @@ def _draw_loss_dual_panel(fig: Any, headers: List[str], rows: List[List[str]], c
     ax2.set_ylabel("季节 / 残差" if is_s else (opts["ylabel"] or "评估指标"), fontsize=max(6.4, fs - 1.2), color="#1e293b")
     ax2.set_xlabel(opts["xlabel"] or headers[0], fontsize=fs - 0.6, color="#1e293b")
     if opts["showLegend"]:
-        ax1.legend(frameon=False, fontsize=max(6.0, fs - 2.2), loc="upper left" if is_s else "upper right", ncol=2)
-        ax2.legend(frameon=False, fontsize=max(6.0, fs - 2.2), loc="upper right" if is_s else "lower right", ncol=2)
+        leg_kw = dict(frameon=False, fontsize=max(6.0, fs - 2.2), loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=2, borderaxespad=0.15, columnspacing=1.1, handlelength=1.6)
+        ax1.legend(**leg_kw)
+        ax2.legend(**leg_kw)
     if opts["title"]:
-        fig.suptitle(opts["title"], fontsize=fs + 1.0, fontweight="bold", color="#111827", y=0.97)
+        fig.suptitle(opts["title"], fontsize=fs + 1.0, fontweight="bold", color="#111827", y=0.98)
 
 
 def _draw_calendar_matrix(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap: str, opts: Dict[str, Any]) -> None:
@@ -432,26 +465,47 @@ def _draw_sunburst_ring(fig: Any, headers: List[str], rows: List[List[str]], col
     for r in rows:
         if len(r) >= 3:
             parents.setdefault(r[0], []).append((r[1], max(0.01, _to_f(r[2]))))
-    total, ang = sum(v for ch in parents.values() for _, v in ch) or 1.0, 90.0
+
+    def _tangent_rot(deg: float) -> float:
+        rot = (deg - 90.0 + 180.0) % 360.0 - 180.0
+        return rot - 180.0 if rot > 90.0 else (rot + 180.0 if rot < -90.0 else rot)
+
+    total, ang, has_ext = sum(v for ch in parents.values() for _, v in ch) or 1.0, 90.0, False
+    r_in_lo, r_in_hi, r_out_lo, r_out_hi = 0.36, 0.64, 0.66, 0.96
+    r_in_mid, r_out_mid = 0.5 * (r_in_lo + r_in_hi), 0.5 * (r_out_lo + r_out_hi)
+    in_fs, out_fs = max(5.4, min(6.2, fs - 2.6)), max(5.2, min(6.0, fs - 2.9))
     for pi, (pn, chs) in enumerate(parents.items()):
         ps, pcol = sum(v for _, v in chs), colors[pi % len(colors)]
         pspan = 360.0 * (ps / total)
-        ax.add_patch(Wedge((0, 0), 0.62, ang - pspan, ang, width=0.33, facecolor=pcol, edgecolor="#ffffff", lw=1.4, zorder=2))
-        if ps / total >= 0.08:
-            mid = math.radians(ang - pspan * 0.5)
-            ax.text(0.455 * math.cos(mid), 0.455 * math.sin(mid), pn, ha="center", va="center", fontsize=max(5.4, fs - 2.7), fontweight="bold", color="#ffffff" if _is_dark(pcol) else "#111827", zorder=5)
+        ax.add_patch(Wedge((0, 0), r_in_hi, ang - pspan, ang, width=r_in_hi - r_in_lo, facecolor=pcol, edgecolor="#ffffff", lw=1.4, zorder=2))
+        if pspan >= 28.0:
+            p_deg = ang - pspan * 0.5
+            mid = math.radians(p_deg)
+            ax.text(r_in_mid * math.cos(mid), r_in_mid * math.sin(mid), pn, ha="center", va="center",
+                    rotation=_tangent_rot(p_deg), rotation_mode="anchor", fontsize=in_fs, fontweight="bold",
+                    color="#ffffff" if _is_dark(pcol) else "#111827", zorder=5)
         ca = ang
         for ci, (cn, cv) in enumerate(chs):
             cs, ccol = 360.0 * (cv / total), _tint_hex(pcol, 0.22 + 0.16 * (ci % 3))
-            ax.add_patch(Wedge((0, 0), 0.98, ca - cs, ca, width=0.34, facecolor=ccol, edgecolor="#ffffff", lw=1.2, zorder=3))
-            if cv / total >= 0.065:
-                cm = math.radians(ca - cs * 0.5)
-                ax.text(0.81 * math.cos(cm), 0.81 * math.sin(cm), f"{cn}\n{cv / total * 100:.0f}%", ha="center", va="center", fontsize=max(5.3, fs - 2.8), color="#ffffff" if _is_dark(ccol) else "#111827", zorder=5)
+            ax.add_patch(Wedge((0, 0), r_out_hi, ca - cs, ca, width=r_out_hi - r_out_lo, facecolor=ccol, edgecolor="#ffffff", lw=1.2, zorder=3))
+            c_deg = ca - cs * 0.5
+            cm = math.radians(c_deg)
+            if cs >= 35.0:
+                ax.text(r_out_mid * math.cos(cm), r_out_mid * math.sin(cm), f"{cn}\n{cv / total * 100:.0f}%",
+                        ha="center", va="center", rotation=_tangent_rot(c_deg), rotation_mode="anchor",
+                        fontsize=out_fs, linespacing=1.08, color="#ffffff" if _is_dark(ccol) else "#111827", zorder=5)
+            elif cs >= 10.0:
+                has_ext = True
+                cx, cy = math.cos(cm), math.sin(cm)
+                ax.plot([r_out_hi * cx, 1.035 * cx], [r_out_hi * cy, 1.035 * cy], color="#64748b", lw=0.75, zorder=4)
+                ax.text(1.06 * cx, 1.06 * cy, f"{cn} {cv / total * 100:.0f}%",
+                        ha="left" if cx >= 0 else "right", va="center", fontsize=max(5.1, out_fs - 0.2), color="#1e293b", zorder=5)
             ca -= cs
         ang -= pspan
-    ax.text(0.0, 0.04, f"{total:g}", ha="center", va="center", fontsize=fs + 0.6, fontweight="bold", color="#111827")
+    ax.text(0.0, 0.045, f"{total:g}", ha="center", va="center", fontsize=fs + 0.4, fontweight="bold", color="#111827")
     ax.text(0.0, -0.11, "总计", ha="center", va="center", fontsize=max(5.8, fs - 2.5), color="#64748b")
-    ax.set_xlim(-1.08, 1.08); ax.set_ylim(-1.08, 1.08); ax.set_aspect("equal"); ax.axis("off")
+    lim = 1.28 if has_ext else 1.05
+    ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim); ax.set_aspect("equal"); ax.axis("off")
     if opts["title"]:
         fig.suptitle(opts["title"], fontsize=fs + 1.0, fontweight="bold", color="#111827", y=0.97)
 
@@ -475,12 +529,19 @@ def _draw_sankey_flow(fig: Any, headers: List[str], rows: List[List[str]], color
     nval = {n: max(sum(w for _, t, w in edges if t == n), sum(w for s, _, w in edges if s == n)) for n in nodes}
     byl = {lv: [n for n in nodes if layer[n] == lv] for lv in range(nl)}
     mcol = max((sum(nval[n] for n in lst) for lst in byl.values() if lst), default=1.0)
-    gap, nw, npos, ncol = mcol * 0.08, 0.065, {}, {}
+    gap, nw, npos, ncol = mcol * 0.085, 0.065, {}, {}
+    total_h = max((sum(nval[n] for n in lst) + gap * max(0, len(lst) - 1) for lst in byl.values() if lst), default=mcol)
     for lv, lst in byl.items():
         xp = lv / max(1, nl - 1)
-        yt = 0.5 * (mcol * 1.28 + sum(nval[n] for n in lst) + gap * max(0, len(lst) - 1))
+        lsum = sum(nval[n] for n in lst)
+        if len(lst) > 1:
+            lv_gap = max(gap, (total_h - lsum) / (len(lst) - 1))
+            yt = total_h
+        else:
+            lv_gap = gap
+            yt = 0.5 * (total_h + lsum)
         for idx, n in enumerate(lst):
-            h = nval[n]; yb = yt - h; npos[n] = (xp, yb, h); ncol[n] = colors[(lv * 2 + idx) % len(colors)]; yt = yb - gap
+            h = nval[n]; yb = yt - h; npos[n] = (xp, yb, h); ncol[n] = colors[(lv * 2 + idx) % len(colors)]; yt = yb - lv_gap
     o_off, i_off = {n: npos[n][1] + npos[n][2] for n in nodes}, {n: npos[n][1] + npos[n][2] for n in nodes}
     for s, t, w in edges:
         x0, x1 = npos[s][0] + nw * 0.5, npos[t][0] - nw * 0.5
@@ -492,12 +553,23 @@ def _draw_sankey_flow(fig: Any, headers: List[str], rows: List[List[str]], color
     for n, (xp, yb, nh) in npos.items():
         ax.add_patch(Rectangle((xp - nw * 0.5, yb), nw, nh, facecolor=ncol[n], edgecolor="#ffffff", lw=0.9, zorder=4))
         lv = layer[n]
-        lx = xp - nw * 0.65 if lv == 0 else (xp + nw * 0.65 if lv == nl - 1 else xp)
-        ly = yb + nh * 0.5 if lv in (0, nl - 1) else yb + nh + gap * 0.25
-        ax.text(lx, ly, f"{n} ({nval[n]:g})", ha="right" if lv == 0 else ("left" if lv == nl - 1 else "center"),
-                va="center" if lv in (0, nl - 1) else "bottom", fontsize=max(6.1, fs - 2.1), fontweight="bold", color="#1e293b",
-                bbox={"boxstyle": "round,pad=0.14", "facecolor": "#ffffff", "edgecolor": "none", "alpha": 0.86} if lv not in (0, nl - 1) else None, zorder=6)
-    ax.set_xlim(-0.34, 1.34); ax.set_ylim(-gap * 0.6, mcol * 1.34); ax.axis("off")
+        lst = byl[lv]
+        l_idx = lst.index(n)
+        if lv == 0:
+            lx, ly, ha, va, pill = xp - nw * 0.68, yb + nh * 0.5, "right", "center", None
+        elif lv == nl - 1:
+            lx, ly, ha, va, pill = xp + nw * 0.68, yb + nh * 0.5, "left", "center", None
+        elif l_idx == 0:
+            lx, ly, ha, va = xp, yb + nh + gap * 0.34, "center", "bottom"
+            pill = {"boxstyle": "round,pad=0.18", "facecolor": "#ffffff", "edgecolor": "none", "alpha": 0.90}
+        elif l_idx == len(lst) - 1:
+            lx, ly, ha, va = xp, yb - gap * 0.34, "center", "top"
+            pill = {"boxstyle": "round,pad=0.18", "facecolor": "#ffffff", "edgecolor": "none", "alpha": 0.90}
+        else:
+            lx, ly, ha, va = xp, yb + nh * 0.5, "center", "center"
+            pill = {"boxstyle": "round,pad=0.18", "facecolor": "#ffffff", "edgecolor": "#e2e8f0", "lw": 0.5, "alpha": 0.92}
+        ax.text(lx, ly, f"{n} ({nval[n]:g})", ha=ha, va=va, fontsize=max(6.1, fs - 2.1), fontweight="bold", color="#1e293b", bbox=pill, zorder=6)
+    ax.set_xlim(-0.36, 1.36); ax.set_ylim(-gap * 1.9, total_h + gap * 1.9); ax.axis("off")
     if opts["title"]:
         fig.suptitle(opts["title"], fontsize=fs + 1.0, fontweight="bold", color="#111827", y=0.97)
 
@@ -651,7 +723,7 @@ SCI_DRAW_MAP = {
 }
 
 SCI_CUSTOM_LAYOUT: Dict[str, Tuple[float, float, float, float]] = {
-    "calibration_curve": (0.15, 0.96, 0.14, 0.90), "loss_dual_panel": (0.15, 0.96, 0.14, 0.90),
-    "sunburst_ring": (0.04, 0.96, 0.04, 0.89), "sankey_flow": (0.04, 0.96, 0.04, 0.86), "network_graph": (0.03, 0.97, 0.06, 0.90),
+    "calibration_curve": (0.15, 0.96, 0.14, 0.90), "loss_dual_panel": (0.15, 0.96, 0.165, 0.83),
+    "sunburst_ring": (0.04, 0.96, 0.04, 0.89), "sankey_flow": (0.04, 0.96, 0.04, 0.88), "network_graph": (0.03, 0.97, 0.06, 0.90),
 }
 SCI_SKIP_TIGHT = {"wind_rose", "ribbon_3d"}

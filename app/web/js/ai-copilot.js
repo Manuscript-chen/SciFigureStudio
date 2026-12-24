@@ -172,8 +172,8 @@ export function renderAiChatFeed() {
         <div class="chat-suggests">
           <button type="button" class="chat-sug-btn" data-chat-q="fix_overlap">自动散开重叠文字与公式</button>
           <button type="button" class="chat-sug-btn" data-chat-q="fix_align">对齐选中元件并统一间距</button>
-          <button type="button" class="chat-sug-btn" data-chat-p="请为选中元件生成语义匹配的同类型替代图，保持原有文字与位置。">帮我做同类型素材互换</button>
-          <button type="button" class="chat-sug-btn" data-chat-p="请根据当前课题画一套四层科研架构模板，配色清爽无重叠。">生成一套科研架构模板</button>
+          <button type="button" class="chat-sug-btn" data-chat-p="请按国自然/Nature 实物图鉴风格优化当前图：去掉多余圆角文字框与重色顶栏，改用无框炭墨宋体标注、羽化透视薄面与底层外绕连线，严禁穿框压字。">切换国自然实物图鉴质感</button>
+          <button type="button" class="chat-sug-btn" data-chat-p="请基于当前课题搭建三层轻薄透视架构（羽化薄台 + 精干工程器件 + 无白边科学微标本 + 走廊外绕回流线），保证零压线零重叠。">搭建三层轻薄透视架构</button>
         </div>
       </div>`;
     host.querySelectorAll("[data-chat-q]").forEach((b) => b.onclick = () => runQuickLocalFix(b.dataset.chatQ));

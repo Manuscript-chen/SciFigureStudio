@@ -41,7 +41,7 @@ export function renderSameTypeSwapTab(body, fig) {
           <div class="swap-guide-card"><strong>矢量图标</strong><span>在 251 枚同分类图标中直接替换</span></div>
           <div class="swap-guide-card"><strong>形状与流程框</strong><span>同家族互换，保留内嵌文字与配色</span></div>
           <div class="swap-guide-card"><strong>文本框与标题</strong><span>一键切换横竖框、标注卡与学术标题</span></div>
-          <div class="swap-guide-card"><strong>数据图表</strong><span>保持原数据切换 38 类顶刊图型</span></div>
+          <div class="swap-guide-card"><strong>数据图表</strong><span>保持原数据切换 104 套顶刊与数模图型</span></div>
           <div class="swap-guide-card"><strong>连线与箭头</strong><span>端点不变，一键改直线、折线或曲线</span></div>
         </div>
       </div>`;

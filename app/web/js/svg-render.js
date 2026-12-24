@@ -3,6 +3,8 @@
 import { CANVAS_STYLES } from "/js/catalogs.js";
 import { APP, escAttr, findItem, getCurFig, getPal, getScene, hexRgba, isLocked } from "/js/state.js";
 import { buildGradientDef, ensureMarker, getManifestVecSvg, renderConnectorMarkup, renderShapeMarkup } from "/js/svg-shapes.js";
+import { renderImageItemMarkup } from "/js/specimen-tools.js";
+import { applySemanticPaletteToGroup } from "/js/theme-engine.js";
 import { applyEffectAttributes, renderEnhancedTextMarkup } from "/js/textbox-wordart.js";
 
 let _bindElementEvents = () => {};
@@ -192,11 +194,7 @@ export function renderCanvas() {
     if (rawBb) APP.rawBboxMap[blk.id] = { x: rawBb.x, y: rawBb.y, width: rawBb.width, height: rawBb.height };
 
     if (!APP.compareOrig && sc.paletteId !== "original") {
-      g.querySelectorAll("rect,path,polygon,circle,ellipse,line,polyline").forEach((el) => {
-        if (el.closest("text") || el.getAttribute("data-hit-pad") === "1") return;
-        const s = (el.getAttribute("stroke") || "").trim().toLowerCase();
-        if (s && s !== "none" && !["#fff", "#ffffff", "white", "#000", "#0f172a", "#111827", "#17202e", "#181e26"].includes(s)) el.setAttribute("stroke", pal.primary);
-      });
+      applySemanticPaletteToGroup(g, pal, svg);
     }
 
     if (bc) {
@@ -388,6 +386,8 @@ export function renderCanvas() {
         if (dx || dy) pts.push(`translate(${dx.toFixed(1)},${dy.toFixed(1)})`);
         if (Math.abs(scVal - 1) >= 0.002) pts.push(`translate(${cx.toFixed(1)},${cy.toFixed(1)}) scale(${scVal.toFixed(4)}) translate(${(-cx).toFixed(1)},${(-cy).toFixed(1)})`);
         if (pts.length) g.setAttribute("transform", pts.join(" "));
+      } else if (item.addType === "image") {
+        g.innerHTML = renderImageItemMarkup(svg, item);
       } else if (item.addType === "shape") {
         g.innerHTML = renderShapeMarkup(svg, item);
       } else if (item.addType === "connector") {
@@ -396,6 +396,9 @@ export function renderCanvas() {
       if (item.rotate && item.addType !== "raw_svg") {
         const cx = item.x + (item.w || item.width || 40) / 2, cy = item.y + (item.h || item.height || 20) / 2;
         g.setAttribute("transform", `rotate(${item.rotate} ${cx} ${cy})`);
+      }
+      if (sc.paletteId !== "original" && item.addType !== "chart" && item.addType !== "image") {
+        applySemanticPaletteToGroup(g, pal, svg);
       }
       addedHost.appendChild(g);
       try {
@@ -494,7 +497,9 @@ export function renderSelectionOverlay(ovHost, fig) {
       const rVis = coarse ? 6.5 : 5.5;
       const rHit = coarse ? 15 : 8;
       let midDot = "";
-      if (it.connStyle === "elbow") {
+      if (Array.isArray(it.waypoints) && it.waypoints.length >= 2) {
+        midDot = it.waypoints.slice(1, -1).map((wp, idx) => `<circle class="conn-handle" data-end="wp_${idx + 1}" cx="${wp[0]}" cy="${wp[1]}" r="${rHit}" fill="transparent"/><rect class="conn-handle" data-end="wp_${idx + 1}" x="${wp[0] - 4.5}" y="${wp[1] - 4.5}" width="9" height="9" rx="2" fill="#c48a28" stroke="#fff" stroke-width="1.4"/>`).join("");
+      } else if (it.connStyle === "elbow") {
         const dx = Math.abs(it.x2 - it.x), dy = Math.abs(it.y2 - it.y);
         const mx = dx >= dy ? (it.x + (it.x2 - it.x) * (it.midRatio ?? 0.5)) : (it.x + it.x2) / 2;
         const my = dx >= dy ? (it.y + it.y2) / 2 : (it.y + (it.y2 - it.y) * (it.midRatio ?? 0.5));

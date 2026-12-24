@@ -4,12 +4,9 @@ import { APP, commitChange, escAttr, getCurFig, getScene, hexRgba, pushHistory, 
 
 export const EFFECT_PRESETS = [
   { id: "none", name: "无效果" },
-  { id: "shadow_soft", name: "柔和阴影" },
-  { id: "shadow_deep", name: "立体深影" },
-  { id: "glow_soft", name: "微光轮廓" },
-  { id: "soft_edge", name: "柔化边缘" },
-  { id: "reflect", name: "底部微倒影" },
-  { id: "tilt3d", name: "立体微倾" },
+  { id: "shadow_soft", name: "纸面微影" },
+  { id: "shadow_deep", name: "层级投影" },
+  { id: "halo_paper", name: "白晕防压线" },
 ];
 
 export const TEXTBOX_PRESETS = [
@@ -21,20 +18,20 @@ export const TEXTBOX_PRESETS = [
   { id: "tb_plain", name: "无框透明图注", desc: "顶刊极简标题、轴标与维度注记", cfg: { text: "双击输入图注文字", w: 150, h: 30, fontSize: 12.5, colorHex: "#111827", boxFill: "", boxStroke: "", borderWidth: 0, rx: 0, padX: 4, padY: 4 } },
 ];
 
-/* 12 High-Taste Editorial & Academic Title/Badge Vector Presets (Zero tacky 2003 clipart!) */
+/* 12 Authentic Human Publication Typography & Editorial Callout Presets (Zero gradient text, zero 2003 WordArt!) */
 export const WORDART_PRESETS = [
-  { id: "wa_ink", name: "顶刊深墨标题", sample: "总体架构", fill: "#111827", fill2: "", stroke: "", sw: 0, effect: "none", bold: true, fs: 22 },
-  { id: "wa_navy", name: "深海蓝章节头", sample: "研究框架", fill: "#1e3a5f", fill2: "#2d5a8c", stroke: "", sw: 0, effect: "none", bold: true, fs: 22 },
-  { id: "wa_pill_ink", name: "深墨编号胶囊", sample: "01 感知层", fill: "#ffffff", fill2: "", stroke: "", sw: 0, boxFill: "#18181b", boxStroke: "#18181b", rx: 16, effect: "none", bold: true, fs: 13 },
-  { id: "wa_kpi_teal", name: "松青指标卡", sample: "+6.7% ↑", fill: "#0f766e", fill2: "", stroke: "", sw: 0, boxFill: "#edf8f6", boxStroke: "#84c7bf", rx: 7, effect: "none", bold: true, fs: 16 },
-  { id: "wa_kpi_coral", name: "暖陶亮点标", sample: "核心创新", fill: "#c85a32", fill2: "", stroke: "", sw: 0, boxFill: "#fdf3ee", boxStroke: "#e5a990", rx: 7, effect: "none", bold: true, fs: 14 },
-  { id: "wa_subfig", name: "顶刊子图标", sample: "(a) 架构", fill: "#ffffff", fill2: "", stroke: "", sw: 0, boxFill: "#1e293b", boxStroke: "#1e293b", rx: 5, effect: "none", bold: true, fs: 13 },
-  { id: "wa_navy_tag", name: "海蓝柔底标", sample: "特征融合", fill: "#1e3a5f", fill2: "", stroke: "", sw: 0, boxFill: "#eff4fa", boxStroke: "#93b0d4", rx: 6, effect: "none", bold: true, fs: 13 },
-  { id: "wa_slate_note", name: "极简岩灰卡", sample: "B × L × D", fill: "#334155", fill2: "", stroke: "", sw: 0, boxFill: "#f1f5f9", boxStroke: "#cbd5e1", rx: 5, effect: "none", bold: true, fs: 13 },
-  { id: "wa_halo_dk", name: "白边防压字", sample: "关键路径", fill: "#111827", fill2: "", stroke: "#ffffff", sw: 3.0, effect: "none", bold: true, fs: 18 },
-  { id: "wa_hollow", name: "极简细描边", sample: "METHOD", fill: "#ffffff", fill2: "", stroke: "#1e3a5f", sw: 1.4, effect: "none", bold: true, fs: 19 },
-  { id: "wa_teal_grad", name: "克制蓝青标", sample: "协同推理", fill: "#1e3a5f", fill2: "#0f766e", stroke: "", sw: 0, effect: "none", bold: true, fs: 20 },
-  { id: "wa_indigo_grad", name: "靛青学术标", sample: "实验验证", fill: "#312e81", fill2: "#4f46e5", stroke: "", sw: 0, effect: "none", bold: true, fs: 20 },
+  { id: "wa_ink", name: "刊印深墨主标", sample: "总体架构", fill: "#1c2026", fill2: "", stroke: "", sw: 0, effect: "none", bold: true, fs: 21 },
+  { id: "wa_navy", name: "墨蓝章节标题", sample: "研究框架", fill: "#1f3c63", fill2: "", stroke: "", sw: 0, effect: "none", bold: true, fs: 20 },
+  { id: "wa_pill_ink", name: "深墨步骤标", sample: "01 感知层", fill: "#ffffff", fill2: "", stroke: "", sw: 0, boxFill: "#1e242c", boxStroke: "#1e242c", rx: 14, effect: "none", bold: true, fs: 12.5 },
+  { id: "wa_kpi_teal", name: "松青指标卡", sample: "+6.7% ↑", fill: "#2d7268", fill2: "", stroke: "", sw: 0, boxFill: "#edf5f3", boxStroke: "#9bc2ba", rx: 6, effect: "none", bold: true, fs: 15 },
+  { id: "wa_kpi_coral", name: "暖陶亮点标", sample: "核心创新", fill: "#a84f32", fill2: "", stroke: "", sw: 0, boxFill: "#f9f0eb", boxStroke: "#d8a894", rx: 6, effect: "none", bold: true, fs: 13.5 },
+  { id: "wa_subfig", name: "顶刊子图标", sample: "(a) 架构", fill: "#ffffff", fill2: "", stroke: "", sw: 0, boxFill: "#263240", boxStroke: "#263240", rx: 4, effect: "none", bold: true, fs: 12.5 },
+  { id: "wa_navy_tag", name: "素蓝柔底标", sample: "特征融合", fill: "#1f3c63", fill2: "", stroke: "", sw: 0, boxFill: "#eef3f8", boxStroke: "#a4bbd4", rx: 5, effect: "none", bold: true, fs: 12.5 },
+  { id: "wa_slate_note", name: "纸灰公式卡", sample: "B × L × D", fill: "#333d4a", fill2: "", stroke: "", sw: 0, boxFill: "#f4f6f9", boxStroke: "#cbd2dc", rx: 4, effect: "none", bold: true, fs: 12.5 },
+  { id: "wa_halo_dk", name: "白晕防压字", sample: "关键路径", fill: "#1c2026", fill2: "", stroke: "#ffffff", sw: 3.2, effect: "none", bold: true, fs: 17 },
+  { id: "wa_sub_plain", name: "无框英文副标", sample: "Methods", fill: "#5a6472", fill2: "", stroke: "", sw: 0, effect: "none", bold: false, fs: 13 },
+  { id: "wa_ochre_tag", name: "赭金约束标", sample: "边界约束", fill: "#8c6428", fill2: "", stroke: "", sw: 0, boxFill: "#f9f4e8", boxStroke: "#d8c398", rx: 5, effect: "none", bold: true, fs: 12.5 },
+  { id: "wa_paper_badge", name: "白底细框标", sample: "实验验证", fill: "#1f3c63", fill2: "", stroke: "", sw: 0, boxFill: "#ffffff", boxStroke: "#1f3c63", rx: 4, effect: "none", bold: true, fs: 12.5 },
 ];
 
 export function renderWordArtSwatchSvg(w, scope = "m") {
@@ -67,13 +64,15 @@ export function ensureEffectFilter(svgRoot, effectId, accentHex = "#1e3a5f") {
     f.setAttribute("x", "-24%"); f.setAttribute("y", "-24%");
     f.setAttribute("width", "148%"); f.setAttribute("height", "148%");
     if (effectId === "shadow_soft") {
-      f.innerHTML = `<feDropShadow dx="0" dy="3" stdDeviation="3.2" flood-color="#0f172a" flood-opacity="0.14"/>`;
+      f.innerHTML = `<feDropShadow dx="0" dy="2" stdDeviation="2.4" flood-color="#1c2026" flood-opacity="0.09"/>`;
     } else if (effectId === "shadow_deep") {
-      f.innerHTML = `<feDropShadow dx="2" dy="5" stdDeviation="4.5" flood-color="#0f172a" flood-opacity="0.24"/>`;
+      f.innerHTML = `<feDropShadow dx="1" dy="4" stdDeviation="3.6" flood-color="#1c2026" flood-opacity="0.16"/>`;
+    } else if (effectId === "halo_paper") {
+      f.innerHTML = `<feDropShadow dx="0" dy="0" stdDeviation="2.2" flood-color="#ffffff" flood-opacity="0.96"/>`;
     } else if (effectId === "glow_soft") {
-      f.innerHTML = `<feDropShadow dx="0" dy="0" stdDeviation="3.2" flood-color="#${cleanCol}" flood-opacity="0.38"/>`;
+      f.innerHTML = `<feDropShadow dx="0" dy="0" stdDeviation="2.8" flood-color="#${cleanCol}" flood-opacity="0.28"/>`;
     } else if (effectId === "soft_edge") {
-      f.innerHTML = `<feGaussianBlur stdDeviation="1.4"/>`;
+      f.innerHTML = `<feGaussianBlur stdDeviation="1.2"/>`;
     }
     defs.appendChild(f);
   }
@@ -190,15 +189,16 @@ export function renderEnhancedTextMarkup(it, svgRoot) {
 }
 
 export function buildCustomTextboxItem(bx, by, bw, bh) {
+  const sch = Boolean(APP.scholarlyMode);
   return {
     id: `add_txt_${Date.now().toString(36)}`,
-    isAdded: true, addType: "text", kind: "text", label: "自定义文本框",
+    isAdded: true, addType: "text", kind: "text", label: sch ? "无框书卷裸字" : "自定义文本框",
     x: bx, y: by, w: bw, h: bh,
-    text: "双击输入文字", fontFamily: "Noto Sans SC, Microsoft YaHei, sans-serif",
-    fontSize: 13, lineHeight: 1.38, letterSpacing: 0, bold: false, italic: false, underline: false, strike: false,
+    text: "双击输入文字", fontFamily: sch ? "STZhongsong, STSong, Noto Serif SC, Times New Roman, serif" : "Noto Sans SC, Microsoft YaHei, sans-serif",
+    fontSize: sch ? 12.5 : 13, lineHeight: 1.36, letterSpacing: 0, bold: false, italic: false, underline: false, strike: false,
     vertical: false, textAlign: "middle", valign: "middle",
-    colorHex: "#0f172a", whiteHalo: false, boxFill: "#ffffff", boxStroke: "#94a3b8",
-    borderWidth: 1.2, borderDash: "none", rx: 6, padX: 10, padY: 6, effect: "none", rotate: 0, zOffset: 20, locked: false,
+    colorHex: sch ? "#3a3636" : "#1c2026", whiteHalo: false, boxFill: sch ? "" : "#ffffff", boxStroke: sch ? "" : "#cbd2dc",
+    borderWidth: sch ? 0 : 1.1, borderDash: "none", rx: sch ? 0 : 5, padX: sch ? 4 : 10, padY: sch ? 3 : 6, effect: "none", rotate: 0, zOffset: 20, locked: false,
   };
 }
 

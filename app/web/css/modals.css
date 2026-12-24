@@ -712,6 +712,17 @@
     flex-wrap: wrap;
     gap: 6px;
   }
+  .chart-checks .chk-pill {
+    border: 1px solid var(--line-strong);
+    background: var(--panel);
+    color: var(--ink-2);
+  }
+  .chart-checks .chk-pill:has(input:checked) {
+    border-color: var(--sel-blue);
+    background: var(--sel-soft);
+    color: var(--sel-blue);
+    font-weight: 600;
+  }
   .chart-data-head {
     display: flex;
     align-items: center;
@@ -1082,7 +1093,10 @@
   .cs-sliders { display: flex; align-items: center; gap: 8px; }
   .cs-preview-chip { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--line-strong); flex-shrink: 0; }
   .cs-sl-col { flex: 1; display: flex; flex-direction: column; gap: 5px; }
-  .cs-hue-rng, .cs-alpha-rng { width: 100%; }
+  .cs-hue-rng, .cs-alpha-rng { width: 100%; height: 10px; border-radius: 99px; appearance: none; cursor: pointer; }
+  .cs-hue-rng { background: linear-gradient(90deg, #d94646 0%, #d9a036 17%, #4ba856 33%, #3b9ea8 50%, #3d63b8 67%, #9652a8 83%, #d94646 100%); }
+  .cs-alpha-rng { background: linear-gradient(90deg, var(--inset), var(--ink-2)); }
+  .cs-hue-rng::-webkit-slider-thumb, .cs-alpha-rng::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 99px; background: #ffffff; border: 2px solid var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); }
   .cs-alpha-row { display: flex; align-items: center; gap: 6px; font-size: 11px; }
   .cs-fields { display: grid; grid-template-columns: 1.7fr 1fr 1fr 1fr; gap: 6px; }
   .cs-field { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 10.5px; color: var(--ink-3); }
@@ -1095,7 +1109,7 @@
   .cs-tab-btn { flex: 1; height: 26px; border-radius: var(--r-xs); font-size: 11px; font-weight: 500; color: var(--ink-2); background: var(--inset); }
   .cs-tab.active,
   .cs-tab-btn.active { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
-  .cs-sw-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 5px; }
+  .cs-sw-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
   .cs-sw,
   .cs-sw-btn { width: 100%; aspect-ratio: 1; border-radius: 5px; border: 1px solid var(--line-strong); }
   .cs-sw.reset { background: linear-gradient(135deg, var(--chrome) 45%, var(--danger) 46%, var(--danger) 54%, var(--chrome) 55%); }

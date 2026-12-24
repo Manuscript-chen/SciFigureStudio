@@ -1281,10 +1281,11 @@
   .toast {
     position: fixed;
     left: 50%;
-    bottom: 72px;
-    transform: translateX(-50%) translateY(8px);
+    top: 56px;
+    bottom: auto;
+    transform: translateX(-50%) translateY(-6px);
     z-index: var(--z-toast);
-    padding: 7px 14px;
+    padding: 6px 14px;
     border-radius: 99px;
     background: var(--accent);
     color: var(--accent-fg);
@@ -1293,7 +1294,10 @@
     box-shadow: var(--sh-pop);
     opacity: 0;
     pointer-events: none;
-    max-width: min(460px, calc(100vw - 24px));
+    max-width: min(520px, calc(100vw - 24px));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     text-align: center;
     transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
   }

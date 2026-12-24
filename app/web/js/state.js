@@ -13,6 +13,7 @@ export const APP = {
   panX: 0,
   panY: 0,
   snapEnabled: true,
+  scholarlyMode: false,
   grayscale: false,
   visionMode: "normal",
   ribbonTab: "home",

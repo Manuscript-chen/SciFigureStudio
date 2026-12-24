@@ -121,11 +121,12 @@ def _draw_marginal_scatter(fig: Any, headers: List[str], rows: List[List[str]], 
     all_y = np.array([y for _, ys in groups.values() for y in ys], dtype=float)
     x_span = (all_x.max() - all_x.min()) or 1.0
     y_span = (all_y.max() - all_y.min()) or 1.0
-    xg = np.linspace(all_x.min() - x_span * 0.12, all_x.max() + x_span * 0.12, 160)
-    yg = np.linspace(all_y.min() - y_span * 0.12, all_y.max() + y_span * 0.12, 160)
+    xg = np.linspace(all_x.min() - x_span * 0.11, all_x.max() + x_span * 0.14, 160)
+    yg = np.linspace(all_y.min() - y_span * 0.11, all_y.max() + y_span * 0.34, 160)
 
     markers = ["o", "s", "^", "D"]
     stat_lines: List[Tuple[str, str]] = []
+    slopes: List[float] = []
     for idx, (gname, (xs_l, ys_l)) in enumerate(groups.items()):
         col = colors[idx % len(colors)]
         xs, ys = np.array(xs_l, dtype=float), np.array(ys_l, dtype=float)
@@ -141,6 +142,7 @@ def _draw_marginal_scatter(fig: Any, headers: List[str], rows: List[List[str]], 
 
         if len(xs) >= 3 and np.std(xs) > 1e-9:
             k, b = np.polyfit(xs, ys, 1)
+            slopes.append(float(k))
             xl = np.linspace(float(xs.min()), float(xs.max()), 60)
             yl = k * xl + b
             pred = k * xs + b
@@ -150,19 +152,23 @@ def _draw_marginal_scatter(fig: Any, headers: List[str], rows: List[List[str]], 
             se = rmse * np.sqrt(1.0 / len(xs) + (xl - xs.mean()) ** 2 / (np.sum((xs - xs.mean()) ** 2) + 1e-9))
             ax.fill_between(xl, yl - 1.96 * se, yl + 1.96 * se, color=col, alpha=0.14, lw=0, zorder=2)
             ax.plot(xl, yl, color=col, lw=1.6, zorder=5)
-            stat_lines.append((col, f"{gname}: y={k:.2f}x+{b:.2f}, R²={r2:.3f}"))
+            b_sign = "+" if b >= 0 else "-"
+            stat_lines.append((col, f"{gname}: y={k:.2f}x{b_sign}{abs(b):.2f}, R²={r2:.3f}"))
 
     ax.set_xlim(xg[0], xg[-1])
     ax.set_ylim(yg[0], yg[-1])
+    is_neg = bool(slopes) and float(np.mean(slopes)) < -1e-6
     if opts["showSig"] and stat_lines:
+        sx_pos, sha = (0.96, "right") if is_neg else (0.04, "left")
+        stat_fs = max(5.6, min(6.8, fs - 2.7))
         for si, (col, txt) in enumerate(stat_lines[:2]):
-            y_pos = 0.96 - si * 0.135
-            ax.text(0.03, y_pos, txt, transform=ax.transAxes, fontsize=max(5.8, fs - 2.6),
-                    color=col, fontweight="bold", va="top",
-                    bbox={"boxstyle": "round,pad=0.2", "facecolor": "#ffffff", "edgecolor": col, "alpha": 0.9, "lw": 0.7})
+            y_pos = 0.96 - si * 0.108
+            ax.text(sx_pos, y_pos, txt, transform=ax.transAxes, fontsize=stat_fs,
+                    color=col, fontweight="bold", ha=sha, va="top", zorder=7,
+                    bbox={"boxstyle": "round,pad=0.16", "facecolor": "#ffffff", "edgecolor": col, "alpha": 0.92, "lw": 0.65})
     if opts["showLegend"] and len(groups) > 1:
         ax.legend(frameon=True, facecolor="#ffffff", edgecolor="#e2e8f0", framealpha=0.92,
-                  fontsize=max(6.4, fs - 1.9), loc="lower right")
+                  fontsize=max(6.4, fs - 1.9), loc="lower left" if is_neg else "lower right")
     _clean_ax(ax, fs, clean_spines=False, grid_axis="both", show_grid=opts["showGrid"])
     ax.set_xlabel(opts["xlabel"] or headers[0], fontsize=fs - 0.5, fontweight="medium", color="#1e293b")
     ax.set_ylabel(opts["ylabel"] or headers[1], fontsize=fs - 0.5, fontweight="medium", color="#1e293b")
@@ -611,6 +617,7 @@ from chart_modeling_opt import OPT_CUSTOM_LAYOUT, OPT_DRAW_MAP
 from chart_modeling_sci import SCI_CUSTOM_LAYOUT, SCI_DRAW_MAP, SCI_SKIP_TIGHT
 from chart_modelviz_extra import EXTRA_DRAW_MAP
 from chart_polar_3d import POLAR_3D_DRAW_MAP
+from chart_specimens import SPECIMEN_CHART_TYPES, SPECIMEN_LAYOUT, SPECIMEN_SKIP_TIGHT, render_specimen_into_figure
 
 ADVANCED_DRAW_MAP = {
     "marginal_scatter": _draw_marginal_scatter,
@@ -625,21 +632,27 @@ ADVANCED_DRAW_MAP = {
     **SCI_DRAW_MAP,
 }
 
-ADVANCED_CHART_TYPES = set(ADVANCED_DRAW_MAP.keys())
+ADVANCED_CHART_TYPES = set(ADVANCED_DRAW_MAP.keys()) | SPECIMEN_CHART_TYPES
 
 _CUSTOM_SUBPLOT_BOXES: Dict[str, Tuple[float, float, float, float]] = {
     "marginal_scatter": (0.15, 0.96, 0.14, 0.90),
     "pcoa_ellipse": (0.15, 0.96, 0.14, 0.90),
+    "circular_bar": (0.04, 0.96, 0.02, 0.865),
     "cluster_heatmap": (0.05, 0.86, 0.18, 0.90),
     "pair_matrix": (0.13, 0.97, 0.12, 0.91),
     **OPT_CUSTOM_LAYOUT,
     **SCI_CUSTOM_LAYOUT,
+    **SPECIMEN_LAYOUT,
 }
-_SKIP_TIGHT_TYPES = {"chord_network", "surface_3d", "split_tri_heatmap", "waterfall_3d"} | SCI_SKIP_TIGHT
+_SKIP_TIGHT_TYPES = {"chord_network", "surface_3d", "split_tri_heatmap", "waterfall_3d"} | SCI_SKIP_TIGHT | SPECIMEN_SKIP_TIGHT
 
 
-def apply_advanced_layout(fig: Any, chart_type: str, title: str) -> None:
+def apply_advanced_layout(fig: Any, chart_type: str, title: str, borderless: bool = False) -> None:
     """Apply collision-free subplot margins or tight_layout tailored to each advanced chart type."""
+    if borderless:
+        if chart_type not in _SKIP_TIGHT_TYPES:
+            fig.subplots_adjust(left=0.06, right=0.98, bottom=0.08, top=0.96)
+        return
     if chart_type in _CUSTOM_SUBPLOT_BOXES:
         left, right, bottom, top = _CUSTOM_SUBPLOT_BOXES[chart_type]
         fig.subplots_adjust(left=left, right=right, bottom=bottom, top=top if title else min(0.97, top + 0.06))
@@ -656,4 +669,8 @@ def render_advanced_into_figure(
     cmap: str,
     opts: Dict[str, Any],
 ) -> None:
-    ADVANCED_DRAW_MAP[chart_type](fig, headers, rows, colors, cmap, opts)
+    eff_opts = {**opts, "title": ""} if opts.get("borderless") else opts
+    if chart_type in SPECIMEN_CHART_TYPES:
+        render_specimen_into_figure(fig, chart_type, headers, rows, colors, cmap, eff_opts)
+        return
+    ADVANCED_DRAW_MAP[chart_type](fig, headers, rows, colors, cmap, eff_opts)

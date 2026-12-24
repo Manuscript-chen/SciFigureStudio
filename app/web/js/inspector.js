@@ -5,6 +5,7 @@ import { openChartModal } from "/js/chart-modal.js";
 import { extractDocumentColors, openColorStudio, renderColorChipHtml, replaceDocumentColor } from "/js/color-studio.js";
 import { renderSameTypeSwapTab } from "/js/inspector-swap.js";
 import { openMathModal } from "/js/math-modal.js";
+import { applyScholarlyTypographyMode, convertConnectorToCorridor, cropRealPixelRoiCallout, sendConnectorsToUnderlay, togglePhotoCutout } from "/js/specimen-tools.js";
 import { APP, bindImeGuard, commitChange, escAttr, findGroupOf, findItem, getBc, getCurFig, getScene, isLocked, pushHistory, showToast } from "/js/state.js";
 import { EFFECT_PRESETS } from "/js/textbox-wordart.js";
 import { mountCustomDropdown } from "/js/ui-dropdown.js";
@@ -72,6 +73,13 @@ function renderPropsTab(body, fig) {
         <div class="pal-list">${GLOBAL_PALETTES.map((p) => `<button type="button" class="pal-row ${sc.paletteId === p.id ? "active" : ""}" data-pal="${p.id}"><span class="pal-strip">${p.dots.map((d) => `<i style="background:${d}"></i>`).join("")}</span><span class="pal-row-name">${p.name}</span><span class="pal-row-dot" aria-hidden="true"></span></button>`).join("")}</div>
       </div>
       <div class="sec">
+        <div class="sec-hd"><span>国自然 / 顶刊精排模式</span></div>
+        <div class="row">
+          <button type="button" class="btn-sm ${APP.scholarlyMode ? "active" : ""}" id="btnScholarlyMode" style="flex:1;">全图书卷宋体</button>
+          <button type="button" class="btn-sm" id="btnUnderlayWires" style="flex:1;">连线置底层网</button>
+        </div>
+      </div>
+      <div class="sec">
         <div class="sec-hd"><span>本图已用色</span><span class="sec-sub">点击批量替换 · ${docCols.length} 色</span></div>
         <div class="doc-color-grid">${docCols.length
           ? docCols.map((d) => `<button type="button" class="doc-sw" data-docrep="${d.hex}" data-color-trigger="1" aria-label="批量替换 ${d.hex}"><span class="doc-sw-dot" style="background:${d.hex}"></span><span>${d.hex.slice(1)}</span></button>`).join("")
@@ -87,6 +95,8 @@ function renderPropsTab(body, fig) {
       pushHistory(); sc.canvasBgId = el.dataset.cbg; sc.canvasBgHex = ""; sc.canvasTransparent = false; commitChange();
     });
     body.querySelectorAll("[data-pal]").forEach((el) => el.onclick = () => { pushHistory(); sc.paletteId = el.dataset.pal; commitChange(); });
+    document.getElementById("btnScholarlyMode").onclick = () => applyScholarlyTypographyMode(fig);
+    document.getElementById("btnUnderlayWires").onclick = () => sendConnectorsToUnderlay(fig, false);
     body.querySelectorAll("[data-docrep]").forEach((btn) => btn.onclick = (e) => {
       const fromHex = btn.dataset.docrep;
       openColorStudio(e.currentTarget, {
@@ -229,6 +239,31 @@ function renderPropsTab(body, fig) {
     document.getElementById("btnChartBg").onclick = () => { pushHistory(); it.whiteBg = it.whiteBg === false; commitChange(); };
     document.getElementById("btnChartBd").onclick = () => { pushHistory(); it.cardBorder = it.cardBorder === false; commitChange(); };
     body.querySelectorAll("[data-eff]").forEach((b) => b.onclick = () => { pushHistory(); it.effect = b.dataset.eff; commitChange(); });
+    document.getElementById("btnDup").onclick = () => duplicateSelected(true);
+    document.getElementById("btnDel").onclick = deleteSelected;
+    return;
+  }
+
+  // --- C0C: REAL PHOTO / CUTOUT SPECIMEN ---
+  if (it.addType === "image") {
+    body.innerHTML = hdr + `
+      <div class="sec">
+        <div class="sec-hd"><span>实景照片与抠底工艺</span>${it.photoLic ? `<span class="sec-sub">${escAttr(it.photoLic)}</span>` : ""}</div>
+        <div class="row">
+          <button type="button" class="btn-sm ${it.cutoutActive ? "active" : ""}" id="btnImgCutout" style="flex:1;">${it.cutoutActive ? "恢复原底" : "羽化去白底"}</button>
+          <button type="button" class="btn-sm ${it.groundedShadow ? "active" : ""}" id="btnImgGroundSh" style="flex:1;">贴地接触影</button>
+        </div>
+        <button type="button" class="btn-sm ai btn-full" id="btnImgRoiZoom">生成真像素 ROI 局部放大镜</button>
+        <div class="slider-row"><label>圆角</label><input type="range" id="slImgRx" min="0" max="24" value="${Math.round(it.rx ?? 6)}"/><span class="val">${Math.round(it.rx ?? 6)}px</span></div>
+      </div>
+      <div class="sec"><div class="sec-hd"><span>层级与操作</span></div>${renderZRow()}
+        <div class="row"><button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button><button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button></div>
+      </div>`;
+    bindCommonHeader(); bindZRow(body);
+    document.getElementById("btnImgCutout").onclick = () => togglePhotoCutout(it);
+    document.getElementById("btnImgGroundSh").onclick = () => { pushHistory(); it.groundedShadow = !it.groundedShadow; commitChange(); };
+    document.getElementById("btnImgRoiZoom").onclick = () => cropRealPixelRoiCallout(it);
+    document.getElementById("slImgRx").oninput = (e) => { it.rx = Number(e.target.value); const v = e.target.parentElement?.querySelector(".val"); if (v) v.textContent = `${it.rx}px`; commitChange(true); };
     document.getElementById("btnDup").onclick = () => duplicateSelected(true);
     document.getElementById("btnDel").onclick = deleteSelected;
     return;
@@ -403,6 +438,14 @@ function renderPropsTab(body, fig) {
           <div id="selEndMWrap"></div>
         </div>
       </div>
+      <div class="sec">
+        <div class="sec-hd"><span>绕行走廊与底层线网</span></div>
+        <div class="row">
+          <button type="button" class="btn-sm" id="btnAddWp" style="flex:1;">+ 添加拐点绕行</button>
+          <button type="button" class="btn-sm" id="btnConnUnder" style="flex:1;">置入底层网</button>
+        </div>
+        ${Array.isArray(it.waypoints) && it.waypoints.length ? `<button type="button" class="btn-sm btn-full" id="btnResetWp">清除拐点恢复常规线</button>` : ""}
+      </div>
       <div class="sec"><div class="sec-hd"><span>层级与操作</span></div>${renderZRow()}
         <div class="row"><button type="button" class="btn-sm" id="btnDup" style="flex:1;">克隆</button><button type="button" class="btn-sm danger" id="btnDel" style="flex:1;">删除</button></div>
       </div>`;
@@ -427,6 +470,9 @@ function renderPropsTab(body, fig) {
       value: it.endMarker || "arrow",
       onChange: (val) => { pushHistory(); it.endMarker = val; commitChange(); },
     }));
+    document.getElementById("btnAddWp").onclick = () => convertConnectorToCorridor(it);
+    document.getElementById("btnConnUnder").onclick = () => sendConnectorsToUnderlay(fig, true);
+    document.getElementById("btnResetWp")?.addEventListener("click", () => { pushHistory(); delete it.waypoints; commitChange(); });
     document.getElementById("btnDup").onclick = () => duplicateSelected(true);
     document.getElementById("btnDel").onclick = deleteSelected;
     return;

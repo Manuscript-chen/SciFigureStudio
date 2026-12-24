@@ -14,32 +14,32 @@ export const SWATCH_COLLECTIONS = [
     id: "journal",
     name: "顶刊色",
     colors: [
-      "#3C5488", "#00A087", "#E64B35", "#4DBBD5", "#F39B7F", "#8491B4",
-      "#0072B2", "#009E73", "#E69F00", "#D55E00", "#56B4E9", "#CC79A7",
-      "#1D4ED8", "#0F766E", "#3B4992", "#008B45", "#BB0021", "#31688E",
+      "#1F3C63", "#2D7268", "#3C5E54", "#B85D3B", "#A87C3E", "#5A5668",
+      "#4A6F94", "#558E85", "#688C7E", "#CC7E60", "#C49C5E", "#7E7A8D",
+      "#E8EFF6", "#E8F3F1", "#EDF3F0", "#F9EEE9", "#F9F3E7", "#F1F0F4",
     ],
   },
   {
     id: "morandi",
     name: "莫兰迪",
     colors: [
-      "#5B7493", "#7E99B4", "#B5C7D9", "#E8EFF6", "#5E8B7E", "#88B2A5",
-      "#C7DDD5", "#EEF6F3", "#C98474", "#DEABA0", "#F2D7D0", "#FAF0ED",
-      "#C9A66B", "#DEC69B", "#EFE3CC", "#F9F5EB", "#6D727E", "#A4AAB5",
+      "#4E657E", "#5A7D74", "#8D6A5E", "#A6895B", "#6D737E", "#7E6C7A",
+      "#7E94AB", "#84A39B", "#B59387", "#C7AF87", "#979DA8", "#A393A0",
+      "#EBF0F5", "#ECF3F1", "#F5EEEC", "#F7F2E8", "#F1F3F6", "#F4F0F3",
     ],
   },
   {
     id: "wps",
-    name: "标准色",
+    name: "墨纸灰",
     colors: [
-      "#0F172A", "#334155", "#64748B", "#94A3B8", "#CBD5E1", "#FFFFFF",
-      "#1D4ED8", "#2563EB", "#0284C7", "#0EA5E9", "#0F766E", "#16A34A",
-      "#D97706", "#EA580C", "#DC2626", "#E11D48", "#4338CA", "#0891B2",
+      "#14171A", "#2C333D", "#47515E", "#6B7686", "#9AA3B0", "#CBD2DC",
+      "#DFE4EC", "#ECEFF4", "#F4F6F9", "#FAF8F4", "#F4F1EA", "#FFFFFF",
+      "#1E3A5F", "#2D6A64", "#3E564D", "#9E5338", "#8F6A34", "#534F5E",
     ],
   },
 ];
 
-let _recentColors = ["#1D4ED8", "#0F766E", "#E64B35", "#E69F00", "#3C5488", "#0F172A"];
+let _recentColors = ["#1F3C63", "#2D7268", "#B85D3B", "#A87C3E", "#4A6F94", "#1C2026"];
 let _activeSwatchTab = "journal";
 let _state = { h: 221, s: 0.85, v: 0.85, a: 1, allowAlpha: false, allowNone: false };
 let _onApply = null;
@@ -274,8 +274,10 @@ function _drawSvCanvas() {
   const cy = Math.max(0, Math.min(h, (1 - _state.v) * h));
   const dot = document.getElementById("csSvDot");
   if (dot) {
-    dot.style.left = `${(cx / w) * 100}%`;
-    dot.style.top = `${(cy / h) * 100}%`;
+    const px = Math.max(6, Math.min(w - 6, cx));
+    const py = Math.max(6, Math.min(h - 6, cy));
+    dot.style.left = `${(px / w) * 100}%`;
+    dot.style.top = `${(py / h) * 100}%`;
   }
 }
 
@@ -326,8 +328,9 @@ function _renderSwatches() {
   }
 
   const noneTile = _state.allowNone ? `<button type="button" class="cs-sw reset" data-cshex="" aria-label="无颜色"></button>` : "";
-  grid.innerHTML = noneTile + (list.length
-    ? list.map((hex) => `<button type="button" class="cs-sw" style="background:${hex}" data-cshex="${hex}" aria-label="${hex}"></button>`).join("")
+  const shown = _state.allowNone && list.length >= 18 ? list.slice(0, 17) : list;
+  grid.innerHTML = noneTile + (shown.length
+    ? shown.map((hex) => `<button type="button" class="cs-sw" style="background:${hex}" data-cshex="${hex}" aria-label="${hex}"></button>`).join("")
     : `<span class="sec-sub">当前图稿暂无提取色</span>`);
 
   if (rec) {

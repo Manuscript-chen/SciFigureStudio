@@ -53,27 +53,40 @@ def _finish_ax(
         ax.set_ylabel(opts["ylabel"] or yl, fontsize=fs - 0.5, color="#1e293b")
     if opts["showLegend"] and (leg_loc or top_leg):
         if top_leg:
-            ax.legend(frameon=False, ncol=leg_ncol, loc="lower center", bbox_to_anchor=(0.5, 1.01), fontsize=max(6.3, fs - 1.9), columnspacing=0.9)
+            ax.legend(
+                frameon=False, ncol=leg_ncol, loc="lower center",
+                bbox_to_anchor=(0.5, 1.02), borderaxespad=0.2,
+                fontsize=max(6.3, fs - 1.9), columnspacing=0.95,
+            )
         else:
             ax.legend(frameon=False, ncol=leg_ncol, loc=leg_loc, fontsize=max(6.4, fs - 1.8))
     if opts["title"]:
-        ax.set_title(opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827", pad=20 if (top_leg and opts["showLegend"]) else 8)
+        ax.set_title(
+            opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827",
+            pad=25 if (top_leg and opts["showLegend"]) else 8,
+        )
 
 
 def _nudge_positions(vals: List[float], min_gap: float) -> List[float]:
-    if len(vals) <= 1:
+    """Exact L2-optimal Pool-Adjacent-Violators separation ensuring pos[k] - pos[k-1] >= min_gap."""
+    n = len(vals)
+    if n <= 1:
         return list(vals)
-    order = sorted(range(len(vals)), key=lambda i: vals[i])
-    pos = [vals[i] for i in order]
-    for _ in range(18):
-        moved = False
-        for k in range(1, len(pos)):
-            if pos[k] - pos[k - 1] < min_gap:
-                mid = 0.5 * (pos[k] + pos[k - 1])
-                pos[k - 1], pos[k], moved = mid - 0.5 * min_gap, mid + 0.5 * min_gap, True
-        if not moved:
-            break
-    out = [0.0] * len(vals)
+    order = sorted(range(n), key=lambda i: vals[i])
+    shifted = [vals[order[k]] - k * min_gap for k in range(n)]
+    blocks: List[List[float]] = []
+    for u in shifted:
+        blocks.append([u, 1.0])
+        while len(blocks) >= 2 and (blocks[-2][0] / blocks[-2][1]) > (blocks[-1][0] / blocks[-1][1]):
+            b_last = blocks.pop()
+            blocks[-1][0] += b_last[0]
+            blocks[-1][1] += b_last[1]
+    pos: List[float] = []
+    for b_sum, b_cnt in blocks:
+        mean_u = b_sum / b_cnt
+        for _ in range(int(b_cnt)):
+            pos.append(mean_u + len(pos) * min_gap)
+    out = [0.0] * n
     for idx, yv in zip(order, pos):
         out[idx] = yv
     return out
@@ -190,6 +203,7 @@ def _draw_tornado_sens(fig: Any, headers: List[str], rows: List[List[str]], colo
     ax.set_yticks(ys)
     ax.set_yticklabels([it[0] for it in items], fontsize=max(6.8, fs - 1.2))
     ax.set_xlim(base_val - m_abs * 1.36, base_val + m_abs * 1.36)
+    ax.set_ylim(-0.62, max(0.62, len(items) - 0.35))
     _finish_ax(ax, opts, "目标值敏感性变动", "", "x", top_leg=True, leg_ncol=2)
 
 
@@ -200,19 +214,25 @@ def _draw_slope_chart(fig: Any, headers: List[str], rows: List[List[str]], color
     v1 = [_to_f(r[2]) for r in rows if len(r) >= 3]
     vmin, vmax = min(v0 + v1), max(v0 + v1)
     vsp = (vmax - vmin) or 1.0
-    l_pos, r_pos = _nudge_positions(v0, vsp * 0.115), _nudge_positions(v1, vsp * 0.115)
-    top_hdr = max(max(l_pos), max(r_pos), vmax) + vsp * 0.13
+    min_gap = max(vsp * 0.145, 7.5 if vsp >= 35.0 else vsp * 0.16) if len(lbls) <= 7 else max(vsp * 0.115, vsp / max(len(lbls), 1))
+    l_pos, r_pos = _nudge_positions(v0, min_gap), _nudge_positions(v1, min_gap)
+    y_lo_all = min(min(l_pos), min(r_pos), vmin)
+    y_hi_all = max(max(l_pos), max(r_pos), vmax)
+    ysp_eff = (y_hi_all - y_lo_all) or vsp
+    top_hdr = y_hi_all + ysp_eff * 0.13
     for xv, hdr in ((0.0, headers[1]), (1.0, headers[2])):
-        ax.axvline(xv, color="#cbd5e1", lw=1.1, zorder=1)
+        ax.plot([xv, xv], [y_lo_all - ysp_eff * 0.04, y_hi_all + ysp_eff * 0.03], color="#cbd5e1", lw=1.1, zorder=1)
         ax.text(xv, top_hdr, hdr, ha="center", va="bottom", fontsize=max(7.2, fs - 0.8), fontweight="bold", color="#1e293b")
     for i, (name, y0, y1) in enumerate(zip(lbls, v0, v1)):
         col = colors[1 % len(colors)] if y1 >= y0 else colors[2 % len(colors)]
         ax.plot([0.0, 1.0], [y0, y1], color=col, lw=2.0, alpha=0.88, zorder=3)
         ax.scatter([0.0, 1.0], [y0, y1], s=42, color=col, edgecolors="#ffffff", lw=0.9, zorder=5)
-        ax.text(-0.06, l_pos[i], f"{name}  {y0:g}", ha="right", va="center", fontsize=max(6.4, fs - 1.8), color="#334155")
-        ax.text(1.06, r_pos[i], f"{y1:g} ({y1 - y0:+g})", ha="left", va="center", fontsize=max(6.4, fs - 1.8), fontweight="bold", color=col)
-    ax.set_xlim(-0.62, 1.66)
-    ax.set_ylim(min(min(l_pos), min(r_pos), vmin) - vsp * 0.14, top_hdr + vsp * 0.16)
+        ax.plot([0.0, -0.045, -0.14], [y0, y0, l_pos[i]], color=col, lw=0.75, alpha=0.58, zorder=2)
+        ax.plot([1.0, 1.045, 1.14], [y1, y1, r_pos[i]], color=col, lw=0.75, alpha=0.58, zorder=2)
+        ax.text(-0.165, l_pos[i], f"{name}  {y0:g}", ha="right", va="center", fontsize=max(6.2, fs - 2.0), color="#334155", zorder=6)
+        ax.text(1.165, r_pos[i], f"{y1:g} ({y1 - y0:+g})", ha="left", va="center", fontsize=max(6.2, fs - 2.0), fontweight="bold", color=col, zorder=6)
+    ax.set_xlim(-0.82, 1.88)
+    ax.set_ylim(y_lo_all - ysp_eff * 0.10, top_hdr + ysp_eff * 0.13)
     ax.axis("off")
     if opts["title"]:
         ax.set_title(opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827", pad=8)

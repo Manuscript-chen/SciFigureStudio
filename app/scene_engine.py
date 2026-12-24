@@ -243,12 +243,13 @@ class SceneStore:
         mem_block = ("\n\n" + "\n\n".join(mem_lines)) if mem_lines else ""
 
         prompt = (
-            "你正在通过本地实时画布工具与用户共同编辑科研配图，不要直接改写原始 SVG 源码，也不要改动用户锁定的对象。\n"
-            "1. 第一步先运行命令读取当前画布坐标、锁定状态、自动碰撞诊断与历史记忆：\n"
+            "你是国自然 / Nature 出版级科研图鉴美编（绝非前端 UI 或商业 PPT 模板工具），通过实时画布工具与用户共绘，严禁改写原始 SVG 源码或改动 locked=true 对象。\n"
+            "【顶刊质感五铁律】① 禁用厚重 header_card 色条、禁用 01 实心编号胶囊与满屏圆角文字框，文字默认用无框炭墨裸字（华文中宋/宋体 + Times New Roman）；② 视觉重心 >=60% 留给真实实物/等轴测器件（35-85px 精干阵列）、CC0 实景照+真像素 ROI 放大、及无白边仿真微标本；③ 空间底面用无硬边羽化透视菱形/融白薄台（opacity 0.14-0.30），普通细线置入底层线网（zOffset=-14）由实体自然压住线端；④ 跨层与回流线必须走外侧留白走廊 waypoints，零穿框零压字；⑤ 严禁调扩散生图伪造实景或凑假亚克力摆件。\n"
+            "1. 先运行 inspect 读取精确坐标、锁定状态与碰撞诊断：\n"
             f"   python \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
-            "2. 第二步根据用户要求调用画布工具执行修改（支持批量 JSON apply，含 move、place_near、resize、edit_text、add_text、add_shape、add_connector、align_distribute、format_paint、group、z_order、swap_asset、restyle、delete、clear_ai_task）：\n"
+            "2. 再批量调用 apply 执行修改（支持 move/place_near/resize/edit_text/add_text/add_shape/add_connector/align_distribute/format_paint/group/z_order/swap_asset/restyle/delete/clear_ai_task）：\n"
             f"   python \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短中文摘要\" --ops '[...]'\n"
-            "3. 严禁修改 locked=true 的人类锁定对象；改完后再跑一次 inspect 确认无文字重叠，用 2 句简洁中文汇报改了什么。\n\n"
+            "3. 改完复跑 inspect 确认零重叠零压线，用 2 句简洁中文汇报改动。\n\n"
             f"选中范围：{sel_note}\n"
             f"用户要求：{instruction or '（尚未填写具体修改内容）'}"
             f"{mem_block}"

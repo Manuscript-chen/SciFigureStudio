@@ -171,7 +171,12 @@ def _draw_circular_bar(fig: Any, headers: List[str], rows: List[List[str]], colo
 
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)
-    r_inner, bar_h, r_step = 5.2, 1.18, 1.82
+    r_inner = 4.6 if n <= 6 else 4.0
+    r_step = 2.65 if n <= 6 else max(1.95, 15.5 / max(n, 1))
+    bar_h = r_step * 0.62
+    lbl_fs = max(5.6, min(6.4, fs - 2.7))
+    val_fs = max(5.2, min(5.8, fs - 3.2))
+    x_off = 0.85
 
     for i in range(n):
         r = r_inner + i * r_step
@@ -179,21 +184,32 @@ def _draw_circular_bar(fig: Any, headers: List[str], rows: List[List[str]], colo
         col = colors[(n - 1 - i) % len(colors)]
         ax.barh(r, max_ang, left=0, height=bar_h, color="#f1f5f9", edgecolor="none", zorder=1)
         ax.barh(r, ang, left=0, height=bar_h, color=col, edgecolor="#ffffff", linewidth=0.9, alpha=0.94, zorder=3)
-        ax.text(-0.09, r, labels[i], ha="right", va="center", fontsize=max(6.2, fs - 2.0), fontweight="bold", color="#1e293b", zorder=5)
-        ax.text(max(0.18, ang - 0.14), r, f"{vals[i]:g}", ha="right", va="center", fontsize=max(5.8, fs - 2.4), fontweight="bold", color="#ffffff", zorder=5)
+        th_lbl = -math.atan2(x_off, r)
+        r_lbl = math.hypot(x_off, r)
+        ax.text(th_lbl, r_lbl, labels[i], ha="right", va="center", fontsize=lbl_fs, fontweight="bold", color="#1e293b", zorder=5)
+        val_txt = f"{vals[i]:g}"
+        arc_inset = (1.65 + 0.55 * max(0, len(val_txt) - 2)) / r
+        th_val = max(0.24, ang - arc_inset)
+        rot = (-math.degrees(th_val) + 180.0) % 360.0 - 180.0
+        if rot > 90.0:
+            rot -= 180.0
+        elif rot < -90.0:
+            rot += 180.0
+        ax.text(th_val, r, val_txt, ha="center", va="center", rotation=rot, rotation_mode="anchor",
+                fontsize=val_fs, fontweight="bold", color="#ffffff", zorder=5)
 
-    r_outer = r_inner + n * r_step + 0.65
+    r_outer = r_inner + max(0, n - 1) * r_step + bar_h * 0.5 + 0.95
     th_arc = np.linspace(0, max_ang, 120)
     ax.plot(th_arc, np.full_like(th_arc, r_outer), color="#94a3b8", lw=0.85, zorder=2)
     for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
         t_ang = frac * max_ang
-        ax.plot([t_ang, t_ang], [r_outer - 0.26, r_outer + 0.22], color="#64748b", lw=0.75)
-        ax.text(t_ang, r_outer + 1.45, f"{vmax * frac:.0f}", ha="center", va="center", fontsize=max(6.2, fs - 2.1), color="#64748b")
+        ax.plot([t_ang, t_ang], [r_outer - 0.30, r_outer + 0.28], color="#64748b", lw=0.75)
+        ax.text(t_ang, r_outer + 1.45, f"{vmax * frac:.0f}", ha="center", va="center", fontsize=max(5.8, fs - 2.5), color="#64748b")
 
-    ax.set_ylim(0, r_outer + 2.6)
+    ax.set_ylim(0, r_outer + 2.35)
     ax.axis("off")
     if opts["title"]:
-        ax.set_title(opts["title"], fontsize=fs + 1.1, fontweight="bold", color="#111827", pad=8)
+        fig.suptitle(opts["title"], fontsize=fs + 1.0, fontweight="bold", color="#111827", y=0.97)
 
 
 def _draw_ternary(fig: Any, headers: List[str], rows: List[List[str]], colors: List[str], cmap: str, opts: Dict[str, Any]) -> None:

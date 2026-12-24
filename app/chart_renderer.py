@@ -24,14 +24,14 @@ LOGGER = logging.getLogger("scifigure.chart")
 _CHART_LOCK = threading.Lock()
 
 PALETTES: Dict[str, List[str]] = {
-    "npg": ["#2B4C7E", "#0F8B8D", "#D95D39", "#5C9EAD", "#E8AA42", "#6C7A89"],
-    "modelviz": ["#6A8D92", "#C9A66B", "#B77B72", "#8C9D82", "#7E7A9E", "#5A6B7C"],
-    "earth_teal": ["#264653", "#2A9D8F", "#E9C46A", "#F4A261", "#E76F51", "#6D597A"],
-    "warm_rose": ["#D87A80", "#E8A86E", "#6BB8A1", "#6F9FD1", "#9B7EB8", "#8D99AE"],
-    "okabe_ito": ["#0072B2", "#009E73", "#D55E00", "#E69F00", "#56B4E9", "#CC79A7"],
-    "ieee": ["#1E3A5F", "#0F766E", "#C85A32", "#475569", "#2563EB", "#D97706"],
-    "science": ["#3B4992", "#008B45", "#D62828", "#6C3483", "#008280", "#E07A5F"],
-    "viridis": ["#2A788E", "#22A884", "#440154", "#7AD151", "#414487", "#E6B800"],
+    "npg": ["#264873", "#2D7268", "#C05A3A", "#5A829E", "#C4923E", "#6B7686"],
+    "modelviz": ["#5B7E84", "#B8955A", "#A86C62", "#748C6F", "#6F6C8A", "#566678"],
+    "earth_teal": ["#2A4A58", "#357E75", "#C7A256", "#C97D4F", "#B55842", "#6A5D74"],
+    "warm_rose": ["#B8686E", "#CA915B", "#568E7E", "#5A82AD", "#7F6D94", "#7C8694"],
+    "okabe_ito": ["#1D6396", "#238064", "#BD5924", "#C98D26", "#5895BE", "#A16686"],
+    "ieee": ["#1F3C63", "#2D7268", "#B85D3B", "#526070", "#4A6F94", "#B88438"],
+    "science": ["#33486B", "#3B6E5C", "#A8443A", "#685874", "#47787C", "#B87A4E"],
+    "viridis": ["#2B697C", "#3A8870", "#4C4E74", "#79A258", "#50648C", "#B89A42"],
 }
 
 CMAPS: Dict[str, str] = {
@@ -737,6 +737,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
         "showLegend": show_legend,
         "showSig": show_sig,
         "variant": str(spec.get("variant") or "classic").strip().lower(),
+        "borderless": bool(spec.get("borderless", False)),
     }
 
     try:
@@ -767,7 +768,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
                         "cleanSpines": clean_spines, "showGrid": show_grid, "transparent": transparent,
                     }
                     render_advanced_into_figure(fig, chart_type, headers, rows, colors, cmap_name, adv_opts)
-                    apply_advanced_layout(fig, chart_type, title)
+                    apply_advanced_layout(fig, chart_type, title, borderless=opts["borderless"])
                 else:
                     ax = fig.add_subplot(111, projection="polar") if chart_type == "radar" else fig.add_subplot(111)
                     ax.patch.set_alpha(0.0 if transparent else 1.0)
@@ -784,20 +785,21 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
                         _draw_heatmap(fig, ax, headers, rows, cmap_name, opts)
                     else:
                         draw_map[chart_type](ax, headers, rows, colors, opts)
+                    eff_title = "" if opts["borderless"] else title
                     if chart_type in ("radar", "pie", "funnel"):
-                        if title:
-                            ax.set_title(title, fontsize=font_size + 1.2, fontweight="bold", color="#111827", pad=12 if chart_type == "radar" else 8)
+                        if eff_title:
+                            ax.set_title(eff_title, fontsize=font_size + 1.2, fontweight="bold", color="#111827", pad=12 if chart_type == "radar" else 8)
                     else:
                         g_axis = "both" if chart_type in ("scatter", "bubble", "roc") else ("x" if chart_type == "hbar" else "y")
                         _style_axes(
-                            ax, title if chart_type != "bubble" else "", xlabel, ylabel,
+                            ax, eff_title if chart_type != "bubble" else "", "" if opts["borderless"] else xlabel, "" if opts["borderless"] else ylabel,
                             clean_spines=(clean_spines and chart_type != "heatmap"),
                             show_grid=(show_grid and chart_type != "heatmap"),
                             font_size=font_size, grid_axis=g_axis,
                         )
-                        if chart_type == "bubble" and title:
-                            ax.set_title(title, fontsize=font_size + 1.4, fontweight="bold", color="#111827", pad=22)
-                    fig.tight_layout(pad=0.65)
+                        if chart_type == "bubble" and eff_title:
+                            ax.set_title(eff_title, fontsize=font_size + 1.4, fontweight="bold", color="#111827", pad=22)
+                    fig.subplots_adjust(left=0.06, right=0.98, bottom=0.08, top=0.96) if opts["borderless"] else fig.tight_layout(pad=0.65)
                 buf = io.BytesIO()
                 fig.savefig(buf, format="svg", transparent=transparent)
                 raw = buf.getvalue().decode("utf-8")
@@ -821,7 +823,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
             if len(parts) == 4:
                 rw, rh = round(parts[2], 1), round(parts[3], 1)
 
-        sig_hash = hashlib.sha1(f"{chart_type}|{palette_id}|{title}|{spec.get('csvData','')}|{width_px}|{height_px}".encode("utf-8")).hexdigest()[:8]
+        sig_hash = hashlib.sha1(f"{chart_type}|{palette_id}|{title}|{spec.get('csvData','')}|{width_px}|{height_px}|{opts['borderless']}".encode("utf-8")).hexdigest()[:8]
         svg = _namespace_svg_ids(svg, f"ch{sig_hash}")
         svg = re.sub(r'xlink:href="(#[^"]+)"', r'xlink:href="\1" href="\1"', svg)
         svg = re.sub(r'\s+(?:width|height)="[^"]+"', "", svg, count=2)

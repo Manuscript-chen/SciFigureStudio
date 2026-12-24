@@ -1,7 +1,7 @@
 /* Direction A Studio Chrome: Top Doc Tabs, Collapsible Slides & Layers Rail, Light/Dark Theme & 4-Tab Settings */
 
 import { renderLayersTab } from "/js/inspector-layers.js";
-import { APP, commitChange, escAttr, getCurFig, getScene } from "/js/state.js";
+import { APP, commitChange, escAttr, getCurFig, getScene, hexRgba } from "/js/state.js";
 import { serializeCleanSvg } from "/js/svg-render.js";
 
 const _thumbCache = new Map();
@@ -17,16 +17,47 @@ export function registerWpsChromeCallbacks(cbs) {
   if (cbs.onCreateBlankFig) _onCreateBlankFig = cbs.onCreateBlankFig;
 }
 
+function _renderAddedItemThumb(it) {
+  if (it.addType === "raw_svg") return it.svgMarkup || "";
+  if (it.addType === "shape") {
+    const x = Number(it.x) || 0, y = Number(it.y) || 0, w = Number(it.w ?? it.width ?? 60), h = Number(it.h ?? it.height ?? 36);
+    const f = it.fillMode === "none" ? "none" : hexRgba(it.fillHex || "#24496e", it.fillOpacity ?? 0.14);
+    const s = it.strokeMode === "none" ? "none" : (it.strokeHex || "#64748b");
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${it.rx ?? 5}" fill="${f}" stroke="${s}" stroke-width="${it.strokeWidth ?? 1.2}"/>`;
+  }
+  if (it.addType === "connector") {
+    const col = it.colorHex || "#475569";
+    if (Array.isArray(it.waypoints) && it.waypoints.length >= 2) {
+      const d = it.waypoints.map((p, i) => `${i === 0 ? "M" : "L"}${p[0]},${p[1]}`).join(" ");
+      return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${it.strokeWidth || 1.5}"/>`;
+    }
+    return `<line x1="${it.x || 0}" y1="${it.y || 0}" x2="${it.x2 || 0}" y2="${it.y2 || 0}" stroke="${col}" stroke-width="${it.strokeWidth || 1.5}"/>`;
+  }
+  if (it.addType === "text") {
+    const x = Number(it.x) || 0, y = Number(it.y) || 0, w = Number(it.w ?? 80), h = Number(it.h ?? 22);
+    const box = (it.boxFill || it.boxStroke) ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${it.rx ?? 4}" fill="${it.boxFill || "none"}" stroke="${it.boxStroke || "none"}" stroke-width="${it.borderWidth ?? 1}"/>` : "";
+    const tx = escAttr(String(it.text || "").split("\n")[0].slice(0, 24));
+    return `${box}<text x="${x + 4}" y="${y + Math.min(h * 0.72, 16)}" font-size="${Math.max(9, Number(it.fontSize) || 12)}" fill="${it.colorHex || "#1c2026"}">${tx}</text>`;
+  }
+  if (it.addType === "image" && it.dataUri) {
+    return `<image href="${escAttr(it.cutoutActive && it.cutoutUri ? it.cutoutUri : it.dataUri)}" x="${it.x || 0}" y="${it.y || 0}" width="${it.w || 160}" height="${it.h || 100}" preserveAspectRatio="xMidYMid slice"/>`;
+  }
+  if (it.addType === "chart" || it.addType === "formula") {
+    return `<rect x="${it.x || 0}" y="${it.y || 0}" width="${it.w || 120}" height="${it.h || 70}" rx="4" fill="#f4f6f9" stroke="#cbd2dc"/>`;
+  }
+  return "";
+}
+
 export function buildFigureThumbUrl(fig, isActive) {
   let svgStr = "";
+  const sc = getScene(fig.id);
   if (isActive && document.getElementById("mainSvg")?.querySelector("#atomsLayer")) {
     svgStr = serializeCleanSvg();
   } else {
-    const cached = _thumbCache.get(fig.id);
-    if (cached) return cached;
     const vb = fig.viewBox || `0 0 ${fig.width || 900} ${fig.height || 540}`;
     const body = (fig.blocks || []).map((blk) => blk.svg || "").join("");
-    svgStr = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="${vb}"><defs>${fig.defs || ""}</defs><rect width="100%" height="100%" fill="#ffffff"/>${fig.passiveUnder || ""}${body}${fig.passiveOver || ""}</svg>`;
+    const added = (sc.addedItems || []).map(_renderAddedItemThumb).join("");
+    svgStr = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="${vb}"><defs>${fig.defs || ""}</defs><rect width="100%" height="100%" fill="#ffffff"/>${fig.passiveUnder || ""}${body}${fig.passiveOver || ""}${added}</svg>`;
   }
   const prev = _thumbCache.get(fig.id);
   if (prev) setTimeout(() => URL.revokeObjectURL(prev), 3000);

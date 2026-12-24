@@ -1,4 +1,4 @@
-"""ModelViz-inspired Smart Chart Recommender (104-Preset Catalog Single Source of Truth),
+"""ModelViz-inspired Smart Chart Recommender (120-Preset Catalog Single Source of Truth),
 CSV/Excel Importer, Reproducible Python Code Exporter & PNG Quality Guard.
 """
 from __future__ import annotations
@@ -32,11 +32,12 @@ _BOOST_HIGH_INFO = {
     "marginal_scatter", "raincloud", "mantel_corr", "ridgeline", "dual_axis", "taylor",
     "pcoa_ellipse", "contour_2d", "pareto_2d", "tornado_sens", "sankey_flow", "mc_fan",
     "feasible_region", "phase_portrait", "loss_dual_panel", "topsis_rank",
+    "spec_fading_3d", "spec_padp_heatmap", "spec_geo_ellipsoid", "spec_svm_boundary",
 }
 
 
 def load_chart_index() -> List[Dict[str, Any]]:
-    """Load the 104-preset index directly from app/web/assets/charts_catalog.json (single source of truth)."""
+    """Load the 120-preset index directly from app/web/assets/charts_catalog.json (single source of truth)."""
     global _CACHE_MTIME, _CACHE_INDEX
     if not CATALOG_PATH.exists():
         LOGGER.warning("Chart catalog JSON not found at %s; using fallback index.", CATALOG_PATH)
@@ -145,7 +146,7 @@ def _extract_negatives(goal: str) -> List[str]:
 
 
 def recommend_charts(goal_text: str, csv_text: str = "", top_k: int = 4) -> Dict[str, Any]:
-    """Weighted intent + dataset-schema recommender across all 104 presets with hard negative exclusions."""
+    """Weighted intent + dataset-schema recommender across all 120 presets with hard negative exclusions."""
     goal = str(goal_text or "").strip().lower()
     negs = _extract_negatives(goal)
     prof = profile_dataset_csv(csv_text) if csv_text.strip() else {"ok": False}
@@ -330,11 +331,12 @@ def generate_reproducible_python(spec: Dict[str, Any]) -> str:
         "showLegend": bool(spec.get("showLegend", True)),
         "showSig": bool(spec.get("showSig", True)),
         "transparent": bool(spec.get("transparent", False)),
+        "borderless": bool(spec.get("borderless", False)),
         "csvData": spec.get("csvData", ""),
     }
     spec_json = json.dumps(clean_spec, ensure_ascii=False, indent=2)
     return (
-        '"""可复现科研图表脚本（由 SciFigureStudio 自动导出，兼容 104 套科研与数模纯矢量引擎）"""\n'
+        '"""可复现科研图表脚本（由 SciFigureStudio 自动导出，兼容 120 套科研与数模纯矢量引擎）"""\n'
         "from pathlib import Path\n"
         "import sys\n\n"
         "# 若在仓库外运行，可将下方路径指向 科研配图人机协同工作台/app 目录\n"

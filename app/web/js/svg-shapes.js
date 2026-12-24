@@ -3,6 +3,7 @@
 import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { renderCatalogIconMarkup } from "/js/icon-library.js";
 import { FULL_SHAPE_SECTIONS, renderExtendedShape } from "/js/shapes-extended.js";
+import { renderAtmosphericShape } from "/js/specimen-tools.js";
 import { isSciSpecialShape, renderSciSpecialMarkup } from "/js/svg-icons.js";
 import { renderWpsExtendedShape } from "/js/svg-wps-shapes.js";
 import { APP, escAttr, hexRgba } from "/js/state.js";
@@ -16,12 +17,12 @@ export function buildShapeItem(id, shapeType, x, y, w, h) {
   if (!meta) meta = SHAPES_CATALOG.find((s) => s.id === shapeType) || null;
   return {
     id, isAdded: true, addType: "shape",
-    kind: ["rect", "roundrect", "dashed_frame", "double_frame", "divider_frame", "corners", "slab25d"].includes(shapeType) ? "plate" : "module",
+    kind: ["rect", "roundrect", "dashed_frame", "double_frame", "divider_frame", "corners", "slab25d", "gossamer_diamond", "fade_slab_25d", "airspace_strata"].includes(shapeType) ? "plate" : "module",
     shapeType, label: `形状·${meta?.name || shapeType}`,
     x: Math.round(x), y: Math.round(y), w: Math.max(16, Math.round(w)), h: Math.max(16, Math.round(h)),
-    rx: 8, rotate: 0, fillMode: "solid", fillHex: "#1e3a5f", fillOpacity: 0.12, gradient: shapeType === "slab25d",
-    strokeMode: "solid", strokeHex: "#1e3a5f", strokeWidth: 1.6,
-    strokeDash: shapeType === "dashed_frame" ? "6,4" : "none", zOffset: 5, locked: false,
+    rx: 8, rotate: 0, fillMode: "solid", fillHex: "#24496e", fillOpacity: ["gossamer_diamond", "fade_slab_25d", "airspace_strata", "geo_ellipsoid_3d"].includes(shapeType) ? 0.24 : 0.12, gradient: shapeType === "slab25d",
+    strokeMode: ["gossamer_diamond", "fade_slab_25d", "soft_wide_arrow_up", "soft_wide_arrow_down"].includes(shapeType) ? "none" : "solid", strokeHex: "#24496e", strokeWidth: 1.4,
+    strokeDash: shapeType === "dashed_frame" ? "6,4" : "none", zOffset: ["gossamer_diamond", "fade_slab_25d"].includes(shapeType) ? -8 : 5, locked: false,
   };
 }
 
@@ -131,7 +132,8 @@ export function renderShapeMarkup(svgRoot, item) {
   } else if (isSciSpecialShape(shapeType)) {
     bodyMarkup = renderSciSpecialMarkup(shapeType, x, y, w, h, fCol, op, sCol === "none" ? fCol : sCol, sw || 1.6, item.subfigLabel || item.innerText || item.text || "");
   } else {
-    bodyMarkup = renderExtendedShape(shapeType, x, y, w, h, fillAttr, sCol, sw, dash, rx)
+    bodyMarkup = renderAtmosphericShape(svgRoot, { ...item, w, h })
+      || renderExtendedShape(shapeType, x, y, w, h, fillAttr, sCol, sw, dash, rx)
       || renderWpsExtendedShape(shapeType, x, y, w, h, fillAttr, sCol, sw, dash);
   }
   if (!bodyMarkup) {
@@ -314,6 +316,27 @@ export function renderConnectorMarkup(svgRoot, item) {
   const msAttr = mS ? `marker-start="${mS}"` : "";
   const meAttr = mE ? `marker-end="${mE}"` : "";
 
+  if (Array.isArray(item.waypoints) && item.waypoints.length >= 2) {
+    const pts = item.waypoints.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]);
+    const r = 6;
+    let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [px, py] = pts[i - 1], [cx, cy] = pts[i], [nx, ny] = pts[i + 1];
+      const d1 = Math.hypot(cx - px, cy - py), d2 = Math.hypot(nx - cx, ny - cy);
+      const rad = Math.min(r, d1 * 0.4, d2 * 0.4);
+      if (rad > 1.2) {
+        const ax = cx - ((cx - px) / d1) * rad, ay = cy - ((cy - py) / d1) * rad;
+        const bx = cx + ((nx - cx) / d2) * rad, by = cy + ((ny - cy) / d2) * rad;
+        d += ` L${ax.toFixed(1)},${ay.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${bx.toFixed(1)},${by.toFixed(1)}`;
+      } else {
+        d += ` L${cx.toFixed(1)},${cy.toFixed(1)}`;
+      }
+    }
+    const last = pts[pts.length - 1];
+    d += ` L${last[0].toFixed(1)},${last[1].toFixed(1)}`;
+    return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" ${dash} ${msAttr} ${meAttr}/>
+      <path data-hit-pad="1" d="${d}" fill="none" stroke="transparent" stroke-width="16"/>`;
+  }
   if (connStyle === "elbow") {
     const mr = item.midRatio ?? 0.5;
     const dx = Math.abs(x2 - x1), dy = Math.abs(y2 - y1);
