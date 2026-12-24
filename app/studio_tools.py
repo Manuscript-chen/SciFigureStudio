@@ -249,7 +249,12 @@ def main() -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 
-    fig_id = _resolve_fig(srv, args.fig)
+    if args.cmd == "match-prototypes":
+        res = _http_json(f"{srv}/api/ai/prototypes", {"intent": args.intent, "profile": args.profile, "topK": args.top_k}, timeout=30)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    fig_id = _resolve_fig(srv, getattr(args, "fig", ""))
 
     if args.cmd == "render":
         res = _http_json(f"{srv}/api/render", {
@@ -312,11 +317,6 @@ def main() -> int:
         print(json.dumps({"ok": True, "zoomPath": str(out_p), "region": [rx, ry, rw, rh], "zoom": zf, "stretchBg": bool(args.stretch_bg), "localMae": round(loc_mae, 2), "localCorr": round(loc_corr, 4)}, ensure_ascii=False, indent=2))
         return 0
 
-    if args.cmd == "match-prototypes":
-        res = _http_json(f"{srv}/api/ai/prototypes", {"intent": args.intent, "profile": args.profile, "topK": args.top_k}, timeout=30)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0 if res.get("ok") else 1
-
     if args.cmd == "create":
         import time as _t
         fid_c = args.fig
@@ -347,10 +347,11 @@ def main() -> int:
         if args.out_pptx and ren.get("svgPath") and pathlib.Path(ren["svgPath"]).exists():
             svg_txt = pathlib.Path(ren["svgPath"]).read_text(encoding="utf-8")
             ex = _http_json(f"{srv}/api/export/pptx", {"figId": fid_c, "svg": svg_txt}, timeout=120)
-            if ex.get("ok") and ex.get("path"):
+            ex_path = ex.get("pptxPath") or ex.get("path") or ""
+            if ex.get("ok") and ex_path:
                 import shutil as _sh
                 pathlib.Path(args.out_pptx).parent.mkdir(parents=True, exist_ok=True)
-                _sh.copy2(ex["path"], args.out_pptx)
+                _sh.copy2(ex_path, args.out_pptx)
                 pptx_out = args.out_pptx
         out_obj = {"ok": bool(st.get("ok") and ren.get("ok")), "figId": fid_c, "runId": rid, "profile": args.profile, "elapsedSec": round(_t.monotonic() - t0, 1), "ai": st, "render": ren, "pptxPath": pptx_out}
         print(json.dumps(out_obj, ensure_ascii=False, indent=2))
@@ -363,10 +364,11 @@ def main() -> int:
         if args.out_pptx and ren.get("svgPath") and pathlib.Path(ren["svgPath"]).exists():
             svg_txt = pathlib.Path(ren["svgPath"]).read_text(encoding="utf-8")
             ex = _http_json(f"{srv}/api/export/pptx", {"figId": fid_e, "svg": svg_txt}, timeout=120)
-            if ex.get("ok") and ex.get("path"):
+            ex_path = ex.get("pptxPath") or ex.get("path") or ""
+            if ex.get("ok") and ex_path:
                 import shutil as _sh
                 pathlib.Path(args.out_pptx).parent.mkdir(parents=True, exist_ok=True)
-                _sh.copy2(ex["path"], args.out_pptx)
+                _sh.copy2(ex_path, args.out_pptx)
                 pptx_out = args.out_pptx
         print(json.dumps({"ok": bool(ren.get("ok")), "figId": fid_e, "pngPath": ren.get("pngPath", ""), "svgPath": ren.get("svgPath", ""), "pptxPath": pptx_out}, ensure_ascii=False, indent=2))
         return 0 if ren.get("ok") else 1

@@ -133,7 +133,11 @@ def match_design_prototypes(
         except (OSError, json.JSONDecodeError) as exc:
             LOGGER.warning("Failed reading benchmark prototype library: %s", exc)
     if extra_templates:
-        pool.extend(extra_templates)
+        seen_ids = {str(t.get("id") or "") for t in pool if isinstance(t, dict)}
+        for et in extra_templates:
+            if isinstance(et, dict) and str(et.get("id") or "") not in seen_ids:
+                pool.append(et)
+                seen_ids.add(str(et.get("id") or ""))
 
     scored: List[Tuple[float, Dict[str, Any]]] = []
     for tpl in pool:
