@@ -25,9 +25,13 @@ def _now_iso() -> str:
 
 
 def get_memory_dir() -> pathlib.Path:
-    """Resolve personal memory dir; honors SCIFIGURE_MEMORY_DIR for isolated testing."""
+    """Resolve personal memory dir; honors SCIFIGURE_MEMORY_DIR and SCIFIGURE_DATA_DIR."""
     override = os.environ.get("SCIFIGURE_MEMORY_DIR", "").strip()
-    mem_dir = pathlib.Path(override) if override else (APP_ROOT / "memory")
+    if override:
+        mem_dir = pathlib.Path(override)
+    else:
+        data_override = os.environ.get("SCIFIGURE_DATA_DIR", "").strip()
+        mem_dir = (pathlib.Path(data_override) / "memory") if data_override else (APP_ROOT / "memory")
     mem_dir.mkdir(parents=True, exist_ok=True)
     return mem_dir
 

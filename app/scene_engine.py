@@ -30,7 +30,7 @@ from storage_guard import (
 LOGGER = logging.getLogger("scifigure.scene")
 
 APP_ROOT = pathlib.Path(__file__).resolve().parent.parent
-SKILLS_SCRIPTS = pathlib.Path(r"C:\Users\Lenovo\.gemini\config\skills\dachuang-proposal-writer\scripts")
+EXPORTERS_DIR = pathlib.Path(__file__).resolve().parent / "exporters"
 ALLOWED_ASSET_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"}
 
 
@@ -89,8 +89,8 @@ class SceneStore:
         self.reload_project()
 
     def reload_project(self) -> Dict[str, Any]:
-        if str(SKILLS_SCRIPTS) not in sys.path:
-            sys.path.insert(0, str(SKILLS_SCRIPTS))
+        if str(EXPORTERS_DIR) not in sys.path:
+            sys.path.insert(0, str(EXPORTERS_DIR))
         import build_figure_studio as bfs
 
         manifest_p = self.project_dir / "editable" / "slot_manifest.json"
@@ -770,8 +770,8 @@ class SceneStore:
                 if not ok_p or ap is None:
                     return {"ok": False, "code": code_p, "error": f"Blocked or invalid asset path: {op['asset_path']}"}
                 if op.get("key_white", True) and ap.suffix.lower() != ".svg":
-                    if str(SKILLS_SCRIPTS) not in sys.path:
-                        sys.path.insert(0, str(SKILLS_SCRIPTS))
+                    if str(EXPORTERS_DIR) not in sys.path:
+                        sys.path.insert(0, str(EXPORTERS_DIR))
                     from splice_figure_components import key_white_to_transparent
                     png_b = key_white_to_transparent(ap)
                     uri = "data:image/png;base64," + base64.b64encode(png_b).decode("ascii")

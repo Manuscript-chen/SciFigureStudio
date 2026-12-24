@@ -12,7 +12,7 @@ from chart_recommender import inspect_exported_png
 from storage_guard import atomic_write_text
 
 LOGGER = logging.getLogger("scifigure.publisher")
-SKILLS_SCRIPTS = pathlib.Path(r"C:\Users\Lenovo\.gemini\config\skills\dachuang-proposal-writer\scripts")
+EXPORTERS_DIR = pathlib.Path(__file__).resolve().parent / "exporters"
 
 
 def export_publication_png(
@@ -30,7 +30,7 @@ def export_publication_png(
     gray_path = target_dir / f"{safe}_600dpi_gray.png"
     atomic_write_text(svg_path, svg_text)
 
-    render_py = SKILLS_SCRIPTS / "render_svg_figure.py"
+    render_py = EXPORTERS_DIR / "render_svg_figure.py"
     if not render_py.exists():
         return {
             "ok": False,
@@ -77,7 +77,7 @@ def export_native_pptx(
     pptx_path = target_dir / f"{safe}_原生可拆改.pptx"
     atomic_write_text(svg_path, svg_text)
 
-    conv_py = SKILLS_SCRIPTS / "svg_to_editable_pptx.py"
+    conv_py = EXPORTERS_DIR / "svg_to_editable_pptx.py"
     if not conv_py.exists():
         return {"ok": False, "code": "ERR_PPTX_TOOL_MISSING", "error": f"svg_to_editable_pptx.py not found at {conv_py}"}
 
@@ -96,11 +96,11 @@ def export_native_pptx(
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     audit_errs = []
     if pptx_path.exists():
-        if str(SKILLS_SCRIPTS) not in sys.path:
-            sys.path.insert(0, str(SKILLS_SCRIPTS))
+        if str(EXPORTERS_DIR) not in sys.path:
+            sys.path.insert(0, str(EXPORTERS_DIR))
         try:
-            import audit_deliverables
-            audit_errs = audit_deliverables._check_pptx_genuine_editable(str(pptx_path), True)
+            from pptx_audit import check_pptx_genuine_editable
+            audit_errs = check_pptx_genuine_editable(str(pptx_path), True)
         except (ImportError, OSError, ValueError) as exc:
             LOGGER.warning("PPTX audit import/run failed: %s", exc)
             audit_errs = [str(exc)]
@@ -132,8 +132,11 @@ def export_fast_png_bytes(svg_text: str, scale: float = 3.0) -> Dict[str, Any]:
             vw, vh = max(100, int(round(parts[2]))), max(100, int(round(parts[3])))
 
     try:
+        if str(EXPORTERS_DIR) not in sys.path:
+            sys.path.insert(0, str(EXPORTERS_DIR))
+        from browser_helper import launch_headless_chromium
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = launch_headless_chromium(p)
             try:
                 page = browser.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=max(1.0, min(4.0, scale)))
                 page.set_content(

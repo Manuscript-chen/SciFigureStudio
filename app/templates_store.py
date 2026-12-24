@@ -25,7 +25,8 @@ def _store_dir() -> pathlib.Path:
     if env_dir:
         base = pathlib.Path(env_dir)
     else:
-        base = pathlib.Path(__file__).resolve().parent.parent / "memory"
+        data_dir = os.environ.get("SCIFIGURE_DATA_DIR", "").strip()
+        base = (pathlib.Path(data_dir) / "memory") if data_dir else (pathlib.Path(__file__).resolve().parent.parent / "memory")
     base.mkdir(parents=True, exist_ok=True)
     return base
 

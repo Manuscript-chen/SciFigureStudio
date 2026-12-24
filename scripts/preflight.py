@@ -162,6 +162,12 @@ def run_static_layers() -> List[str]:
     if "allow_reuse_address = True" in server_src:
         errs.append("app/server.py must not set allow_reuse_address = True unconditionally on Windows (causes stale server port hijacking)")
 
+    # Packaging portability guard: zero hardcoded host user paths inside app/
+    for pf in sorted(APP_DIR.glob("*.py")):
+        src_p = pf.read_text(encoding="utf-8")
+        if re.search(r"C:\\\\Users\\\\Lenovo|C:\\Users\\Lenovo", src_p, flags=re.I):
+            errs.append(f"app/{pf.name} contains hardcoded host user path (must be portable for packaging)")
+
     # Layer 4: Multi-file CSS scan (styles.css + every css/*.css individually AND combined)
     css_files = [WEB_DIR / "styles.css"] + (sorted(CSS_DIR.glob("*.css")) if CSS_DIR.exists() else [])
     css_chunks = []

@@ -51,11 +51,11 @@ from storage_guard import (
     validate_safe_path,
 )
 from templates_store import TemplatesStore
+from workspace_defaults import find_local_agy_bin, resolve_default_project, resolve_profile_dir
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
 LOGGER = logging.getLogger("scifigure.server")
 
-DEFAULT_PROJECT = pathlib.Path(r"C:\Users\Lenovo\Desktop\项目\项目计划书\v19_重构工程")
 STRICT_LOOPBACK_PATHS = {
     "/api/project/pick",
     "/api/project/open",
@@ -118,11 +118,7 @@ class AppRuntime:
         self._ai_proc: Optional[subprocess.Popen] = None
         self.ai_conversation_id = ""
         self.httpd: Optional[ThreadingHTTPServer] = None
-        self.agy_bin = shutil.which("agy") or (
-            r"C:\Users\Lenovo\AppData\Local\agy\bin\agy.exe"
-            if pathlib.Path(r"C:\Users\Lenovo\AppData\Local\agy\bin\agy.exe").exists()
-            else ""
-        )
+        self.agy_bin = find_local_agy_bin()
 
     def switch_project(self, new_dir: pathlib.Path) -> Dict[str, Any]:
         self.store = SceneStore(new_dir)
@@ -729,8 +725,7 @@ def _launch_desktop_window(url: str) -> None:
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     ]
     browser = next((c for c in candidates if pathlib.Path(c).exists()), "")
-    profile = APP_DIR.parent / ".app_profile"
-    profile.mkdir(parents=True, exist_ok=True)
+    profile = resolve_profile_dir(APP_DIR.parent)
     if browser:
         subprocess.Popen([
             browser,
@@ -785,7 +780,7 @@ def _replace_stale_server(port: int, lan_mode: bool, no_window: bool) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="SciFigureStudio Local Live-Canvas Desktop App Server")
-    ap.add_argument("--project", default=str(DEFAULT_PROJECT if DEFAULT_PROJECT.exists() else APP_DIR.parent))
+    ap.add_argument("--project", default="")
     ap.add_argument("--port", type=int, default=8788)
     ap.add_argument("--host", default="", help="Override bind host (defaults to 127.0.0.1 unless --lan is set)")
     ap.add_argument("--lan", action="store_true", help="Expose read/edit canvas on local Wi-Fi (sensitive endpoints stay loopback-only)")
@@ -798,7 +793,8 @@ def main() -> int:
     if args.port > 0 and _replace_stale_server(args.port, lan_mode=lan_mode, no_window=args.no_window):
         return 0
 
-    rt = AppRuntime(pathlib.Path(args.project), args.port, lan_mode=lan_mode)
+    proj_path = pathlib.Path(args.project) if args.project else resolve_default_project(APP_DIR.parent)
+    rt = AppRuntime(proj_path, args.port, lan_mode=lan_mode)
     ThreadingHTTPServer.allow_reuse_address = os.name != "nt"
     httpd = ThreadingHTTPServer((bind_host, args.port), make_handler(rt))
     rt.httpd = httpd
