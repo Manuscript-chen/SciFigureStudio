@@ -166,10 +166,10 @@ def _extract_pmc_html_figures(pmcid: str, fig_keywords: List[str]) -> List[Dict[
 
     # Fallback scan if figure blocks used non-standard markup
     if not figs:
-        for idx, u in enumerate(dict.fromkeys(re.findall(
+        for idx, u in enumerate(list(dict.fromkeys(re.findall(
             r"https://cdn\.ncbi\.nlm\.nih\.gov/pmc/blobs/[^\"'\s<>]+\.(?:jpg|jpeg|png|webp)",
             html_txt, flags=re.I,
-        ))[:4], start=1):
+        )))[:4], start=1):
             figs.append({
                 "figId": f"blob{idx}", "label": f"Fig. {idx}", "caption": "",
                 "imageUrls": [u], "score": 1,
@@ -426,7 +426,11 @@ def run_builtin_ai_search(
                 for art, mq in raw_arts[: max(10, max_results * 2)]
             ]
             for fut in as_completed(futs):
-                item = fut.result()
+                try:
+                    item = fut.result()
+                except Exception as exc:
+                    LOGGER.warning("PMC article worker skipped: %s", exc)
+                    continue
                 if item:
                     candidates.append(item)
 
