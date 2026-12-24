@@ -393,7 +393,7 @@ export function renderCanvas() {
           if (Math.abs(scVal - 1) >= 0.002) pts.push(`translate(${cx.toFixed(1)},${cy.toFixed(1)}) scale(${scVal.toFixed(4)}) translate(${(-cx).toFixed(1)},${(-cy).toFixed(1)})`);
           if (pts.length) g.setAttribute("transform", pts.join(" "));
         }
-        if (item.colorHex || item.strokeHex) applyVecRecolor(g, item.colorHex, item.strokeHex || item.colorHex, item.kind, item.fillOpacity);
+        if (item.colorHex || item.strokeHex) applyVecRecolor(g, item.colorHex, item.strokeHex || item.colorHex, item.kind, item.fillOpacity ?? 1.0);
       } else if (item.addType === "image") {
         g.innerHTML = renderImageItemMarkup(svg, item);
       } else if (item.addType === "shape") {
