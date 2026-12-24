@@ -127,6 +127,38 @@ class AIJobTracker:
             }
 
 
+def parse_agy_stream_event(evt: Dict[str, Any]) -> Tuple[str, str, str]:
+    """Extract (conversation_id, stage_label, reply_text) from agy --output-format stream-json."""
+    cid = str(evt.get("conversation_id") or evt.get("conversationId") or "")
+    stage = ""
+    reply = ""
+    su = evt.get("step_update") if isinstance(evt.get("step_update"), dict) else None
+    if su:
+        cid = cid or str(su.get("conversation_id") or "")
+        stype = str(su.get("step_type") or "")
+        state = str(su.get("state") or "")
+        tname = str(su.get("tool_name") or "")
+        if stype == "tool" and tname:
+            stage = f"正在调用 {tname}..." if state == "ACTIVE" else f"已完成 {tname}"
+        elif stype == "agent_response":
+            stage = "正在规划与总结..."
+            for k in ("response", "text", "content", "output"):
+                if isinstance(su.get(k), str) and su[k].strip():
+                    reply = su[k].strip()
+                    break
+    for k in ("result", "response", "text", "delta"):
+        if isinstance(evt.get(k), str) and evt[k].strip():
+            reply = evt[k].strip()
+            break
+    if not reply and isinstance(evt.get("message"), dict):
+        c = evt["message"].get("content")
+        if isinstance(c, str):
+            reply = c.strip()
+        elif isinstance(c, list):
+            reply = "".join(x.get("text", "") for x in c if isinstance(x, dict)).strip()
+    return cid, stage, reply
+
+
 def handle_render_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     fid = str(body.get("figId") or rt.active_fig_id)
     out_raw = str(body.get("outPath") or "").strip()

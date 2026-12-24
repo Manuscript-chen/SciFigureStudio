@@ -10,7 +10,7 @@ from __future__ import annotations
 import pathlib
 from typing import Any, Dict, List
 
-PROMPT_VERSION = "v1.0"
+PROMPT_VERSION = "v1.1"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -63,9 +63,10 @@ def build_canvas_ai_prompt(
             "- 严禁在软件外部写独立脚本生成成品 PNG 绕开画布；所有元素必须通过 studio_tools.py 写入当前画布，保证文字、形状、数据图、连线、公式、矢量插画各自独立分层可点击编辑；\n"
             "- 忽略参考图上任何第三方网站/公众号/QQ群斜向防盗水印，复现干净出版原貌；忽略参考图截图边缘误切进来的前后正文段落，仅保留图件主体与完整图内元素（若原图自带清晰图题或子图标号 (a)/(b) 须忠实还原）。\n\n"
             "【参考图 1:1 高保真复现四步工作流（必须严格执行）】\n"
-            f"步骤 1（深度读图与像素测绘）：先用读图工具高分辨率查看参考图：`{ref_image_path}`。\n"
+            f"步骤 1（深度读图与像素测绘）：先用读图工具（如 `view_file` 或 `read_file`）高分辨率查看参考图：`{ref_image_path}`。\n"
             "  逐项拆解并量化：① 原始宽高比与外边距；② 底色与分区骨架（列数、行高比例、虚线/实线框边界、竖条/横栏占比）；③ 精准色彩体系（精确 hex 色值、填充透明度、边框粗细与虚实）；④ 字体家族（衬线 Times New Roman/Georgia、无衬线 Arial/Segoe UI、中文宋体/黑体）、字号层级、加粗斜体与旋转角度；⑤ 每一条连线的起止点、弯折拐点、弧度、线型与箭型；⑥ 每一幅子数据图的坐标系类型、轴范围、刻度、曲线/柱体/场分布形态与图例位置；⑦ 每一枚图标/徽章/花括号/公式的相对坐标。\n"
-            f"步骤 2（画布初始化与分层构建）：先调用 inspect 了解画布状态，再通过 studio_tools.py apply（长列表可写入临时 JSON 文件再用 `--ops-file` 传入，避免命令行转义问题）调用 `set_canvas` 匹配参考图宽高比，并按【底层底色/分区框 → 科研图表 `add_chart` → 节点形状 `add_shape` → 图标/矢量插图 `add_specimen`/`add_raw_svg` → 连线箭头 `add_connector` → 顶层文字 `add_text` 与公式 `add_formula`】顺序分层搭建。\n"
+            f"步骤 2（画布初始化与分层构建）：先调用 inspect 了解画布状态，再把本次完整操作列表用 `write_to_file` 写入 `drafts/tmp_ops_{fig_id}.json` 并通过 `studio_tools.py apply --ops-file` 一次原子提交（避免命令行转义问题）。先用 `set_canvas` 匹配参考图宽高比，并按【底层底色/分区框 → 科研图表 `add_chart` → 节点形状 `add_shape` → 图标/矢量插图 `add_specimen`/`add_raw_svg` → 连线箭头 `add_connector` → 顶层文字 `add_text` 与公式 `add_formula`】顺序分层搭建。\n"
+            "  - 严格模拟真人在软件内拼装：把每个独立方框、标题、标注、连线、子图表、独立小图标拆分成各自独立可点击编辑的画布元素（禁止把整张图或整个大区块打包成单一巨型 `add_raw_svg`）；`add_raw_svg` 仅用于单个局部小图标/徽章/花括号/手绘特殊轮廓等非标准几何装饰。\n"
             "  - 对定量数据图/统计图/三维图/场图/热力地图：优先使用软件内置 `add_chart` 的可编程声明式参数精确还原坐标轴、刻度、颜色、图例与数据趋势，切忌用几个粗糙矩形敷衍代替数据图。\n"
             "  - 对流程框架/架构图/卡片/概念图/手绘决策树：逐一还原每一个节点文字、子图微件、连接方向、特殊图形与排版对齐，确保文字绝不截断、绝不重叠、绝不压线。\n"
             f"步骤 3（软件内实景渲染与并排视觉自查——强制执行）：执行渲染与并排对比命令：\n"

@@ -34,7 +34,7 @@ APP_DIR = pathlib.Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
 sys.path.insert(0, str(APP_DIR))
 
-from ai_runtime import AIJobTracker, ReferenceRegistry, handle_render_request, handle_search_request
+from ai_runtime import AIJobTracker, ReferenceRegistry, handle_render_request, handle_search_request, parse_agy_stream_event
 from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
@@ -120,7 +120,7 @@ class AppRuntime:
         self.ai_lock = threading.Lock()
         self.ai_running = False
         self.ai_cancelled = False
-        self._ai_proc: Optional[subprocess.Popen] = None
+        self._ai_procs: Dict[str, subprocess.Popen] = {}
         self.ai_conversation_ids: Dict[str, str] = {}
         self.refs = ReferenceRegistry()
         self.jobs = AIJobTracker()
@@ -179,25 +179,25 @@ class AppRuntime:
             sock.close()
 
     def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "") -> Dict[str, Any]:
-        srv_url = f"http://127.0.0.1:{self.port}"
         eff_ref = ref_image_path or self.refs.get_ref(fig_id)
-        ctx = self.store.build_ai_prompt(fig_id, instruction, selected_ids, srv_url, ref_image_path=eff_ref)
-        return {"ok": True, **ctx}
+        return {"ok": True, **self.store.build_ai_prompt(fig_id, instruction, selected_ids, f"http://127.0.0.1:{self.port}", ref_image_path=eff_ref)}
 
-    def cancel_in_app_ai(self) -> Dict[str, Any]:
+    def cancel_in_app_ai(self, fig_id: str = "") -> Dict[str, Any]:
         with self.ai_lock:
-            proc = self._ai_proc
-            if not self.ai_running or proc is None:
+            targets = [self._ai_procs[fig_id]] if (fig_id and fig_id in self._ai_procs) else list(self._ai_procs.values())
+            if not targets:
                 return {"ok": True, "cancelled": False}
             self.ai_cancelled = True
-        try:
-            proc.terminate()
+        for proc in targets:
             try:
+                proc.terminate()
                 proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-        except OSError as exc:
-            LOGGER.warning("AI process termination reported error: %s", exc)
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                LOGGER.warning("AI process termination fallback: %s", exc)
+                try:
+                    proc.kill()
+                except OSError as exc2:
+                    LOGGER.debug("Kill after timeout ignored: %s", exc2)
         self.hub.broadcast("ai_status", {"running": False, "stage": "已停止本次 AI 操作"})
         return {"ok": True, "cancelled": True}
 
@@ -212,8 +212,9 @@ class AppRuntime:
             self.store.blocked_ref_hashes = self.refs.blocked_hashes()
         eff_ref = ref_image_path or self.refs.get_ref(fig_id)
         with self.ai_lock:
-            if self.ai_running:
-                return {"ok": False, "code": "ERR_AI_BUSY", "error": "An AI task is already running."}
+            if fig_id in self._ai_procs or len(self._ai_procs) >= 4:
+                return {"ok": False, "code": "ERR_AI_BUSY", "error": "An AI task is already running on this figure."}
+            self._ai_procs[fig_id] = None  # type: ignore[assignment]
             self.ai_running = True
             self.ai_cancelled = False
             if reset_session:
@@ -229,15 +230,17 @@ class AppRuntime:
                     self.agy_bin, "-p", ctx["prompt"],
                     "--output-format", "stream-json",
                     "--mode", "auto",
+                    "--dangerously-skip-permissions",
                     "--disable-slash-commands",
+                    "--add-dir", str(APP_DIR),
                     "--print-timeout", "480s",
                 ]
                 prev_cid = self.ai_conversation_ids.get(fig_id, "")
                 if prev_cid:
                     cmd.extend(["-r", prev_cid])
-                proc = subprocess.Popen(cmd, cwd=str(self.store.project_dir), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+                proc = subprocess.Popen(cmd, cwd=str(self.store.project_dir), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
                 with self.ai_lock:
-                    self._ai_proc = proc
+                    self._ai_procs[fig_id] = proc
                 final_chunks: List[str] = []
                 assert proc.stdout is not None
                 for raw_line in proc.stdout:
@@ -249,16 +252,14 @@ class AppRuntime:
                     except json.JSONDecodeError:
                         final_chunks.append(line)
                         continue
-                    cid = evt.get("conversation_id") or evt.get("conversationId") or ""
+                    cid, stage, txt = parse_agy_stream_event(evt)
                     if cid:
                         self.ai_conversation_ids[fig_id] = cid
-                    txt = evt.get("text") if isinstance(evt.get("text"), str) else (evt.get("delta") if isinstance(evt.get("delta"), str) else (evt.get("result") if isinstance(evt.get("result"), str) else ""))
-                    if not txt and isinstance(evt.get("message"), dict):
-                        content = evt["message"].get("content")
-                        txt = content if isinstance(content, str) else ("".join(c.get("text", "") for c in content if isinstance(c, dict)) if isinstance(content, list) else "")
+                    if stage:
+                        self.jobs.update_stage(run_id, stage)
+                        self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "stage": stage})
                     if txt:
                         final_chunks.append(txt)
-                        self.jobs.update_stage(run_id, txt[-120:])
                         self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "text": txt[-300:]})
                 err_out = proc.stderr.read().strip() if proc.stderr else ""
                 rc = proc.wait()
@@ -272,10 +273,11 @@ class AppRuntime:
                 self.hub.broadcast("ai_done", {"ok": False, "cancelled": False, "runId": run_id, "code": "ERR_AI_UNAVAILABLE", "reply": str(exc), "exitCode": -1})
             finally:
                 with self.ai_lock:
-                    self._ai_proc = None
-                    self.ai_running = False
-                    self.ai_cancelled = False
-                self.hub.broadcast("ai_status", {"running": False, "runId": run_id, "stage": ""})
+                    self._ai_procs.pop(fig_id, None)
+                    self.ai_running = bool(self._ai_procs)
+                    if not self.ai_running:
+                        self.ai_cancelled = False
+                self.hub.broadcast("ai_status", {"running": self.ai_running, "runId": run_id, "figId": fig_id, "stage": ""})
 
         threading.Thread(target=worker, daemon=True).start()
         return {"ok": True, "started": True, "runId": run_id, "figId": fig_id, "promptVersion": ctx.get("promptVersion", "")}
