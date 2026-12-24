@@ -384,14 +384,15 @@ export function renderConnectorMarkup(svgRoot, item) {
     return `<path d="${d}" fill="${col}" fill-opacity="${item.opacity ?? 0.92}" stroke="none"/>`;
   }
   if (connStyle === "block_arrow" || connStyle === "solid_block_arrow" || connStyle === "double_chevron") {
-    const len = Math.max(Math.hypot(x2 - x1, y2 - y1), 16);
+    const len = Math.max(Math.hypot(x2 - x1, y2 - y1), 14);
     const ang = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
-    const th = Math.max(8, sw * 4.2);
+    const th = Math.min(Math.max(5.5, sw * 2.4), len * 0.44);
     if (connStyle === "block_arrow" || connStyle === "solid_block_arrow") {
-      const head = Math.min(22, len * 0.42);
-      const pts = `0,${-th / 2} ${len - head},${-th / 2} ${len - head},${-th} ${len},0 ${len - head},${th} ${len - head},${th / 2} 0,${th / 2}`;
+      const head = Math.min(18, len * 0.42);
+      const wing = th * 0.92;
+      const pts = `0,${-th / 2} ${len - head},${-th / 2} ${len - head},${-wing} ${len},0 ${len - head},${wing} ${len - head},${th / 2} 0,${th / 2}`;
       const fCol = connStyle === "solid_block_arrow" ? col : hexRgba(col, 0.22);
-      const sAttr = connStyle === "solid_block_arrow" ? `stroke="none"` : `stroke="${col}" stroke-width="1.5"`;
+      const sAttr = connStyle === "solid_block_arrow" ? `stroke="none"` : `stroke="${col}" stroke-width="1.4"`;
       return `<g transform="translate(${x1},${y1}) rotate(${ang.toFixed(2)})"><polygon points="${pts}" fill="${fCol}" ${sAttr}/></g>`;
     }
     const cw = Math.min(16, len * 0.32);

@@ -349,7 +349,7 @@ def _process_pmc_article(
         return None
     best = figs[0]
     local_p = _try_download_image(best["imageUrls"], cache_dir, f"{pmcid}_{best['figId']}") if download else None
-    j_title = str(art.get("journalTitle") or "")
+    j_title = str(art.get("journalTitle") or ((art.get("journalInfo") or {}).get("journal") or {}).get("title") or "")
     # Boost top-tier OA journals slightly in ranking
     j_bonus = 2 if any(k in j_title.lower() for k in ("nature", "science", "cell", "pnas", "elife")) else 0
     return {

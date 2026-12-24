@@ -369,13 +369,13 @@ export function renderCanvas() {
       } else if (item.addType === "chart") {
         const ow = Math.max(item.origW || item.w || 280, 1);
         const oh = Math.max(item.origH || item.h || 195, 1);
-        const sx = (item.w || ow) / ow, sy = (item.h || oh) / oh;
+        const cw = item.w || ow, ch = item.h || oh;
         const inner = (item.svgMarkup || "").replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
         const strokeAttr = item.cardBorder !== false ? `stroke="#cbd5e1" stroke-width="1"` : `stroke="none"`;
         const bg = item.whiteBg !== false
-          ? `<rect x="${(item.x - 4).toFixed(1)}" y="${(item.y - 4).toFixed(1)}" width="${(item.w + 8).toFixed(1)}" height="${(item.h + 8).toFixed(1)}" rx="6" fill="#ffffff" ${strokeAttr}/>`
-          : `<rect data-hit-pad="1" x="${(item.x - 3).toFixed(1)}" y="${(item.y - 3).toFixed(1)}" width="${(item.w + 6).toFixed(1)}" height="${(item.h + 6).toFixed(1)}" fill="transparent"/>`;
-        g.innerHTML = `${bg}<g transform="translate(${item.x.toFixed(1)},${item.y.toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})">${inner}</g>`;
+          ? `<rect x="${(item.x - 4).toFixed(1)}" y="${(item.y - 4).toFixed(1)}" width="${(cw + 8).toFixed(1)}" height="${(ch + 8).toFixed(1)}" rx="6" fill="#ffffff" ${strokeAttr}/>`
+          : `<rect data-hit-pad="1" x="${(item.x - 3).toFixed(1)}" y="${(item.y - 3).toFixed(1)}" width="${(cw + 6).toFixed(1)}" height="${(ch + 6).toFixed(1)}" fill="transparent"/>`;
+        g.innerHTML = `${bg}<svg x="${item.x.toFixed(1)}" y="${item.y.toFixed(1)}" width="${cw.toFixed(1)}" height="${ch.toFixed(1)}" viewBox="0 0 ${ow.toFixed(1)} ${oh.toFixed(1)}" preserveAspectRatio="none" overflow="hidden">${inner}</svg>`;
       } else if (item.addType === "raw_svg") {
         if (item.rawViewBox) {
           const vbp = String(item.rawViewBox).trim().split(/[\s,]+/).map(Number);

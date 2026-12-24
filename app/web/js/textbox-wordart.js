@@ -103,8 +103,10 @@ export function renderEnhancedTextMarkup(it, svgRoot) {
   const maxChars = Math.max(1, ...lines.map((l) => Array.from(l).reduce((a, ch) => a + (ch.charCodeAt(0) > 127 ? 1 : 0.56), 0)));
   const estW = isVert ? Math.max(30, lines.length * fs * lh + padX * 2) : Math.max(44, maxChars * (fs + ls) + padX * 2);
   const estH = isVert ? Math.max(50, Math.max(...lines.map((l) => Array.from(l).length)) * (fs * 1.12 + ls) + padY * 2) : Math.max(26, lines.length * fs * lh + padY * 2);
-  const w = Math.max(24, Number(it.w ?? it.width) || estW);
-  const h = Math.max(22, Number(it.h ?? it.height) || estH);
+  const w = Math.max(10, Number(it.w ?? it.width) || estW);
+  const h = Math.max(10, Number(it.h ?? it.height) || estH);
+  const effPadX = w < 26 ? Math.min(padX, 2) : padX;
+  const effPadY = h < 22 ? Math.min(padY, 1) : padY;
 
   let boxSvg = "";
   const hasBox = Boolean(it.boxFill || it.boxStroke || it.boxFillMode === "gradient");
@@ -129,7 +131,8 @@ export function renderEnhancedTextMarkup(it, svgRoot) {
     const brx = Number(it.rx ?? 5);
     boxSvg = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${brx}" fill="${bFill}" stroke="${bStroke}" stroke-width="${bSw}" ${bDash}/>`;
   } else {
-    boxSvg = `<rect data-hit-pad="1" x="${(x - 3).toFixed(1)}" y="${(y - 3).toFixed(1)}" width="${(w + 6).toFixed(1)}" height="${(h + 6).toFixed(1)}" fill="transparent"/>`;
+    const hp = (w < 36 || h < 24) ? 1 : 3;
+    boxSvg = `<rect data-hit-pad="1" x="${(x - hp).toFixed(1)}" y="${(y - hp).toFixed(1)}" width="${(w + hp * 2).toFixed(1)}" height="${(h + hp * 2).toFixed(1)}" fill="transparent"/>`;
   }
 
   let txtFill = it.colorHex || "#111827";
@@ -171,12 +174,12 @@ export function renderEnhancedTextMarkup(it, svgRoot) {
     }).join("");
   } else {
     const align = it.textAlign || (hasBox ? "middle" : "start");
-    const tx = align === "start" ? (x + padX) : (align === "end" ? (x + w - padX) : (x + w / 2));
+    const tx = align === "start" ? (x + effPadX) : (align === "end" ? (x + w - effPadX) : (x + w / 2));
     const lineStep = fs * lh;
     const totalH = lines.length * lineStep;
     const baseY = it.valign === "top"
-      ? (y + padY + fs * 0.86)
-      : (it.valign === "bottom" ? (y + h - padY - totalH + fs * 0.86) : (y + h / 2 - totalH / 2 + fs * 0.86));
+      ? (y + effPadY + fs * 0.86)
+      : (it.valign === "bottom" ? (y + h - effPadY - totalH + fs * 0.86) : (y + h / 2 - totalH / 2 + fs * 0.86));
     const tspans = lines.map((ln, i) => `<tspan x="${tx.toFixed(1)}" y="${(baseY + i * lineStep).toFixed(1)}">${escAttr(ln || " ")}</tspan>`).join("");
     textSvg = `<text text-anchor="${align}" font-family="${ff}" font-size="${fs}" font-weight="${fw}" font-style="${fst}" text-decoration="${decs}" fill="${txtFill}" ${lsAttr} ${paintOrder}>${tspans}</text>`;
   }

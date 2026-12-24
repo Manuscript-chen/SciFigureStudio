@@ -205,6 +205,12 @@ def draw_surface3d_custom(
     fs = float(opts.get("fontSize", 9.0))
     ff = spec.get("fontFamily") or opts.get("fontFamily") or ""
     kw_f = {"fontfamily": ff} if ff else {}
+    if opts.get("borderless"):
+        ax.set_axis_off()
+        ax.view_init(elev=float(spec.get("elev", 28)), azim=float(spec.get("azim", -52)))
+        if isinstance(spec.get("boxAspect"), list) and len(spec["boxAspect"]) == 3:
+            ax.set_box_aspect([float(v) for v in spec["boxAspect"]])
+        return
     if opts.get("xlabel"):
         ax.set_xlabel(opts["xlabel"], fontsize=fs - 0.3, labelpad=float(spec.get("xlabelPad", 6)), **kw_f)
     if opts.get("ylabel"):

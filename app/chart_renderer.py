@@ -183,7 +183,7 @@ def _draw_scatter(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
             ax.text(0.04, 0.94, f"$R^2 = {r2:.3f}$", transform=ax.transAxes, fontsize=max(8.0, opts["fontSize"] - 0.6), color="#111827", fontweight="bold", va="top",
                     bbox={"boxstyle": "round,pad=0.28", "facecolor": "#f8fafc", "edgecolor": "#e2e8f0", "linewidth": 0.7})
     ax.margins(x=0.08, y=0.10)
-    if opts.get("showLegend", True) and len(groups) > 1:
+    if opts.get("showLegend", True) and not opts.get("borderless") and 1 < len(groups) <= 10:
         ax.legend(frameon=False, fontsize=max(7.4, opts["fontSize"] - 1.3), loc="lower right", handletextpad=0.35)
 
 
@@ -210,10 +210,10 @@ def _draw_bar_err(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
     ymax = max(v + e for v, e in zip(vals, errs))
     ymin = min(0.0, min(v - e for v, e in zip(vals, errs)))
     span = max(ymax - ymin, 1.0)
-    for xi, v, e in zip(x, vals, errs):
-        ax.text(xi, v + e + span * 0.025, f"{v:g}", ha="center", va="bottom", fontsize=max(7.2, opts["fontSize"] - 1.5), color="#334155", fontweight="bold")
-    ax.set_xticks(x)
-    ax.set_xticklabels(labels)
+    if not opts.get("borderless"):
+        for xi, v, e in zip(x, vals, errs):
+            ax.text(xi, v + e + span * 0.025, f"{v:g}", ha="center", va="bottom", fontsize=max(7.2, opts["fontSize"] - 1.5), color="#334155", fontweight="bold")
+    ax.set_xticks(x); ax.set_xticklabels(labels)
 
     if opts.get("showSig", True) and len(vals) >= 2:
         best_i = int(np.argmax(vals))
@@ -729,11 +729,11 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
         headers, rows = _parse_rows(str(spec.get("csvData") or "")) if str(spec.get("csvData") or "").strip() else (["x", "y"], [["0", "0"], ["1", "1"]])
     except (ValueError, csv.Error) as exc:
         return {"ok": False, "code": "ERR_CHART_DATA", "error": str(exc)}
+    is_bl = bool(spec.get("borderless", False))
     opts = {
         "fontSize": font_size, "fontFamily": str(spec.get("fontFamily") or "").strip(),
-        "showLegend": show_legend, "showSig": show_sig,
-        "variant": str(spec.get("variant") or "classic").strip().lower(),
-        "borderless": bool(spec.get("borderless", False)),
+        "showLegend": show_legend and not is_bl, "showSig": show_sig and not is_bl,
+        "variant": str(spec.get("variant") or "classic").strip().lower(), "borderless": is_bl,
         "styleSpec": spec.get("styleSpec") if isinstance(spec.get("styleSpec"), dict) else {},
         "title": title, "xlabel": xlabel, "ylabel": ylabel,
         "cleanSpines": clean_spines, "showGrid": show_grid, "transparent": transparent,
@@ -801,8 +801,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
                         if chart_type == "bubble" and eff_title:
                             ax.set_title(eff_title, fontsize=font_size + 1.4, fontweight="bold", color="#111827", pad=22)
                     if opts["borderless"]:
-                        ax.set_xticks([])
-                        ax.set_yticks([])
+                        ax.set_xticks([]); ax.set_yticks([])
                         for sp in ax.spines.values():
                             sp.set_visible(False)
                         fig.subplots_adjust(left=0.02, right=0.98, bottom=0.03, top=0.97)

@@ -172,6 +172,13 @@ def _draw_bar3d(fig: Any, headers: List[str], rows: List[List[str]], colors: Lis
             linewidth=0.25, zsort="average", zorder=10 + rank,
         )
 
+    if opts.get("borderless"):
+        ax.set_axis_off()
+        ax.view_init(elev=elev, azim=azim)
+        box_asp = spec.get("boxAspect")
+        ax.set_box_aspect([float(v) for v in box_asp] if isinstance(box_asp, (list, tuple)) and len(box_asp) == 3 else (max(1.25, nx / 3.1), max(0.82, ny / 1.55), 0.96))
+        fig.subplots_adjust(left=0.0, right=1.0, bottom=0.0, top=1.0)
+        return
     fs = float(opts.get("fontSize", 9.0))
     ax.set_xlim(-0.55, nx - 0.45)
     ax.set_ylim(-0.55, ny - 0.45)
@@ -760,7 +767,8 @@ def render_pro_chart_into_figure(
     spec = opts.get("styleSpec") if isinstance(opts.get("styleSpec"), dict) else {}
     if chart_type == "bar3d":
         _draw_bar3d(fig, headers, rows, colors, cmap_name, spec, opts)
-        fig.subplots_adjust(left=0.04, right=0.94, bottom=0.08, top=0.90)
+        if not opts.get("borderless"):
+            fig.subplots_adjust(left=0.04, right=0.94, bottom=0.08, top=0.90)
     elif chart_type == "area3d_stacked":
         _draw_area3d_stacked(fig, headers, rows, colors, spec, opts)
         fig.tight_layout(pad=0.6)
@@ -790,7 +798,10 @@ def render_pro_chart_into_figure(
         fig.tight_layout(pad=0.6)
     elif chart_type == "surface3d_custom":
         draw_surface3d_custom(fig, headers, rows, colors, cmap_name, spec, opts)
-        fig.subplots_adjust(left=0.04, right=0.92, bottom=0.06, top=0.91)
+        if opts.get("borderless"):
+            fig.subplots_adjust(left=0.0, right=1.0, bottom=0.0, top=1.0)
+        else:
+            fig.subplots_adjust(left=0.04, right=0.92, bottom=0.06, top=0.91)
     elif chart_type == "contour_annotated":
         draw_contour_annotated(fig, headers, rows, colors, cmap_name, spec, opts, _apply_common_axes)
         fig.tight_layout(pad=0.6)
