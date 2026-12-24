@@ -81,7 +81,7 @@ def _persist_figure_dims(store: Any, fig_id: str, w: int, h: int) -> None:
         fig["width"] = w
         fig["height"] = h
         fig["viewBox"] = f"0 0 {w} {h}"
-    cpath = store.scenes_dir / "custom_figures.json"
+    cpath = store.scenes_dir / "_custom_figures.json"
     if cpath.exists():
         items = load_json_checked(cpath, [], LOGGER)
         if isinstance(items, list):
