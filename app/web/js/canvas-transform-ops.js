@@ -471,18 +471,18 @@ export function renderTransformHandles(selG, rx, ry, rw, rh, ids, sc, coarse, fi
     selG.appendChild(bar);
   }
 
-  // Oriented Lollipop Rotation Handle anchored BELOW the selection box (stays completely clear of top floating bar!)
+  // Oriented Lollipop Rotation Handle anchored ABOVE the selection box (natural clockwise drag-right feel!)
   const canRotate = unlocked.some((id) => {
     const it = findItem(id, fig);
     return it && !it.isAiRegion && it.addType !== "connector";
   });
   if (canRotate) {
     const rmx = rx + rw / 2;
-    const off = coarse ? 30 : 26;
-    const rmy = ry + rh + off;
+    const off = coarse ? 28 : 22;
+    const rmy = ry - off;
     const stem = document.createElementNS(ns, "line");
-    stem.setAttribute("x1", rmx.toFixed(1)); stem.setAttribute("y1", (ry + rh).toFixed(1));
-    stem.setAttribute("x2", rmx.toFixed(1)); stem.setAttribute("y2", (rmy - 7).toFixed(1));
+    stem.setAttribute("x1", rmx.toFixed(1)); stem.setAttribute("y1", ry.toFixed(1));
+    stem.setAttribute("x2", rmx.toFixed(1)); stem.setAttribute("y2", (rmy + 7).toFixed(1));
     stem.setAttribute("stroke", sc); stem.setAttribute("stroke-width", "1.25"); stem.setAttribute("pointer-events", "none");
     selG.appendChild(stem);
 

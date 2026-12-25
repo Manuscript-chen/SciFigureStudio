@@ -100,20 +100,21 @@ export function updateFloatBar() {
   const envBottom = rotR ? Math.max(selBottom, rotR.bottom - stR.top) : selBottom;
 
   let left = Math.max(8, Math.min(stR.width - fw - 8, (nr.left - stR.left) + nr.width / 2 - fw / 2));
-  let top = envTop - fh - 12;
+  // Generous 20px air above top rotation handle hit ring so the toolbar NEVER crowds or blocks rotation!
+  let top = envTop - fh - 20;
   if (top < hudBottom) {
-    const below = envBottom + 12;
+    const below = envBottom + 18;
     if (below + fh <= dockTop) {
       top = below;
     } else {
       const aboveSafe = hudBottom;
       const belowSafe = Math.max(hudBottom, dockTop - fh);
-      const hitsRot = (y) => rotR && (y < (rotR.bottom - stR.top + 4)) && (y + fh > (rotR.top - stR.top - 4));
+      const hitsRot = (y) => rotR && (y < (rotR.bottom - stR.top + 8)) && (y + fh > (rotR.top - stR.top - 8));
       top = hitsRot(aboveSafe) && !hitsRot(belowSafe) ? belowSafe : aboveSafe;
       if (hitsRot(top) && rotR) {
         const rxL = rotR.left - stR.left, rxR = rotR.right - stR.left;
-        if (rxR + 12 + fw <= stR.width - 8) left = rxR + 12;
-        else if (rxL - 12 - fw >= 8) left = rxL - 12 - fw;
+        if (rxR + 14 + fw <= stR.width - 8) left = rxR + 14;
+        else if (rxL - 14 - fw >= 8) left = rxL - 14 - fw;
       }
     }
   }

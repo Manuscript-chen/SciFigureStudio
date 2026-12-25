@@ -84,20 +84,20 @@ export function positionAiInlineBar() {
   const envBottom = rotR ? Math.max(a.bottom, rotR.bottom - stR.top) : a.bottom;
 
   let left = Math.max(pad, Math.min(a.stageW - bw - pad, a.left + a.width / 2 - bw / 2));
-  let top = envTop - bh - 12;
+  let top = envTop - bh - 20;
   if (top < hudBottom) {
-    const below = envBottom + 12;
+    const below = envBottom + 18;
     if (below + bh <= dockTop) {
       top = below;
     } else {
       const aboveSafe = hudBottom;
       const belowSafe = Math.max(hudBottom, dockTop - bh);
-      const hitsRot = (y) => rotR && (y < (rotR.bottom - stR.top + 4)) && (y + bh > (rotR.top - stR.top - 4));
+      const hitsRot = (y) => rotR && (y < (rotR.bottom - stR.top + 8)) && (y + bh > (rotR.top - stR.top - 8));
       top = hitsRot(aboveSafe) && !hitsRot(belowSafe) ? belowSafe : aboveSafe;
       if (hitsRot(top) && rotR) {
         const rxL = rotR.left - stR.left, rxR = rotR.right - stR.left;
-        if (rxR + 12 + bw <= a.stageW - pad) left = rxR + 12;
-        else if (rxL - 12 - bw >= pad) left = rxL - 12 - bw;
+        if (rxR + 14 + bw <= a.stageW - pad) left = rxR + 14;
+        else if (rxL - 14 - bw >= pad) left = rxL - 14 - bw;
       }
     }
   }
