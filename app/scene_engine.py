@@ -466,9 +466,10 @@ class SceneStore:
                     side = op.get("side", "top")
                     x = rb["x"] + rb["w"] / 2 - w / 2
                     y = (rb["y"] - h - 4) if side == "top" else (rb["y"] + rb["h"] + 4)
+            raw_align = str(op.get("align") or op.get("text_align") or "middle").strip().lower()
             item = {
                 "id": nid, "isAdded": True, "addType": "text", "kind": "text",
-                "label": str(op.get("text", "新文本框"))[:16],
+                "label": str(op.get("label") or op.get("text", "新文本框"))[:28],
                 "x": round(x, 1), "y": round(y, 1),
                 "w": w, "h": h,
                 "text": str(op.get("text", "新文本框")),
@@ -477,7 +478,7 @@ class SceneStore:
                 "bold": bool(op.get("bold", False)), "fontWeight": op.get("font_weight"),
                 "italic": bool(op.get("italic", False)),
                 "underline": bool(op.get("underline", False)),
-                "textAlign": {"left": "start", "center": "middle", "right": "end"}.get(str(op.get("align", "middle")).strip().lower(), str(op.get("align", "middle"))),
+                "textAlign": {"left": "start", "center": "middle", "right": "end"}.get(raw_align, raw_align),
                 "colorHex": str(op.get("color", "#0f172a")),
                 "whiteHalo": bool(op.get("white_halo", False)),
                 "boxFill": str(op.get("box_fill", "")),

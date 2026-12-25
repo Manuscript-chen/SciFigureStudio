@@ -11,7 +11,7 @@ from typing import Set, Tuple
 
 ALLOWED_SVG_TAGS: Set[str] = {
     "svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
-    "text", "tspan", "defs", "lineargradient", "radialgradient", "stop", "clippath",
+    "text", "tspan", "textpath", "defs", "lineargradient", "radialgradient", "stop", "clippath",
     "mask", "marker", "pattern", "use", "symbol", "title", "desc", "style",
     "filter", "fegaussianblur", "feoffset", "feflood", "fecomposite",
     "femerge", "femergenode", "fecolormatrix", "fedropshadow", "feblend",
