@@ -176,6 +176,10 @@ def _draw_bar_err(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
         if opts.get("showSig", False) and len(vals) >= 2:
             warnings.warn("汇总柱状图未提供样本量 n 或 p 值列，已跳过显著性星号绘制以确保统计真实性。")
         ax.set_ylim(ymin, ymax + span * (0.10 if not spec.get("showBarValues", True) else 0.18))
+    if spec.get("ylim") and len(spec["ylim"]) == 2:
+        ax.set_ylim(float(spec["ylim"][0]), float(spec["ylim"][1]))
+    if "yticks" in spec and spec["yticks"] is not None:
+        ax.set_yticks(spec["yticks"])
 
 
 def _draw_line_band(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:

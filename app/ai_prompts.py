@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 
 from style_profile_loader import format_style_profile_block, resolve_style_profile
 
-PROMPT_VERSION = "v3.10"
+PROMPT_VERSION = "v3.15"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -207,10 +207,10 @@ def build_canvas_ai_prompt(
             f"步骤 4（六维出版级审美自检与精修）：执行 `\"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id}`，立刻用读图工具高分辨率打开返回的 `pngPath`，从六个维度以顶刊/国奖审稿人零容忍眼光自查：\n"
             "  ① **构图平衡与视觉主角**：主次是否一眼分明、是否歪斜或头重脚轻？\n"
             "  ② **视觉引导与逻辑因果**：顺着箭头或面板标号能否不看正文就读懂完整科学逻辑？\n"
-            "  ③ **色彩克制与灰度辨识**：色相是否克制和谐、黑白打印后是否仍层次分明？\n"
+            "  ③ **色彩克制、跨子图同组一致与灰度辨识**：色相是否克制和谐、同一组别/方案在多幅关联子图中的颜色是否完全绑定一致、黑白打印后是否仍层次分明？\n"
             "  ④ **字体层级与对比度**：标题/面板标号/正文/微注字号落差是否清晰、有无淡字或截断？\n"
             "  ⑤ **留白呼吸感与去 AI 味**：有无多余 PPT 粗框、空洞装饰图标、大块失衡白洞或拥挤窒息？\n"
-            "  ⑥ **6 项硬指标全为 0**：`overlapCount / textLineHitCount / textBorderHitCount / oobCount / stickFigureCount / placeholderDotCount` 必须全部清零！\n"
+            "  ⑥ **6 项硬指标 + `inspect` 启发式诊断全清零**：`overlapCount / textLineHitCount / textBorderHitCount / oobCount / stickFigureCount / placeholderDotCount` 必须全部清零，且 `inspect` 无残留 `TEXT_OVERLAP / OUT_OF_BOUNDS` 告警！\n"
             "  针对发现的审美或几何问题提交 1~2 轮批量 `apply` 精修并再次 `render` 目视复核确认，收尾时用简洁中文汇报你的设计规划、参考锚点、可编辑层数与 6 项自检结果。\n\n"
             f"{_CANVAS_OPS_CHEATSHEET}\n"
             f"{prof_block}"

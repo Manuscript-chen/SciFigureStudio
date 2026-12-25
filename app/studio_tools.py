@@ -511,7 +511,7 @@ def main() -> int:
             if kind == "text":
                 extra = f"|fs={it.get('fontSize','')} fw={it.get('fontWeight','')} ff={it.get('fontFamily','')} col={it.get('colorHex','')} rot={it.get('rotate',0)}"
             elif kind == "connector":
-                extra = f"|st={it.get('connStyle',it.get('style',''))} sw={it.get('strokeWidth','')} col={it.get('strokeHex',it.get('colorHex',''))} dash={it.get('dash','none')}"
+                extra = f"|st={it.get('connStyle',it.get('style',''))} sw={it.get('strokeWidth','')} col={it.get('strokeHex',it.get('colorHex',''))} dash={it.get('strokeDash',it.get('dash','none'))}"
             elif kind == "chart":
                 cspec = it.get("chartSpec") if isinstance(it.get("chartSpec"), dict) else {}
                 extra = f"|ct={cspec.get('chartType', it.get('chartType', ''))} bl={cspec.get('borderless', it.get('borderless', False))}"
