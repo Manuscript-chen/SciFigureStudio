@@ -289,9 +289,9 @@ function renderPropsTab(body, fig) {
       <div class="sec">
         <div class="sec-hd"><span>字体与段落排版</span></div>
         <div id="propFontWrap"></div>
-        <div class="row">
-          <button type="button" class="btn-sm" id="btnFDec" style="flex:1;">A−</button>
-          <button type="button" class="btn-sm" id="btnFInc" style="flex:1;">A+</button>
+        <div class="row txt-fmt-row">
+          <button type="button" class="btn-sm" id="btnFDec">A−</button>
+          <button type="button" class="btn-sm" id="btnFInc">A+</button>
           <button type="button" class="btn-sm ${isB ? "active" : ""}" id="btnFB"><b>B</b></button>
           <button type="button" class="btn-sm ${isI ? "active" : ""}" id="btnFI"><i>I</i></button>
           <button type="button" class="btn-sm ${isU ? "active" : ""}" id="btnFU"><u>U</u></button>

@@ -68,17 +68,38 @@ export function positionAiInlineBar() {
   if (!bar || !_open) return;
   const a = _computeAnchorRect();
   if (!a) return;
+  const stage = document.getElementById("canvasStage");
+  const stR = stage.getBoundingClientRect();
+  const rotNode = document.querySelector('#selBoxG circle.rot-handle[data-rotate="1"]');
+  const rotR = rotNode ? rotNode.getBoundingClientRect() : null;
+  const hudEl = document.getElementById("canvasHudRow");
+  const hudBottom = hudEl ? Math.max(54, (hudEl.getBoundingClientRect().bottom - stR.top) + 8) : 54;
+  const dockEl = document.getElementById("floatingDock");
+  const dockTop = (dockEl && dockEl.offsetHeight > 0) ? ((dockEl.getBoundingClientRect().top - stR.top) - 8) : (a.stageH - 64);
+
   const bw = bar.offsetWidth || 430;
   const bh = bar.offsetHeight || 92;
   const pad = 10;
-  const left = Math.max(pad, Math.min(a.stageW - bw - pad, a.left + a.width / 2 - bw / 2));
-  // Keep >= 42px above selection so top rotation lollipop handle is NEVER obscured
-  let top = a.top - bh - 42;
-  if (top < 54) {
-    // Flip below selection when close to top canvas HUD / edge
-    const below = a.bottom + 14;
-    if (below + bh <= a.stageH - 64) top = below;
-    else top = Math.max(54, Math.min(a.stageH - bh - 66, below));
+  const envTop = rotR ? Math.min(a.top, rotR.top - stR.top) : a.top;
+  const envBottom = rotR ? Math.max(a.bottom, rotR.bottom - stR.top) : a.bottom;
+
+  let left = Math.max(pad, Math.min(a.stageW - bw - pad, a.left + a.width / 2 - bw / 2));
+  let top = envTop - bh - 12;
+  if (top < hudBottom) {
+    const below = envBottom + 12;
+    if (below + bh <= dockTop) {
+      top = below;
+    } else {
+      const aboveSafe = hudBottom;
+      const belowSafe = Math.max(hudBottom, dockTop - bh);
+      const hitsRot = (y) => rotR && (y < (rotR.bottom - stR.top + 4)) && (y + bh > (rotR.top - stR.top - 4));
+      top = hitsRot(aboveSafe) && !hitsRot(belowSafe) ? belowSafe : aboveSafe;
+      if (hitsRot(top) && rotR) {
+        const rxL = rotR.left - stR.left, rxR = rotR.right - stR.left;
+        if (rxR + 12 + bw <= a.stageW - pad) left = rxR + 12;
+        else if (rxL - 12 - bw >= pad) left = rxL - 12 - bw;
+      }
+    }
   }
   bar.style.left = `${Math.round(left)}px`;
   bar.style.top = `${Math.round(top)}px`;

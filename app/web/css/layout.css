@@ -25,7 +25,12 @@
   .tb-zone-left {
     flex: 1;
     min-width: 0;
+  }
+  #projNameLabel {
+    max-width: 164px;
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .tb-zone-right {
     flex-shrink: 0;
@@ -67,6 +72,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
+    flex: 0 1 auto;
     min-width: 0;
     overflow-x: auto;
     scrollbar-width: none;
@@ -155,6 +161,7 @@
   .left-pane-bd {
     flex: 1;
     overflow-y: auto;
+    overflow-x: hidden;
     padding: 8px;
     display: flex;
     flex-direction: column;
@@ -496,32 +503,45 @@
     opacity: 0.78;
   }
 
-  /* Top-Left Live Canvas HUD (Whisper-Light Chrome) */
-  .canvas-hud {
+  /* Unified Responsive Top HUD Row (Left Tools + Right Zoom Pill — Zero Collision) */
+  .canvas-hud-row {
     position: absolute;
-    top: 14px;
-    left: 16px;
+    top: 12px;
+    left: 14px;
+    right: 14px;
     z-index: var(--z-hud);
     display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .canvas-stage:not(.no-rulers) .canvas-hud-row {
+    top: 22px;
+    left: 22px;
+  }
+
+  /* Top-Left Live Canvas HUD (Whisper-Light Chrome) */
+  .canvas-hud {
+    pointer-events: auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 3px;
     padding: 3px 4px;
+    max-width: 100%;
     background: var(--chrome);
     border: 1px solid var(--line);
     border-radius: var(--r-md);
     box-shadow: var(--sh-sm);
   }
-  .canvas-stage:not(.no-rulers) .canvas-hud {
-    top: 24px;
-    left: 24px;
-  }
 
   /* Top-Right Compact Zoom Pill */
   .canvas-zoom-hud {
-    position: absolute;
-    top: 14px;
-    right: 16px;
-    z-index: var(--z-hud);
+    pointer-events: auto;
+    margin-left: auto;
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -533,9 +553,6 @@
     font-size: 11.5px;
     color: var(--ink-2);
     font-variant-numeric: tabular-nums;
-  }
-  .canvas-stage:not(.no-rulers) .canvas-zoom-hud {
-    top: 24px;
   }
   .zoom-val-btn {
     min-width: 42px;
@@ -575,7 +592,12 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--r-lg);
     box-shadow: var(--sh-dock);
-    max-width: calc(100% - 28px);
+    max-width: calc(100% - 24px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .floating-dock::-webkit-scrollbar {
+    display: none;
   }
   .dock-tool {
     height: 36px;
@@ -686,6 +708,7 @@
   .side-body {
     flex: 1;
     overflow-y: auto;
+    overflow-x: hidden;
     min-height: 0;
     padding-bottom: 24px;
   }
@@ -701,6 +724,7 @@
     min-height: 0;
     overflow: hidden;
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
     z-index: var(--z-sidebar);
     transition: opacity var(--dur-fast) var(--ease-out);
@@ -710,6 +734,7 @@
     border-left-width: 1px;
     box-shadow: -4px 0 18px rgba(15, 23, 42, 0.06);
     opacity: 1;
+    visibility: visible;
     pointer-events: auto;
   }
   .ai-drawer.open.is-wide {
@@ -775,7 +800,8 @@
       pointer-events: none;
       box-shadow: var(--sh-pop);
     }
-    #btnPickProject[data-tip]:not([data-tip=""]):hover::after {
+    #btnPickProject[data-tip]:not([data-tip=""]):hover::after,
+    .canvas-hud [data-tip]:not([data-tip=""]):hover::after {
       right: auto;
       left: 0;
       max-width: 420px;

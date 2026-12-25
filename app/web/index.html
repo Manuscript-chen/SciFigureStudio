@@ -115,46 +115,63 @@
       <div class="ruler-v"></div>
     </div>
 
-    <!-- Top-Left Live Canvas HUD (Quiet Hairline Chrome) -->
-    <div class="canvas-hud" role="toolbar" aria-label="画布实时工具">
-      <button type="button" class="hud-btn" id="btnCompare">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-        <span>对比原图</span>
-      </button>
-      <button type="button" class="hud-btn" id="btnPickMode" aria-pressed="false">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke-dasharray="3 2"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14.5 17.5l2.2 2.2 4.3-4.5"/></svg>
-        <span>选件</span>
-      </button>
-      <button type="button" class="hud-btn hud-ai-pick hud-desk-extra" id="btnHudAiRegion" data-tool="ai_region">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5" stroke-dasharray="4 3"/><path d="M12 7.5l1.1 3.1L16.2 12l-3.1 1.1L12 16.2l-1.1-3.1L7.8 12l3.1-1.1z"/></svg>
-        <span>框选交给 AI</span>
-      </button>
-      <span class="hud-sep is-hidden" id="overlapHudSep" aria-hidden="true"></span>
-      <button type="button" class="hud-btn is-hidden" id="btnOverlapBadge">重叠 0</button>
-      <span class="hud-sep is-hidden" id="fontWarnHudSep" aria-hidden="true"></span>
-      <button type="button" class="hud-btn is-hidden" id="btnFontPtWarn">字号偏小</button>
-      <span class="hud-sep hud-desk-extra" aria-hidden="true"></span>
-      <button type="button" class="hud-btn hud-desk-extra" id="btnFormatPainter">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.37 2.63L14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3z"/><path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7"/></svg>
-        <span>格式刷</span>
-      </button>
-      <button type="button" class="hud-btn hud-desk-extra" id="btnEyedropTool">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 22l1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4z"/></svg>
-        <span>吸管</span>
-      </button>
-      <div class="pop-wrap hud-desk-extra">
-        <button type="button" class="hud-btn" id="btnAlignMenu" aria-haspopup="menu" aria-expanded="false">
-          <span>对齐</span>
-          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+    <!-- Unified Responsive Top HUD Row (Left Tools + Right Zoom Pill — Zero Collision at Any Width) -->
+    <div class="canvas-hud-row" id="canvasHudRow">
+      <div class="canvas-hud" role="toolbar" aria-label="画布实时工具">
+        <button type="button" class="hud-btn" id="btnCompare">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>对比原图</span>
         </button>
+        <button type="button" class="hud-btn" id="btnPickMode" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke-dasharray="3 2"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14.5 17.5l2.2 2.2 4.3-4.5"/></svg>
+          <span>选件</span>
+        </button>
+        <button type="button" class="hud-btn hud-ai-pick hud-desk-extra" id="btnHudAiRegion" data-tool="ai_region">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5" stroke-dasharray="4 3"/><path d="M12 7.5l1.1 3.1L16.2 12l-3.1 1.1L12 16.2l-1.1-3.1L7.8 12l3.1-1.1z"/></svg>
+          <span>框选交给 AI</span>
+        </button>
+        <span class="hud-sep is-hidden" id="overlapHudSep" aria-hidden="true"></span>
+        <button type="button" class="hud-btn is-hidden" id="btnOverlapBadge">重叠 0</button>
+        <span class="hud-sep is-hidden" id="fontWarnHudSep" aria-hidden="true"></span>
+        <button type="button" class="hud-btn is-hidden" id="btnFontPtWarn">字号偏小</button>
+        <span class="hud-sep hud-desk-extra" aria-hidden="true"></span>
+        <button type="button" class="hud-btn hud-desk-extra" id="btnFormatPainter">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.37 2.63L14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3z"/><path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7"/></svg>
+          <span>格式刷</span>
+        </button>
+        <button type="button" class="hud-btn hud-desk-extra" id="btnEyedropTool">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 22l1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4z"/></svg>
+          <span>吸管</span>
+        </button>
+        <div class="pop-wrap hud-desk-extra">
+          <button type="button" class="hud-btn" id="btnAlignMenu" aria-haspopup="menu" aria-expanded="false">
+            <span>对齐</span>
+            <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+          </button>
+        </div>
+        <button type="button" class="hud-btn hud-desk-extra" id="btnLayoutStudio">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+          <span>拼版</span>
+        </button>
+        <button type="button" class="hud-btn mob-only" id="mBtnTextbox">文本框</button>
+        <button type="button" class="hud-btn mob-only" id="btnMobileFit">适配</button>
+        <span class="vision-chip is-hidden" id="sbVisionTag"></span>
       </div>
-      <button type="button" class="hud-btn hud-desk-extra" id="btnLayoutStudio">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
-        <span>拼版</span>
-      </button>
-      <button type="button" class="hud-btn mob-only" id="mBtnTextbox">文本框</button>
-      <button type="button" class="hud-btn mob-only" id="btnMobileFit">适配</button>
-      <span class="vision-chip is-hidden" id="sbVisionTag"></span>
+
+      <!-- Top-Right Minimal Zoom & Pan Pill -->
+      <div class="canvas-zoom-hud" aria-label="画布缩放与视角平移">
+        <button type="button" class="hud-btn hud-pan-btn" id="btnPanTool" data-tool="pan" aria-label="抓手平移视角 (快捷键 H 或按住空格拖拽)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+          <span>抓手</span>
+        </button>
+        <span class="hud-sep" aria-hidden="true"></span>
+        <button type="button" class="hud-btn" id="btnZoomOut" title="缩小" aria-label="缩小">−</button>
+        <button type="button" class="zoom-val-btn" id="zoomVal" aria-label="重置缩放为 100%">100%</button>
+        <button type="button" class="hud-btn" id="btnZoomIn" title="放大" aria-label="放大">+</button>
+        <button type="button" class="hud-btn" id="btnZoomFit">适配</button>
+        <button type="button" class="hud-btn zoom-help-btn" id="btnZoomHint" data-tip="滚轮缩放 · 空格拖动画布 · Shift/Alt + 滚轮平移" aria-label="缩放与平移快捷键提示">?</button>
+        <span class="live-dot is-hidden" id="sbLiveStatus">离线</span>
+      </div>
     </div>
 
     <div class="stage-banner" id="origBanner">正在对比原图（松开返回编辑）</div>
@@ -217,21 +234,6 @@
         <span>模板</span>
       </button>
     </nav>
-
-    <!-- Top-Right Minimal Zoom & Pan Pill -->
-    <div class="canvas-zoom-hud" aria-label="画布缩放与视角平移">
-      <button type="button" class="hud-btn hud-pan-btn" id="btnPanTool" data-tool="pan" aria-label="抓手平移视角 (快捷键 H 或按住空格拖拽)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
-        <span>抓手</span>
-      </button>
-      <span class="hud-sep" aria-hidden="true"></span>
-      <button type="button" class="hud-btn" id="btnZoomOut" title="缩小" aria-label="缩小">−</button>
-      <button type="button" class="zoom-val-btn" id="zoomVal" aria-label="重置缩放为 100%">100%</button>
-      <button type="button" class="hud-btn" id="btnZoomIn" title="放大" aria-label="放大">+</button>
-      <button type="button" class="hud-btn" id="btnZoomFit">适配</button>
-      <button type="button" class="hud-btn zoom-help-btn" id="btnZoomHint" data-tip="滚轮缩放 · 空格拖动画布 · Shift/Alt + 滚轮平移" aria-label="缩放与平移快捷键提示">?</button>
-      <span class="live-dot is-hidden" id="sbLiveStatus">离线</span>
-    </div>
   </section>
 
   <!-- Right Unified 3-Tab Workspace (Format Props | Same-Type Swap | AI Co-Working) -->

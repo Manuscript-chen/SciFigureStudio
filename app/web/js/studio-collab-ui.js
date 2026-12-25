@@ -107,11 +107,14 @@ export function updateVenueFontWarning() {
   });
   _smallTextIds = hits;
   if (hits.length > 0 && Number.isFinite(minPt)) {
-    btn.textContent = `${VENUE_LABEL[APP.venueSpec || "nsfc_a4"]}最小 ${minPt.toFixed(1)}pt (${hits.length})`;
+    const vLbl = VENUE_LABEL[APP.venueSpec || "nsfc_a4"] || "通栏";
+    btn.textContent = `最小 ${minPt.toFixed(1)}pt (${hits.length})`;
+    btn.dataset.tip = `${vLbl}下有 ${hits.length} 处印刷字号小于 5.2pt，点击全选`;
     btn.classList.remove("is-hidden");
     btn.classList.add("has-warn");
     sep?.classList.remove("is-hidden");
   } else {
+    btn.dataset.tip = "";
     btn.classList.add("is-hidden");
     btn.classList.remove("has-warn");
     sep?.classList.add("is-hidden");

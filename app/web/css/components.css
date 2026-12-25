@@ -778,10 +778,19 @@
   .swap-ic-tile svg { width: 20px; height: 20px; }
   .swap-ic-tile span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .swap-ic-tile.active { border-color: var(--sel-blue); background: var(--sel-soft); color: var(--sel-blue); font-weight: 600; }
-  .pop-grid-4 {
+  .pop-grid-4,
+  .pop-grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
+  }
+  .txt-fmt-row {
+    gap: 4px;
+  }
+  .txt-fmt-row .btn-sm {
+    flex: 1;
+    min-width: 0;
+    padding: 0 4px;
   }
   .pair-layout {
     display: flex;
@@ -913,17 +922,48 @@
   }
 
   /* Layers List (Name NEVER crushed by trailing action tools!) */
-  .layer-row {
-    position: relative;
+  .layer-group-hd {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 50px 6px 7px;
+    gap: 4px;
+    padding: 5px 6px 5px 4px;
     border-radius: var(--r-xs);
     font-size: 12px;
     color: var(--ink);
     cursor: pointer;
-    min-height: 30px;
+    min-height: 28px;
+    min-width: 0;
+  }
+  .layer-group-hd.active {
+    background: var(--sel-soft);
+    color: var(--sel-blue);
+  }
+  .layer-group-hd .layer-name {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
+  }
+  .layer-group-hd .layer-name strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .layer-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 68px 5px 7px;
+    border-radius: var(--r-xs);
+    font-size: 12px;
+    color: var(--ink);
+    cursor: pointer;
+    min-height: 29px;
+    min-width: 0;
   }
   .layer-row.active {
     background: var(--sel-soft);
@@ -1502,9 +1542,11 @@
     position: absolute;
     z-index: var(--z-float);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 3px;
     padding: 4px 5px;
+    max-width: calc(100% - 16px);
     background: var(--chrome);
     border: 1px solid var(--line-strong);
     border-radius: var(--r-md);
@@ -1599,9 +1641,9 @@
     padding-left: 22px;
   }
   .layer-mini {
-    min-width: 22px;
-    height: 22px;
-    padding: 0 4px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 3px;
     border-radius: 4px;
     display: inline-grid;
     place-items: center;
@@ -2054,7 +2096,6 @@
     margin: 0 2px;
   }
   .layer-gcnt {
-    margin-left: 5px;
     padding: 0 5px;
     border-radius: 99px;
     background: var(--inset);
@@ -2062,22 +2103,48 @@
     font-size: 10px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
   }
   .layer-batch-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px 7px;
+    border-radius: var(--r-sm);
+    background: var(--sel-soft);
+    border: 1px solid var(--sel-blue);
+    min-width: 0;
+  }
+  .layer-batch-hd {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    padding: 5px 7px;
-    border-radius: var(--r-sm);
-    background: var(--sel-soft);
-    border: 1px solid var(--sel-blue);
+    min-width: 0;
   }
   .layer-batch-cnt {
     font-size: 11px;
     font-weight: 600;
     color: var(--sel-blue);
     white-space: nowrap;
+  }
+  .layer-batch-clr {
+    font-size: 10.5px;
+    color: var(--ink-2);
+    padding: 1px 4px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .layer-batch-acts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .layer-batch-acts .btn-sm.btn-xs {
+    padding: 0 2px;
+    height: 24px;
+    font-size: 11px;
+    min-width: 0;
   }
   .layer-ungroup-drop {
     padding: 6px;
@@ -2159,6 +2226,8 @@
     .btn-sm:hover:not(.active):not(.danger):not(.ai):not(:disabled),
     .fb-btn:hover,
     .layer-row:hover:not(.active),
+    .layer-group-hd:hover:not(.active),
+    .layer-batch-clr:hover,
     .layer-act:hover,
     .layer-mini:hover:not(.armed),
     .pick-btn:hover:not(:disabled):not(.primary),

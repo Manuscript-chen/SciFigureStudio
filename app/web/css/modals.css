@@ -257,9 +257,16 @@
     background: var(--panel);
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
+    min-width: 0;
     font-size: 12px;
     color: var(--ink);
+  }
+  .pick-tile span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .pick-tile.active {
     border-color: var(--sel-blue);

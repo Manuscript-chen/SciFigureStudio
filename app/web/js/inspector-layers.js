@@ -254,8 +254,11 @@ export function renderLayersTab(body, fig, renderSidebarCb) {
   }
 
   const batchBar = APP.selectedIds.length >= 2 ? `<div class="layer-batch-bar">
-    <span class="layer-batch-cnt">已选 ${APP.selectedIds.length}</span>
-    <div class="row" style="gap:3px;">
+    <div class="layer-batch-hd">
+      <span class="layer-batch-cnt">已选 ${APP.selectedIds.length} 项</span>
+      <button type="button" class="layer-batch-clr" id="btnLBatchClear">取消</button>
+    </div>
+    <div class="layer-batch-acts">
       <button type="button" class="btn-sm btn-xs" id="btnLBatchHide">隐/显</button>
       <button type="button" class="btn-sm btn-xs" id="btnLBatchLock">锁定</button>
       <button type="button" class="btn-sm btn-xs" id="btnLBatchGroup">成组</button>
@@ -283,6 +286,11 @@ export function renderLayersTab(body, fig, renderSidebarCb) {
   document.getElementById("btnToggleHiddenLayers")?.addEventListener("click", () => { _showHiddenLayers = !_showHiddenLayers; renderSidebarCb(); });
 
   // Multi-select batch actions
+  document.getElementById("btnLBatchClear")?.addEventListener("click", () => {
+    APP.selectedIds = [];
+    renderCanvas();
+    renderSidebarCb();
+  });
   document.getElementById("btnLBatchHide")?.addEventListener("click", () => {
     pushHistory();
     const anyVis = APP.selectedIds.some((id) => !isItemHidden(findItem(id, fig), sc));

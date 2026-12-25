@@ -66,8 +66,8 @@ export function renderSameTypeSwapTab(body, fig) {
             <div class="swap-lbl">${escAttr(b.n)}</div>
           </button>`).join("")}</div>
         <div class="row">
-          <button type="button" class="btn-sm" id="btnSwapOpenBioLib" style="flex:1;">浏览全部 Bioicons</button>
-          <button type="button" class="btn-sm ai" id="btnSwapAiGen" style="flex:1;">AI 生成同类插图</button>
+          <button type="button" class="btn-sm" id="btnSwapOpenBioLib" style="flex:1;min-width:0;padding:0 6px;">全部矢量库</button>
+          <button type="button" class="btn-sm ai" id="btnSwapAiGen" style="flex:1;min-width:0;padding:0 6px;">AI 生成插图</button>
         </div>
       </div>`;
     body.querySelectorAll("[data-swap-bio]").forEach((btn) => {
@@ -101,8 +101,8 @@ export function renderSameTypeSwapTab(body, fig) {
             <span>${escAttr(ic.n)}</span>
           </button>`).join("")}</div>
         <div class="row">
-          <button type="button" class="btn-sm" id="btnSwapOpenIconLib" style="flex:1;">浏览全部图标库</button>
-          <button type="button" class="btn-sm ai" id="btnSwapAiGen" style="flex:1;">AI 生成同型图标</button>
+          <button type="button" class="btn-sm" id="btnSwapOpenIconLib" style="flex:1;min-width:0;padding:0 6px;">全部图标库</button>
+          <button type="button" class="btn-sm ai" id="btnSwapAiGen" style="flex:1;min-width:0;padding:0 6px;">AI 生成图标</button>
         </div>
       </div>`;
     body.querySelectorAll("[data-swap-ic]").forEach((b) => {

@@ -87,10 +87,36 @@ export function updateFloatBar() {
   fb.innerHTML = html;
   fb.classList.add("show");
   const fw = fb.offsetWidth || 230, fh = fb.offsetHeight || 34;
-  const left = Math.max(8, Math.min(stR.width - fw - 8, (nr.left - stR.left) + nr.width / 2 - fw / 2));
-  // Keep >= 38px clearance above selection box so top rotation lollipop handle is NEVER covered!
-  let top = (nr.top - stR.top) - fh - 38;
-  if (top < 8) top = Math.min(stR.height - fh - 8, (nr.bottom - stR.top) + 14);
+  const rotNode = document.querySelector('#selBoxG circle.rot-handle[data-rotate="1"]');
+  const rotR = rotNode ? rotNode.getBoundingClientRect() : null;
+  const hudEl = document.getElementById("canvasHudRow");
+  const hudBottom = hudEl ? Math.max(54, (hudEl.getBoundingClientRect().bottom - stR.top) + 8) : 54;
+  const dockEl = document.getElementById("floatingDock");
+  const dockTop = (dockEl && dockEl.offsetHeight > 0) ? ((dockEl.getBoundingClientRect().top - stR.top) - 8) : (stR.height - 64);
+
+  const selTop = nr.top - stR.top;
+  const selBottom = nr.bottom - stR.top;
+  const envTop = rotR ? Math.min(selTop, rotR.top - stR.top) : selTop;
+  const envBottom = rotR ? Math.max(selBottom, rotR.bottom - stR.top) : selBottom;
+
+  let left = Math.max(8, Math.min(stR.width - fw - 8, (nr.left - stR.left) + nr.width / 2 - fw / 2));
+  let top = envTop - fh - 12;
+  if (top < hudBottom) {
+    const below = envBottom + 12;
+    if (below + fh <= dockTop) {
+      top = below;
+    } else {
+      const aboveSafe = hudBottom;
+      const belowSafe = Math.max(hudBottom, dockTop - fh);
+      const hitsRot = (y) => rotR && (y < (rotR.bottom - stR.top + 4)) && (y + fh > (rotR.top - stR.top - 4));
+      top = hitsRot(aboveSafe) && !hitsRot(belowSafe) ? belowSafe : aboveSafe;
+      if (hitsRot(top) && rotR) {
+        const rxL = rotR.left - stR.left, rxR = rotR.right - stR.left;
+        if (rxR + 12 + fw <= stR.width - 8) left = rxR + 12;
+        else if (rxL - 12 - fw >= 8) left = rxL - 12 - fw;
+      }
+    }
+  }
   fb.style.left = `${left.toFixed(0)}px`;
   fb.style.top = `${top.toFixed(0)}px`;
 

@@ -471,20 +471,18 @@ export function renderTransformHandles(selG, rx, ry, rw, rh, ids, sc, coarse, fi
     selG.appendChild(bar);
   }
 
-  // Oriented Lollipop Rotation Handle (orbits cleanly with the box; never flips mid-drag!)
+  // Oriented Lollipop Rotation Handle anchored BELOW the selection box (stays completely clear of top floating bar!)
   const canRotate = unlocked.some((id) => {
     const it = findItem(id, fig);
     return it && !it.isAiRegion && it.addType !== "connector";
   });
   if (canRotate) {
     const rmx = rx + rw / 2;
-    const off = coarse ? 28 : 24;
-    const vh = Number(fig?.height || 540);
-    const placeBelow = APP.dragMode !== "rotate" && Math.abs(rotDeg) < 15 && ry < off + 8 && (ry + rh + off + 8) < vh;
-    const rmy = placeBelow ? (ry + rh + off) : (ry - off);
+    const off = coarse ? 30 : 26;
+    const rmy = ry + rh + off;
     const stem = document.createElementNS(ns, "line");
-    stem.setAttribute("x1", rmx.toFixed(1)); stem.setAttribute("y1", (placeBelow ? (ry + rh) : ry).toFixed(1));
-    stem.setAttribute("x2", rmx.toFixed(1)); stem.setAttribute("y2", (placeBelow ? (rmy - 7) : (rmy + 7)).toFixed(1));
+    stem.setAttribute("x1", rmx.toFixed(1)); stem.setAttribute("y1", (ry + rh).toFixed(1));
+    stem.setAttribute("x2", rmx.toFixed(1)); stem.setAttribute("y2", (rmy - 7).toFixed(1));
     stem.setAttribute("stroke", sc); stem.setAttribute("stroke-width", "1.25"); stem.setAttribute("pointer-events", "none");
     selG.appendChild(stem);
 
