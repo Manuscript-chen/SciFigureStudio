@@ -3,35 +3,35 @@
   "label": "基金 · 大创 NSFC",
   "shortLabel": "基金/大创",
   "language": "zh",
-  "description": "国自然/省自然/大创申报书风格：横版宽幅充实饱满、清晰科研主视觉、因题定制克制色彩与精炼短标。",
+  "description": "顶刊化国自然/大创申报书风格：纯白通透、Nature 级高明度清雅色系、现代无衬线纯黑字体与精炼视觉主导。",
   "preferredFonts": {
-    "heading": "STZhongsong",
-    "body": "STSong",
+    "heading": "Microsoft YaHei",
+    "body": "Microsoft YaHei",
     "math": "Times New Roman"
   },
   "palette": {
-    "primary": "#1f4e79",
-    "secondary": "#2f6f68",
-    "accent": "#b85d28",
-    "neutral": "#2b2d30",
-    "bgTint": "#f6f7f9",
-    "ratio": "68% 纯白与极淡底面，24% 学科定制主辅色，8% 核心突破高亮"
+    "primary": "#4a89c8",
+    "secondary": "#4ba898",
+    "accent": "#e07a5f",
+    "neutral": "#1a202c",
+    "bgTint": "#f7f9fc",
+    "ratio": "70% 纯白与极清透浅色面，24% 高明度清雅主辅色（柔渐变），6% 暖珊瑚重点高亮"
   },
   "preferredAspect": "1.50:1 ~ 1.85:1",
   "densityLimit": {
-    "maxWordsPerBox": 10,
-    "minWhitespacePct": 18,
+    "maxWordsPerBox": 8,
+    "minWhitespacePct": 26,
     "maxBorderedBoxes": 4
   },
-  "searchJournalHints": ["Nature Communications", "Science Advances", "IEEE", "Nature Machine Intelligence"],
+  "searchJournalHints": ["Nature Methods", "Nature Medicine", "Nature Communications", "Science Advances"],
   "rules": [
-    "采用横版宽幅（1.50~1.85:1），构图充实饱满且留白有节奏；正文已有图题时省略图内顶栏总标题。",
-    "中文用 STSong/STZhongsong 配深炭墨 #2B2D30，模块用精炼短词贴近图形，将长句解释留给正文。",
-    "按研究机理原生形态选结构（横/纵分区、耦合主视窗或物理实景+分析轨），仅真实多层硬件/通信堆栈才选用 2.5D 薄板且图形占层板 ≥ 55%。",
-    "底层连线网垫在实体图形下方自然衔接，突出核心科学问题与创新突破路径。"
+    "采用横版宽幅（1.50~1.85:1）与纯白高呼吸底面；正文已有图题时省略图内顶栏总标题，面板标用加粗无衬线小写 a/b/c。",
+    "中文用现代无衬线 Microsoft YaHei/Noto Sans SC 配 Arial 英文数字，≥92% 正文与标题用纯炭黑 #1A202C，避免深棕/暗绿彩色文字墙。",
+    "采用 Nature 级高明度清雅色系（清澄天蓝/薄荷青绿/柔和珊瑚杏/淡薰衣草）配柔和微渐变与 0.75–1.0px 同色细轮廓，拒绝暗沉泥浊配色与粗硬深框。",
+    "高密数据图一律用 add_chart 真绘，实体插画追求 Nature Reviews 级柔和光影立体质感，实拍图须明亮洁净无杂字。"
   ],
   "pitfalls": [
-    "保持横版充实而不以多层套框刷密度。",
-    "紧扣物理与工程原生形态，避开字面比喻图标。"
+    "忌用暗沉土棕/墨绿/深藏青填满标题与边框，忌粗糙简笔火柴人。",
+    "忌浅底色条多行文字卡片墙，保持视觉几何主导与纯白呼吸感。"
   ]
 }
