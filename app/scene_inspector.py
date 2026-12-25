@@ -72,7 +72,7 @@ def inspect_scene_impl(store: Any, fig_id: str) -> Dict[str, Any]:
             id1, t1, b1 = text_boxes[i]
             if re.search(r"[\u4e00-\u9fff]{2,}[ \t]+[\u4e00-\u9fff]{2,}", t1) and len(t1) >= 8:
                 issues.append({"code": "SPACE_PUNCT_ZH", "id": id1, "text": t1, "hint": "Use Chinese '、' or '，' instead of spaces."})
-            if b1["x"] < 2 or b1["y"] < 2 or b1["x"] + b1["w"] > vw - 2 or b1["y"] + b1["h"] > vh - 2:
+            if b1["x"] < -4 or b1["y"] < -4 or b1["x"] + b1["w"] > vw + 4 or b1["y"] + b1["h"] > vh + 4:
                 issues.append({"code": "OUT_OF_BOUNDS", "id": id1, "text": t1, "bbox": b1})
             for j in range(i + 1, len(text_boxes)):
                 id2, t2, b2 = text_boxes[j]
