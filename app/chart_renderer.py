@@ -693,7 +693,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
     clean_spines, show_grid = bool(spec.get("cleanSpines", True)), bool(spec.get("showGrid", True))
     show_legend, show_sig, transparent = bool(spec.get("showLegend", True)), bool(spec.get("showSig", False)), bool(spec.get("transparent", False))
     try:
-        headers, rows = _parse_rows(str(spec.get("csvData") or "")) if str(spec.get("csvData") or "").strip() else (["x", "y"], [["0", "0"], ["1", "1"]])
+        headers, rows = _parse_rows(str(spec.get("csvData") or ""), keep_empty_rows=(chart_type == "grid_map")) if str(spec.get("csvData") or "").strip() else (["x", "y"], [["0", "0"], ["1", "1"]])
     except (ValueError, csv.Error) as exc:
         return {"ok": False, "code": "ERR_CHART_DATA", "error": str(exc)}
     is_bl = bool(spec.get("borderless", False))

@@ -734,8 +734,8 @@ def fetch_basemap_tile(
     prov = TILE_PROVIDERS.get(st_key) or TILE_PROVIDERS["street_gray"]
 
     if zoom is None:
-        chosen_z = 6
-        for z in range(14, 2, -1):
+        chosen_z = 2
+        for z in range(14, 0, -1):
             x0f, y1f = _lonlat_to_tile_f(lon0, lat1, z)
             x1f, y0f = _lonlat_to_tile_f(lon1, lat0, z)
             nx = int(math.floor(x1f)) - int(math.floor(x0f)) + 1
@@ -745,14 +745,14 @@ def fetch_basemap_tile(
                 break
         z = chosen_z
     else:
-        z = max(2, min(15, int(zoom)))
+        z = max(1, min(15, int(zoom)))
 
     x0f, y_top_f = _lonlat_to_tile_f(lon0, lat1, z)
     x1f, y_bot_f = _lonlat_to_tile_f(lon1, lat0, z)
     tx0, tx1 = int(math.floor(x0f)), int(math.floor(x1f))
     ty0, ty1 = int(math.floor(y_top_f)), int(math.floor(y_bot_f))
-    if (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 25:
-        z = max(2, z - 1)
+    while (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 25 and z > 1:
+        z -= 1
         x0f, y_top_f = _lonlat_to_tile_f(lon0, lat1, z)
         x1f, y_bot_f = _lonlat_to_tile_f(lon1, lat0, z)
         tx0, tx1 = int(math.floor(x0f)), int(math.floor(x1f))

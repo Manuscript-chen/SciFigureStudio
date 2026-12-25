@@ -24,7 +24,7 @@ def namespace_svg_ids(svg_body: str, prefix: str) -> str:
     return out
 
 
-def parse_rows(csv_text: str) -> Tuple[List[str], List[List[str]]]:
+def parse_rows(csv_text: str, *, keep_empty_rows: bool = False) -> Tuple[List[str], List[List[str]]]:
     raw = str(csv_text or "").strip()
     if not raw:
         raise ValueError("数据为空，请至少填写一行有效数据。")
@@ -34,7 +34,7 @@ def parse_rows(csv_text: str) -> Tuple[List[str], List[List[str]]]:
     delim = "\t" if ("\t" in lines[0] and "," not in lines[0]) else ","
     parsed = list(csv.reader(lines, delimiter=delim))
     headers = [c.strip() for c in parsed[0]]
-    rows = [[c.strip() for c in r] for r in parsed[1:] if any(c.strip() for c in r)]
+    rows = [[c.strip() for c in r] for r in parsed[1:] if (keep_empty_rows and len(r) >= 2) or any(c.strip() for c in r)]
     if not rows:
         raise ValueError("缺少有效数值行。")
     return headers, rows

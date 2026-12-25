@@ -44,15 +44,27 @@ _PARULA_STOPS = [
 ]
 
 
+_ROCKET_STOPS = [
+    "#03051a", "#1c1044", "#40175c", "#661d5b", "#8c2255",
+    "#b3264b", "#d33b44", "#e75d4d", "#f18264", "#f5a785", "#f7caac", "#faebdd",
+]
+_MAKO_STOPS = [
+    "#0b0405", "#1c1227", "#2e1e3e", "#3c2f5c", "#40497d",
+    "#37659e", "#3482a9", "#379fa8", "#4ab9ad", "#77d1b6", "#b2e4c7", "#def5e5",
+]
+
+
 def ensure_sci_colormaps() -> None:
-    """Register authentic MATLAB parula / parula_r perceptual colormaps globally once."""
+    """Register authentic MATLAB parula and Seaborn rocket/mako perceptual colormaps globally once."""
     import matplotlib as mpl
     from matplotlib.colors import LinearSegmentedColormap
 
-    if "parula" not in mpl.colormaps:
-        mpl.colormaps.register(LinearSegmentedColormap.from_list("parula", _PARULA_STOPS, N=256))
-    if "parula_r" not in mpl.colormaps:
-        mpl.colormaps.register(LinearSegmentedColormap.from_list("parula_r", list(reversed(_PARULA_STOPS)), N=256))
+    for cname, stops in (("parula", _PARULA_STOPS), ("rocket", _ROCKET_STOPS), ("mako", _MAKO_STOPS)):
+        if cname not in mpl.colormaps:
+            mpl.colormaps.register(LinearSegmentedColormap.from_list(cname, stops, N=256))
+        rev = f"{cname}_r"
+        if rev not in mpl.colormaps:
+            mpl.colormaps.register(LinearSegmentedColormap.from_list(rev, list(reversed(stops)), N=256))
 
 
 def _f(val: Any, default: float = float("nan")) -> float:
