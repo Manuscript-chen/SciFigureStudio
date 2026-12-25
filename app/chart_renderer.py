@@ -125,34 +125,46 @@ def _draw_scatter(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
 
 
 def _draw_bar_err(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
+    spec = opts.get("styleSpec") if isinstance(opts.get("styleSpec"), dict) else {}
     labels: List[str] = []
     vals: List[float] = []
-    errs: List[float] = []
+    errs_lo: List[float] = []
+    errs_hi: List[float] = []
+    asym = bool(spec.get("asymmetricErr"))
     for r in rows:
         if len(r) < 2:
             continue
         labels.append(r[0])
         vals.append(_to_float(r[1]))
-        errs.append(abs(_to_float(r[2])) if len(r) >= 3 and r[2] else 0.0)
+        lo = abs(_to_float(r[2])) if len(r) >= 3 and r[2] else 0.0
+        hi = abs(_to_float(r[3])) if (asym and len(r) >= 4 and r[3]) else lo
+        errs_lo.append(lo)
+        errs_hi.append(hi)
     if not labels:
         raise ValueError("误差棒柱状图需要至少 2 列（类别, 均值[, 误差]）。")
 
     x = np.arange(len(labels))
-    bar_colors = [colors[i % len(colors)] for i in range(len(labels))]
+    custom_bar_cols = spec.get("barColors") if isinstance(spec.get("barColors"), list) else []
+    bar_colors = [str(custom_bar_cols[i]) if i < len(custom_bar_cols) else colors[i % len(colors)] for i in range(len(labels))]
+    has_err = any(errs_lo) or any(errs_hi)
+    yerr_arg = [errs_lo, errs_hi] if (has_err and asym) else (errs_lo if has_err else None)
+    cap_sz = float(spec.get("capsize", 3.2))
     ax.bar(
-        x, vals, yerr=errs if any(errs) else None, width=0.52,
-        color=bar_colors, edgecolor="none", alpha=0.90,
-        capsize=3.2, error_kw={"elinewidth": 1.0, "ecolor": "#334155", "capthick": 0.95}, zorder=3,
+        x, vals, yerr=yerr_arg, width=float(spec.get("barWidth", 0.52)),
+        color=bar_colors, edgecolor="none", alpha=float(spec.get("barAlpha", 0.90)),
+        capsize=cap_sz, error_kw={"elinewidth": float(spec.get("errLw", 1.0)), "ecolor": str(spec.get("errColor", "#334155")), "capthick": 0.95 if cap_sz > 0 else 0.0}, zorder=3,
     )
-    ymax = max(v + e for v, e in zip(vals, errs))
-    ymin = min(0.0, min(v - e for v, e in zip(vals, errs)))
+    ymax = max(v + e for v, e in zip(vals, errs_hi))
+    ymin = min(0.0, min(v - e for v, e in zip(vals, errs_lo)))
     span = max(ymax - ymin, 1.0)
-    if not opts.get("borderless"):
-        for xi, v, e in zip(x, vals, errs):
+    if not opts.get("borderless") and spec.get("showBarValues", True):
+        for xi, v, e in zip(x, vals, errs_hi):
             ax.text(xi, v + e + span * 0.025, f"{v:g}", ha="center", va="bottom", fontsize=max(7.2, opts["fontSize"] - 1.5), color="#334155", fontweight="bold")
-    ax.set_xticks(x); ax.set_xticklabels(labels)
+    ax.set_xticks(x)
+    xrot = float(spec.get("xtickRotation", 0))
+    ax.set_xticklabels(labels, rotation=xrot, ha="right" if 15 <= xrot < 80 else "center")
 
-    sig_hit = resolve_verified_bar_sig(headers, rows, vals, errs, opts.get("styleSpec") or {}) if (opts.get("showSig", False) and len(vals) >= 2) else None
+    sig_hit = resolve_verified_bar_sig(headers, rows, vals, errs_hi, spec) if (opts.get("showSig", False) and len(vals) >= 2) else None
     if sig_hit is not None:
         ref_i, best_i, sig_lbl = sig_hit
         y_br = ymax + span * 0.13
@@ -163,7 +175,7 @@ def _draw_bar_err(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
     else:
         if opts.get("showSig", False) and len(vals) >= 2:
             warnings.warn("汇总柱状图未提供样本量 n 或 p 值列，已跳过显著性星号绘制以确保统计真实性。")
-        ax.set_ylim(ymin, ymax + span * 0.18)
+        ax.set_ylim(ymin, ymax + span * (0.10 if not spec.get("showBarValues", True) else 0.18))
 
 
 def _draw_line_band(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:

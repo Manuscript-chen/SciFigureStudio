@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 
 from style_profile_loader import format_style_profile_block, resolve_style_profile
 
-PROMPT_VERSION = "v3.5"
+PROMPT_VERSION = "v3.6"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -129,7 +129,19 @@ def build_canvas_ai_prompt(
         mem_lines.append("用户长期偏好：\n" + "\n".join(f"- {s}" for s in user_prefs))
     mem_block = ("\n\n" + "\n\n".join(mem_lines)) if mem_lines else ""
 
-    if ref_image_path:
+    if ref_image_path and selected_ids and cur_elem_count > 10:
+        snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids)
+        prompt = (
+            f"你是 SciFigureStudio（v{PROMPT_VERSION}）局部精修专家。用户已在现有成熟画布（{cur_elem_count} 个元素）上框选了特定元素 `selected_ids={selected_ids}`，要求对照参考图仅做【局部微调】，**严禁推倒重建或修改未选中元素**！\n"
+            f"1. 查看参考图：`{ref_image_path}`（仅对照选中元素的字号、对齐、颜色、位置或标注细节）；\n"
+            f"2. 如需读取选中元素的完整属性，只调用 `\"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id} --ids {','.join(selected_ids[:12])}`（**严禁 `read_file` 读取含巨型 Base64 的 `*_scene.json`！**）；\n"
+            f"3. 将针对 `selected_ids` 的 `update_item`/`move`/`edit_text` 数组写入 `drafts/tmp_ops_{fig_id}.json`，调用 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"局部对照精修\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"` 落盘，随后用 2 句简洁中文汇报结果即刻结束（无需重跑整图多轮显微镜）。\n\n"
+            f"【选中元素快照】\n{snap}\n\n"
+            f"用户要求：{instruction or '请对照参考图精修选中的元素。'}"
+            f"{prof_block}"
+            f"{mem_block}"
+        )
+    elif ref_image_path:
         prompt = (
             f"你是 SciFigureStudio（内置提示词版本 {PROMPT_VERSION}）出版级科研配图架构师与视觉复现专家。\n"
             "用户已上传一张参考图，要求你在当前画布中做【1:1 高保真、完全可拆改】的原生复现或结构迁移。\n\n"
@@ -211,9 +223,9 @@ def build_canvas_ai_prompt(
             f"【当前最新画布快照（fig={fig_id}）】\n{snap}\n\n"
             f"选中范围：{sel_note}\n"
             f"用户新要求：{instruction}\n\n"
-            "【极速响应要求】纯咨询/提问请直接用简洁中文回答（不调用任何命令）；"
-            f"常规局部修改请直接根据上方 ID 调 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"...\" --ops '[...]'` 完成（跳过 inspect 与 render），再用 1~2 句中文回复；"
-            "仅整图大重构时才调用 inspect 或 render。"
+            "【极速响应要求】纯咨询/提问请直接用简洁中文回答（不调用任何命令）；**严禁直接 `read_file` 读取 `editable/.studio_scenes/*_scene.json`（内含巨型 Base64 缓存必阻塞）**；"
+            f"常规局部修改请直接根据上方 ID 写入 `drafts/tmp_ops_{fig_id}.json` 并调 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"...\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"` 完成（跳过 inspect 与 render），再用 1~2 句中文回复；"
+            "仅整图大重构时才调用 `inspect --ids ...` 或 `render`。"
         )
     else:
         snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids)
@@ -221,9 +233,10 @@ def build_canvas_ai_prompt(
             f"你是 SciFigureStudio（v{PROMPT_VERSION}）科研配图助手，通过实时画布工具与用户协同编辑（不改 locked=true 对象）。\n"
             "【极速执行策略】\n"
             "1. 纯问答/排版建议：直接简洁中文回复，不要调用任何命令行工具；\n"
-            "2. 常规局部修改（改字/换色/调位置大小/增删少量元素/连线）：直接利用下方内联快照中的精确 ID 与坐标，执行 1 次 `apply` 即可完成（**无需先 inspect，也无需 render**），改完用 1~2 句中文汇报；\n"
-            "3. 整图大幅重构/复杂多面板搭建：必要时才调用 `inspect` 读取完整细节，并在最后 `render` 自查。\n\n"
-            f"【命令】\n  apply: \"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短摘要\" --ops '[...]'\n"
+            "2. **严禁直接 `read_file` 读取 `editable/.studio_scenes/*_scene.json`**（内含巨型 Base64 图元必然挂死，如需看细节请调 `inspect --ids ...`）；\n"
+            "3. 常规局部修改（改字/换色/调位置大小/增删少量元素/连线）：直接利用下方内联快照中的精确 ID 与坐标，写入 `drafts/tmp_ops_{fig_id}.json` 执行 1 次 `apply --ops-file` 即可完成（**无需先 inspect，也无需 render**），改完用 1~2 句中文汇报；\n"
+            "4. 整图大幅重构/复杂多面板搭建：必要时才调用 `inspect` 读取完整细节，并在最后 `render` 自查。\n\n"
+            f"【命令】\n  apply: \"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"简短摘要\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"\n"
             f"  inspect(按需): \"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"
             f"  render(仅大改): \"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id}\n"
             f"{_COMPACT_OPS_GUIDE}\n\n"

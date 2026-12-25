@@ -58,6 +58,8 @@ function buildPlateReplacement(sid, bb, col, fillOp) {
 
 function computeOverlaps(fig, sc) {
   const texts = [];
+  const mainSvg = document.getElementById("mainSvg");
+  const rctm = mainSvg && typeof mainSvg.getCTM === "function" ? mainSvg.getCTM() : null;
   for (const [id, b] of Object.entries(APP.bboxMap)) {
     const it = findItem(id, fig);
     if (!it || (it.kind !== "text" && it.kind !== "formula")) continue;
@@ -69,7 +71,17 @@ function computeOverlaps(fig, sc) {
       if (tEl) {
         try {
           const r = tEl.getBBox();
-          if (r.width > 1 && r.height > 1) tb = { x: r.x, y: r.y, width: r.width, height: r.height };
+          const ctm = typeof tEl.getCTM === "function" ? tEl.getCTM() : null;
+          if (r.width > 1 && r.height > 1 && ctm && rctm && Math.abs(Number(it.rotate || 0)) > 0.5) {
+            const m = rctm.inverse().multiply(ctm);
+            const pts = [
+              [r.x, r.y], [r.x + r.width, r.y], [r.x, r.y + r.height], [r.x + r.width, r.y + r.height],
+            ].map(([px, py]) => ({ x: m.a * px + m.c * py + m.e, y: m.b * px + m.d * py + m.f }));
+            const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+            tb = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+          } else if (r.width > 1 && r.height > 1) {
+            tb = { x: r.x, y: r.y, width: r.width, height: r.height };
+          }
         } catch (err) { void err; }
       }
     }
