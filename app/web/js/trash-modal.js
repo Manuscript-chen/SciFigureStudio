@@ -128,7 +128,7 @@ export async function openTrashModal() {
   });
 }
 
-export function openFigureActionMenu(clientX, clientY, figId, { onRename, onDuplicate, onDelete }) {
+export function openFigureActionMenu(clientX, clientY, figId, { onRename, onDuplicate, onSaveLib, onDelete }) {
   const menu = document.getElementById("ctxMenu");
   const fig = (APP.payload?.figures || []).find((f) => f.id === figId);
   if (!menu || !fig) return;
@@ -136,10 +136,11 @@ export function openFigureActionMenu(clientX, clientY, figId, { onRename, onDupl
     <div class="ctx-sec-title">${escAttr(fig.name || "图稿")}</div>
     <button type="button" class="ctx-item" data-fact="rename"><span class="ctx-lbl">重命名</span></button>
     <button type="button" class="ctx-item" data-fact="duplicate"><span class="ctx-lbl">复制图稿</span></button>
+    <button type="button" class="ctx-item" data-fact="save_lib"><span class="ctx-lbl">保存为我的模板</span></button>
     <div class="drop-sep"></div>
     <button type="button" class="ctx-item danger" data-fact="delete"><span class="ctx-lbl">删除</span></button>`;
   menu.style.left = `${Math.min(clientX, window.innerWidth - 190)}px`;
-  menu.style.top = `${Math.min(clientY, window.innerHeight - 160)}px`;
+  menu.style.top = `${Math.min(clientY, window.innerHeight - 190)}px`;
   menu.classList.add("open");
   menu.setAttribute("aria-hidden", "false");
   requestAnimationFrame(() => {
@@ -155,6 +156,7 @@ export function openFigureActionMenu(clientX, clientY, figId, { onRename, onDupl
       const act = btn.dataset.fact;
       if (act === "rename") onRename?.(figId);
       else if (act === "duplicate") onDuplicate?.(figId);
+      else if (act === "save_lib") onSaveLib?.(figId);
       else if (act === "delete") onDelete?.(figId);
     };
   });

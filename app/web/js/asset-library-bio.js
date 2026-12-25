@@ -229,6 +229,7 @@ export async function insertBioiconFullItem(iconId, { swapTargetId = null, onIns
   sc.addedItems.push(item);
   APP.selectedIds = [item.id];
   _projAssetsLoaded = false;
+  window.dispatchEvent(new CustomEvent("sfs:project-assets-updated", { detail: { id: r.id } }));
   onInserted();
   commitChange();
   showToast(`已插入科研矢量“${label}”（纯矢量可编辑、可右侧改色与打散）`);

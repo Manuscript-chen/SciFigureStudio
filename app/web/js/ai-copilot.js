@@ -5,7 +5,7 @@ import {
   humanError, pushHistory, showToast, updateHistoryButtons,
 } from "/js/state.js";
 import { applyAiConfigSnapshot, getActiveStyleProfile, updateBoundSessionId } from "/js/ai-config-ui.js";
-import { bindWorkflowCards, formatWorkflowDisplayText, getActiveAiStage, initAiStageSelector, renderWorkflowCardHtml } from "/js/ai-workflow-cards.js";
+import { bindWorkflowCards, formatWorkflowDisplayText, getActiveAiStage, initAiStageSelector, renderWorkflowCardHtml, setActiveAiStage } from "/js/ai-workflow-cards.js";
 import { getRemoteCookie, getRemoteHost, isOfflineApp } from "/js/offline-runtime.js";
 import { renderAiSplitPropertyDock } from "/js/studio-collab-ui.js";
 import { renderCanvas, serializeCleanSvg } from "/js/svg-render.js";
@@ -117,13 +117,11 @@ export function toggleAiDrawer(force) {
   if (!APP.userZoomed) requestAnimationFrame(() => _onFitViewport());
 }
 
-export function openAiChatWithPrompt(presetText) {
+export function openAiChatWithPrompt(presetText, opts = {}) {
   toggleAiDrawer(true);
+  if (opts?.stage) setActiveAiStage(opts.stage);
   const inp = document.getElementById("aiPromptInput");
-  if (inp && presetText) {
-    inp.value = presetText;
-    inp.focus();
-  }
+  if (inp && presetText) { inp.value = presetText; inp.focus(); }
 }
 
 export function toggleAiChatWide(force) {
@@ -264,6 +262,7 @@ export function renderAiChatFeed() {
   }).join("") + streamHtml;
   bindWorkflowCards(host, msgs, {
     applyLiveRemoteScene,
+    onSwitchToSwapTab: () => window.dispatchEvent(new CustomEvent("sfs:open-swap-tab")),
     onTriggerStage: (stg, promptText) => {
       const inp = document.getElementById("aiPromptInput");
       if (inp) { inp.value = promptText; inp.focus(); }
@@ -546,6 +545,7 @@ export function connectLiveEvents() {
       }, targetFig);
     } catch (err) { void err; }
   });
+  _sseSource.addEventListener("project_assets_updated", () => { window.dispatchEvent(new CustomEvent("sfs:project-assets-updated")); });
 }
 
 export function disconnectLiveEvents() {

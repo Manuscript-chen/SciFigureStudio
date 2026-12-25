@@ -281,6 +281,7 @@ export const ERROR_MESSAGES = {
   ERR_NOT_FOUND: "找不到对应的画布元素或接口。",
   ERR_INVALID_JSON: "提交的数据格式有误，请重试。",
   ERR_BAD_REQUEST: "请求参数或上传文件格式有误，请检查后重试。",
+  ERR_SVG_UNSAFE: "SVG 包含脚本或不安全标签，已自动拦截。",
   ERR_LOCKED_BY_HUMAN: "该元素已锁定，请先解锁再改。",
   ERR_INVALID_OP: "画布修改参数不完整。",
   ERR_UNSUPPORTED_OP: "包含当前版本未支持的操作。",

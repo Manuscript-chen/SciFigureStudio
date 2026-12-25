@@ -1,6 +1,8 @@
 /* 4-Step Human-AI Co-Creation Workflow UI: Stage Selector, Interactive Plan Cards & Direct Import Asset Shortlist */
 
-import { APP, apiPost, escAttr, humanError, pushHistory, showToast } from "/js/state.js";
+import { addItemsToProjectAssets, autoArrangeProjectAssets, getProjectAssetsCache } from "/js/asset-pool-store.js";
+import { BIOICON_CATALOG, ICON_CATALOG, SPECIMEN_CATALOG } from "/js/icon-library.js";
+import { APP, escAttr, showToast } from "/js/state.js";
 
 const STAGE_META = {
   auto: { label: "智能", placeholder: "描述你想如何修改这张图（可直接提问或框选局部区域）..." },
@@ -158,16 +160,31 @@ export function parsePlanOptions(text) {
   return options;
 }
 
+function resolveShortlistDisplayName(item) {
+  const aid = String(item.asset_id || "").trim();
+  const paHit = getProjectAssetsCache().find((x) => x.id === aid || x.assetId === aid);
+  if (paHit?.name) return paHit.name;
+  const catHit = SPECIMEN_CATALOG.find((x) => x.id === aid)
+    || BIOICON_CATALOG.find((x) => x.id === aid)
+    || ICON_CATALOG.find((x) => x.id === aid);
+  if (catHit?.n) return catHit.n;
+  return aid.includes("/") ? aid.split("/").pop() : (aid || "候选素材");
+}
+
 function resolveShortlistThumbUrl(item) {
-  if (item.local_path && !item.local_path.startsWith("biofull:")) {
-    return `/api/assets/preview?path=${encodeURIComponent(item.local_path)}`;
+  const aid = String(item.asset_id || "").trim();
+  if (aid.startsWith("pa_")) {
+    return `/api/assets/project/file?id=${encodeURIComponent(aid)}`;
   }
-  if (item.asset_id.startsWith("biofull:") || item.local_path.startsWith("biofull:")) {
-    const bid = item.asset_id.startsWith("biofull:") ? item.asset_id : item.local_path;
+  if (aid.startsWith("biofull:") || String(item.local_path || "").startsWith("biofull:")) {
+    const bid = aid.startsWith("biofull:") ? aid : item.local_path;
     return `/api/bioicons/preview?id=${encodeURIComponent(bid)}`;
   }
-  if (item.source_lib === "specimen" || /^(?:sp_|bio_|lu_)/i.test(item.asset_id)) {
-    return `/api/assets/preview?specimenId=${encodeURIComponent(item.asset_id)}`;
+  if (item.local_path) {
+    return `/api/assets/preview?path=${encodeURIComponent(item.local_path)}`;
+  }
+  if (item.source_lib === "specimen" || /^(?:sp_|bio_|lu_)/i.test(aid)) {
+    return `/api/assets/preview?specimenId=${encodeURIComponent(aid)}`;
   }
   return FALLBACK_SVG_URI;
 }
@@ -205,7 +222,7 @@ export function renderWorkflowCardHtml(msg) {
       const checked = selSet.has(idx);
       const libLbl = LIB_LABELS[it.source_lib] || it.source_lib || "素材";
       const sz = `${Math.round(it.recommended_size[0] || 100)}×${Math.round(it.recommended_size[1] || 96)}`;
-      const shortName = it.asset_id.includes("/") ? it.asset_id.split("/").pop() : it.asset_id;
+      const shortName = resolveShortlistDisplayName(it);
       const thumb = resolveShortlistThumbUrl(it);
       return `<div class="wf-sl-row ${checked ? "is-checked" : ""}" data-wf-sl-row="${idx}">
         <button type="button" class="wf-chk" role="checkbox" aria-checked="${checked}" aria-label="选择素材 ${escAttr(shortName)}" data-wf-chk="${idx}"></button>
@@ -227,12 +244,20 @@ export function renderWorkflowCardHtml(msg) {
         <div class="wf-hd-acts">
           <button type="button" class="btn-sm btn-xs" data-wf-sel-all>全选</button>
           <button type="button" class="btn-sm btn-xs" data-wf-sel-inv>反选</button>
+          <button type="button" class="btn-sm btn-xs" data-wf-next-batch>换一批</button>
+          <button type="button" class="btn-sm btn-xs" data-wf-retry-search>再找一遍</button>
         </div>
       </div>
       <div class="wf-shortlist">${rowsHtml}</div>
+      <div class="wf-requery-row">
+        <input type="text" class="in-text wf-requery-inp" data-wf-requery-inp placeholder="不满意？换关键词重搜（如：换更扁平的细胞器矢量）..." aria-label="换关键词重新检索素材" />
+        <button type="button" class="btn-sm btn-xs" data-wf-requery-go>换词重搜</button>
+      </div>
       <div class="wf-acts">
-        <button type="button" class="tb-btn ai-submit wf-primary-btn" data-wf-import>一键导入已选素材</button>
-        <button type="button" class="btn-sm btn-xs" data-wf-go-draw>下一步：原生绘制</button>
+        <button type="button" class="tb-btn ai-submit wf-primary-btn" data-wf-import>同意并一键摆好</button>
+        <button type="button" class="btn-sm btn-xs" data-wf-to-proj>收入项目</button>
+        <button type="button" class="btn-sm btn-xs" data-wf-relayout>全图重排</button>
+        <button type="button" class="btn-sm btn-xs" data-wf-go-draw>去 3·绘制</button>
       </div>
     </div>`;
   }
@@ -349,35 +374,82 @@ export function bindWorkflowCards(host, msgs, callbacks) {
       });
       syncRows();
     });
-    wrap.querySelector("[data-wf-import]")?.addEventListener("click", async (ev) => {
-      const btn = ev.currentTarget;
+    wrap.querySelector("[data-wf-next-batch]")?.addEventListener("click", () => {
+      const rejected = shortlist.filter((_, i) => !selSet.has(i));
+      const excludeList = (rejected.length ? rejected : shortlist).map((x) => x.asset_id).filter(Boolean);
+      const keepList = rejected.length ? shortlist.filter((_, i) => selSet.has(i)).map((x) => x.asset_id) : [];
+      setActiveAiStage("retrieve");
+      const prompt = keepList.length
+        ? `保留我勾选的素材（${keepList.join("、")}），但对未勾选的素材（${excludeList.join("、")}）不满意。请换一批风格更匹配的新候选，排除上述已看过的 ID，重新输出完整 Direct Import JSON 清单。`
+        : `这批候选素材（${excludeList.join("、")}）不太满意，请排除它们并换一批不同视觉风格/来源的新候选，输出 Direct Import JSON 清单。`;
+      callbacks?.onTriggerStage?.("retrieve", prompt);
+    });
+    wrap.querySelector("[data-wf-retry-search]")?.addEventListener("click", () => {
+      const seenIds = shortlist.map((x) => x.asset_id).filter(Boolean);
+      setActiveAiStage("retrieve");
+      callbacks?.onTriggerStage?.(
+        "retrieve",
+        `请再找一遍候选素材：拓展更多检索词与开源库（Bioicons 2829、内置标本与开源实景图），不要重复上一批（${seenIds.join("、")}），输出全新 Direct Import JSON 清单。`,
+      );
+    });
+    const runRequery = () => {
+      const qInp = wrap.querySelector("[data-wf-requery-inp]");
+      const kw = (qInp?.value || "").trim();
+      if (!kw) { showToast("请先输入新的检索关键词或风格要求"); qInp?.focus(); return; }
+      const seenIds = shortlist.map((x) => x.asset_id).filter(Boolean);
+      setActiveAiStage("retrieve");
+      callbacks?.onTriggerStage?.(
+        "retrieve",
+        `请按新关键词与要求重新检索素材：“${kw}”（排除上一批不满意项：${seenIds.join("、")}），输出新的 Direct Import JSON 清单。`,
+      );
+    };
+    wrap.querySelector("[data-wf-requery-go]")?.addEventListener("click", runRequery);
+    wrap.querySelector("[data-wf-requery-inp]")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); runRequery(); }
+    });
+    wrap.querySelector("[data-wf-to-proj]")?.addEventListener("click", async () => {
+      const chosen = shortlist.filter((_, i) => selSet.has(i));
+      if (!chosen.length) { showToast("请至少勾选 1 项素材"); return; }
+      const saved = await addItemsToProjectAssets(chosen.map((it) => ({ ...it, name: resolveShortlistDisplayName(it) })), { origin: "ai" });
+      if (saved.length) {
+        callbacks?.onSwitchToSwapTab?.();
+        showToast(`已将 ${saved.length} 项收入本项目素材（所有画布与右侧“同型互换”顶部立即可用）`);
+      }
+    });
+    const runBatchPlace = async (btn, relayoutAll) => {
       const chosen = shortlist.filter((_, i) => selSet.has(i));
       if (!chosen.length) { showToast("请至少勾选 1 项素材"); return; }
       btn.disabled = true;
       const oldTxt = btn.textContent;
-      btn.textContent = "导入中...";
+      btn.textContent = relayoutAll ? "全图重排中..." : "摆位中...";
       try {
-        pushHistory(false);
-        const res = await apiPost("/api/assets/import-shortlist", {
-          figId: APP.figId,
-          items: chosen,
-          note: `一键导入 ${chosen.length} 项候选素材`,
+        const enriched = chosen.map((it) => ({ ...it, name: resolveShortlistDisplayName(it) }));
+        await addItemsToProjectAssets(enriched, { origin: "ai", silent: true });
+        await autoArrangeProjectAssets(enriched, {
+          relayoutAll,
+          addFlowArrows: !relayoutAll,
+          onSceneUpdate: (fid, sc) => callbacks?.applyLiveRemoteScene?.(fid, sc),
         });
-        if (!res.ok) {
-          showToast(humanError(res, "批量导入素材失败"));
-          return;
-        }
-        if (res.scene) callbacks?.applyLiveRemoteScene?.(APP.figId, res.scene);
-        const skipNote = res.skipped?.length ? `（跳过 ${res.skipped.length} 项）` : "";
-        showToast(`已导入 ${res.importedCount || chosen.length} 项素材到画布${skipNote}，可 Ctrl+Z 撤销`);
       } finally {
         btn.disabled = false;
         btn.textContent = oldTxt;
       }
-    });
-    wrap.querySelector("[data-wf-go-draw]")?.addEventListener("click", () => {
+    };
+    wrap.querySelector("[data-wf-import]")?.addEventListener("click", (ev) => runBatchPlace(ev.currentTarget, false));
+    wrap.querySelector("[data-wf-relayout]")?.addEventListener("click", (ev) => runBatchPlace(ev.currentTarget, true));
+    wrap.querySelector("[data-wf-go-draw]")?.addEventListener("click", async () => {
+      const chosen = shortlist.filter((_, i) => selSet.has(i));
+      if (chosen.length) {
+        const enriched = chosen.map((it) => ({ ...it, name: resolveShortlistDisplayName(it) }));
+        await addItemsToProjectAssets(enriched, { origin: "ai", silent: true });
+        await autoArrangeProjectAssets(enriched, {
+          relayoutAll: false,
+          addFlowArrows: false,
+          onSceneUpdate: (fid, sc) => callbacks?.applyLiveRemoteScene?.(fid, sc),
+        });
+      }
       setActiveAiStage("draw");
-      callbacks?.onTriggerStage?.("draw", "已导入选定素材，请基于画布上的现有素材和面板完成原生分层排版、连线与标注绘制。");
+      callbacks?.onTriggerStage?.("draw", "已将同意的项目素材放入画布空白区，请帮我精调排版、补充学术标题、标注文字与指向连线，并完成版面自检。");
     });
   });
 }

@@ -20,6 +20,7 @@ let _cb = {
   fitViewport: () => {},
   openMathModal: () => {},
   openChartModal: () => {},
+  onPasteExternalFiles: () => {},
 };
 
 export function registerShortcutCallbacks(cbs) {
@@ -147,6 +148,40 @@ function _clearSpacePan() {
 export function initGlobalShortcuts() {
   window.addEventListener("blur", _clearSpacePan);
 
+  // Zero-modal canvas Ctrl+V paste: OS screenshot / local image / SVG -> directly onto canvas + auto-save to Project Assets!
+  window.addEventListener("paste", (e) => {
+    if (_isTextInputFocused() || _cb.isAnyModalOpen()) return;
+    const cd = e.clipboardData;
+    const files = [];
+    if (cd?.files?.length) {
+      for (const f of Array.from(cd.files)) {
+        if (String(f.type || "").startsWith("image/") || /\.(svg|png|jpe?g|webp|gif)$/i.test(f.name || "")) files.push(f);
+      }
+    } else if (cd?.items?.length) {
+      for (const it of Array.from(cd.items)) {
+        if (it.kind === "file" && (String(it.type || "").startsWith("image/") || it.type === "image/svg+xml")) {
+          const f = it.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+    }
+    if (!files.length && cd) {
+      const txt = String(cd.getData("text/plain") || "").trim();
+      if (txt.startsWith("<svg") && txt.includes("</svg>")) {
+        files.push(new File([txt], `pasted_${Date.now().toString(36).slice(-4)}.svg`, { type: "image/svg+xml" }));
+      }
+    }
+    if (files.length) {
+      e.preventDefault();
+      _cb.onPasteExternalFiles(files);
+      return;
+    }
+    if (Array.isArray(APP.clipboard) && APP.clipboard.length) {
+      e.preventDefault();
+      _pasteFromClipboard();
+    }
+  });
+
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (_cb.closeTopModalOrOverlay()) return;
@@ -218,9 +253,7 @@ export function initGlobalShortcuts() {
         return;
       }
       if (code === "KeyV") {
-        if (!Array.isArray(APP.clipboard) || !APP.clipboard.length) return;
-        e.preventDefault();
-        _pasteFromClipboard();
+        // Let the native 'paste' event handle BOTH OS clipboard images/SVGs (zero-modal project asset) and internal canvas clipboard!
         return;
       }
       if (code === "BracketRight") { e.preventDefault(); nudgeZOrder(e.shiftKey ? "front" : "up"); return; }

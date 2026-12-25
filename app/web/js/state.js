@@ -258,7 +258,13 @@ export function pushHistory(isAiBatch = false) {
   const fig = getCurFig();
   if (!fig) return;
   const h = getHist(fig.id);
-  h.past.push({ scene: JSON.parse(JSON.stringify(getScene(fig.id))), selectedIds: [...APP.selectedIds], isAi: isAiBatch });
+  h.past.push({
+    scene: JSON.parse(JSON.stringify(getScene(fig.id))),
+    selectedIds: [...APP.selectedIds],
+    canvasWidth: Number(fig.width) || 900,
+    canvasHeight: Number(fig.height) || 540,
+    isAi: isAiBatch,
+  });
   if (h.past.length > 50) h.past.shift();
   h.future = [];
   updateHistoryButtons();
@@ -331,9 +337,21 @@ export function undo() {
   // Skip snapshots identical to the current scene (e.g. live color preview + apply double push) so one Ctrl+Z always shows a visible change
   while (prev && h.past.length && JSON.stringify(prev.scene) === curJson) prev = h.past.pop();
   if (!prev || JSON.stringify(prev.scene) === curJson) { updateHistoryButtons(); showToast("没有可撤销的改动了"); return; }
-  h.future.push({ scene: JSON.parse(curJson), selectedIds: [...APP.selectedIds], isAi: false });
+  h.future.push({
+    scene: JSON.parse(curJson),
+    selectedIds: [...APP.selectedIds],
+    canvasWidth: Number(fig.width) || 900,
+    canvasHeight: Number(fig.height) || 540,
+    isAi: false,
+  });
   prev.scene.version = curVer;
   APP.scenes[fig.id] = prev.scene;
+  if (prev.canvasWidth && prev.canvasHeight && (Math.abs(prev.canvasWidth - (fig.width || 0)) > 0.5 || Math.abs(prev.canvasHeight - (fig.height || 0)) > 0.5)) {
+    fig.width = prev.canvasWidth;
+    fig.height = prev.canvasHeight;
+    fig.viewBox = `0 0 ${fig.width} ${fig.height}`;
+    apiPost("/api/ops", { figId: fig.id, actor: "human", entryPoint: "ui", note: "撤销画布尺寸", ops: [{ op: "set_canvas", width: fig.width, height: fig.height }] }).catch((err) => console.warn("undo canvas size sync skipped:", err));
+  }
   if (Array.isArray(prev.selectedIds)) APP.selectedIds = prev.selectedIds.filter((id) => Boolean(findItem(id, fig)));
   if (prev.isAi) {
     APP.scenes[fig.id].aiUndoCount = (APP.scenes[fig.id].aiUndoCount || 0) + 1;
@@ -355,9 +373,21 @@ export function redo() {
   let nxt = h.future.pop();
   while (nxt && h.future.length && JSON.stringify(nxt.scene) === curJson) nxt = h.future.pop();
   if (!nxt || JSON.stringify(nxt.scene) === curJson) { updateHistoryButtons(); return; }
-  h.past.push({ scene: JSON.parse(curJson), selectedIds: [...APP.selectedIds], isAi: false });
+  h.past.push({
+    scene: JSON.parse(curJson),
+    selectedIds: [...APP.selectedIds],
+    canvasWidth: Number(fig.width) || 900,
+    canvasHeight: Number(fig.height) || 540,
+    isAi: false,
+  });
   nxt.scene.version = curVer;
   APP.scenes[fig.id] = nxt.scene;
+  if (nxt.canvasWidth && nxt.canvasHeight && (Math.abs(nxt.canvasWidth - (fig.width || 0)) > 0.5 || Math.abs(nxt.canvasHeight - (fig.height || 0)) > 0.5)) {
+    fig.width = nxt.canvasWidth;
+    fig.height = nxt.canvasHeight;
+    fig.viewBox = `0 0 ${fig.width} ${fig.height}`;
+    apiPost("/api/ops", { figId: fig.id, actor: "human", entryPoint: "ui", note: "重做画布尺寸", ops: [{ op: "set_canvas", width: fig.width, height: fig.height }] }).catch((err) => console.warn("redo canvas size sync skipped:", err));
+  }
   if (Array.isArray(nxt.selectedIds)) APP.selectedIds = nxt.selectedIds.filter((id) => Boolean(findItem(id, fig)));
   commitChange();
   showToast("已重做");

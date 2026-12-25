@@ -1,5 +1,6 @@
 /* Publication-Grade WYSIWYG Scientific Templates Studio (Two-Tier Taxonomy: Usage x Composition + Benchmark Filter Chip) */
 
+import { openSaveLibraryModal } from "/js/save-library-modal.js";
 import { APP, apiGet, apiPost, commitChange, escAttr, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
 import { classifyTemplate, LAYOUT_CATS, USAGE_CATS } from "/js/template-taxonomy.js";
 import { buildTemplateSvgString, hydrateTemplateThumbs, invalidateTemplateThumb } from "/js/template-thumbs.js";
@@ -153,7 +154,7 @@ function renderTemplateStudio() {
   const usageHtml = USAGE_CATS.map((u) => {
     const cnt = u.id === "all"
       ? baseAfterSearchAndBench.length
-      : baseAfterSearchAndBench.filter((t) => (u.id === "custom" ? t.isCustom : (!t.isCustom && t.usage === u.id))).length;
+      : baseAfterSearchAndBench.filter((t) => (u.id === "custom" ? t.isCustom : (t.usage === u.id))).length;
     if (u.id !== "all" && cnt === 0 && _curUsage !== u.id) return "";
     return `<button type="button" class="ic-tab ${_curUsage === u.id ? "active" : ""}" data-tusage="${u.id}" data-tcat="${u.id}">${u.name} (${cnt})</button>`;
   }).filter(Boolean).join("");
@@ -181,7 +182,7 @@ function renderTemplateStudio() {
   const afterUsage = baseAfterSearchAndBench.filter((t) => {
     if (_curUsage === "all") return true;
     if (_curUsage === "custom") return Boolean(t.isCustom);
-    return !t.isCustom && t.usage === _curUsage;
+    return t.usage === _curUsage;
   });
 
   if (layoutHost) {
@@ -306,10 +307,7 @@ export function initTemplateStudio() {
   document.getElementById("tplSearchInp")?.addEventListener("input", renderTemplateStudio);
 
   document.getElementById("btnShowSaveTpl")?.addEventListener("click", () => {
-    const bar = document.getElementById("tplSaveBar");
-    bar?.classList.remove("is-hidden");
-    const inp = document.getElementById("tplNameInp");
-    if (inp) { inp.value = `${getCurFig()?.name || "科研图"}_模板`; inp.focus(); inp.select(); }
+    openSaveLibraryModal({ target: "template", scope: "figure" });
   });
 
   document.getElementById("btnAiMakeTpl")?.addEventListener("click", () => {
@@ -358,7 +356,13 @@ export function initTemplateStudio() {
     const res = await apiGet("/api/templates?summary=1");
     if (res.ok && Array.isArray(res.templates)) {
       _customTemplates = res.templates.map((t) => _enrichTemplate(t, { isCustom: true }));
-      if (isTemplateModalOpen()) renderTemplateStudio();
+      if (isTemplateModalOpen()) {
+        if (ev?.detail?.id) {
+          _curUsage = "custom";
+          _curLayout = "all";
+        }
+        renderTemplateStudio();
+      }
     }
   });
 }

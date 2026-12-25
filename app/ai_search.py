@@ -703,14 +703,31 @@ def run_builtin_ai_search(
     use_web_fallback: bool = True,
     channel: str = "auto",
     agy_bin: str = "",
+    exclude_urls: Optional[List[str]] = None,
+    batch: int = 0,
 ) -> Dict[str, Any]:
     """Execute SciFigureStudio's Dual-Channel academic reference figure search pipeline."""
     q_clean = str(query or "").strip()
     if not q_clean:
         return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Search query cannot be empty."}
 
+    batch_n = max(0, int(batch or 0))
+    excl_set = {str(x).strip() for x in (exclude_urls or []) if str(x).strip()}
+
+    def _is_excluded(cand: Dict[str, Any]) -> bool:
+        if not excl_set:
+            return False
+        for k in ("imageUrl", "localPath", "pmcid", "pageUrl"):
+            v = str(cand.get(k) or "").strip()
+            if v and v in excl_set:
+                return True
+        return False
+
     expanded = _expand_query_with_builtin_ai(agy_bin if use_ai_expand else "", q_clean, journal_hint, fig_type_hint)
-    en_queries = expanded.get("english_queries") or [q_clean]
+    en_queries = list(expanded.get("english_queries") or [q_clean])
+    if batch_n > 0 and len(en_queries) > 1:
+        rot = batch_n % len(en_queries)
+        en_queries = en_queries[rot:] + en_queries[:rot]
     j_filters = expanded.get("journal_filters") or []
     structural_kw = expanded.get("structural_keywords") or []
     fig_keywords = expanded.get("figure_keywords") or []
@@ -718,30 +735,32 @@ def run_builtin_ai_search(
     cache_dir = project_dir / "drafts" / "ai_search_cache"
     candidates: List[Dict[str, Any]] = []
     channels_used: List[str] = []
+    fetch_cap = max_results + min(18, len(excl_set) + batch_n * max_results)
 
     if channel != "web":
         channels_used.append("oa_pmc")
         seen_pmc: set[str] = set()
         raw_arts: List[tuple[Dict[str, Any], str]] = []
+        pmc_hits = min(20, 8 + batch_n * 4)
         for jf in j_filters[:2]:
-            for art in _search_europe_pmc(en_queries[0], max_hits=6, journal_filter=jf):
+            for art in _search_europe_pmc(en_queries[0], max_hits=pmc_hits, journal_filter=jf):
                 pmcid = str(art.get("pmcid") or "").strip()
-                if pmcid and pmcid not in seen_pmc:
+                if pmcid and pmcid not in seen_pmc and pmcid not in excl_set:
                     seen_pmc.add(pmcid)
                     raw_arts.append((art, f"{en_queries[0]} [JOURNAL:{jf}]"))
-        for eq in en_queries[:3]:
-            if len(raw_arts) >= max_results * 3:
+        for eq in en_queries[:4]:
+            if len(raw_arts) >= fetch_cap * 2:
                 break
-            for art in _search_europe_pmc(eq, max_hits=8):
+            for art in _search_europe_pmc(eq, max_hits=pmc_hits):
                 pmcid = str(art.get("pmcid") or "").strip()
-                if pmcid and pmcid not in seen_pmc:
+                if pmcid and pmcid not in seen_pmc and pmcid not in excl_set:
                     seen_pmc.add(pmcid)
                     raw_arts.append((art, eq))
 
         with ThreadPoolExecutor(max_workers=6) as ex:
             futs = [
                 ex.submit(_process_pmc_article, art, structural_kw, fig_keywords, cache_dir, download, mq)
-                for art, mq in raw_arts[: max(8, min(12, max_results * 2))]
+                for art, mq in raw_arts[: max(8, min(18, fetch_cap * 2))]
             ]
             for fut in as_completed(futs):
                 try:
@@ -749,33 +768,38 @@ def run_builtin_ai_search(
                 except Exception as exc:
                     LOGGER.warning("PMC article worker skipped: %s", exc)
                     continue
-                if item:
+                if item and not _is_excluded(item):
                     candidates.append(item)
 
         # Count HIGH-RELEVANCE downloaded figures, NOT merely any random downloaded image!
         rel_dl = len([c for c in candidates if c.get("localPath") and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
-        if rel_dl < 2:
+        if rel_dl < 2 or batch_n > 0:
             channels_used.append("wikimedia")
-            for cq in (expanded.get("commons_queries") or [en_queries[0]])[:2]:
-                for item in _search_wikimedia_commons(cq, structural_kw, fig_keywords, max_hits=3):
+            for cq in (expanded.get("commons_queries") or [en_queries[0]])[:3]:
+                for item in _search_wikimedia_commons(cq, structural_kw, fig_keywords, max_hits=min(8, 3 + batch_n * 2)):
+                    img_u = (item.get("imageUrls") or [""])[0]
+                    if img_u in excl_set:
+                        continue
                     local_p = _try_download_image(item["imageUrls"], cache_dir, f"wc_{item['title']}") if download else None
                     item["localPath"] = str(local_p) if local_p else ""
-                    item["imageUrl"] = item["imageUrls"][0]
+                    item["imageUrl"] = img_u
                     item["figureLabel"] = item["title"][:48]
                     item["matchedQuery"] = cq
                     if local_p:
                         item["score"] = item.get("score", 1) + 3
-                    candidates.append(item)
+                    if not _is_excluded(item):
+                        candidates.append(item)
 
     # Trigger Channel 2 (Antigravity Web-Search Fallback) when high-relevance OA hits < 2 OR channel=="web"
-    _append_open_asset_fallback(candidates, channels_used, q_clean, en_queries, cache_dir, download, max_results)
+    _append_open_asset_fallback(candidates, channels_used, q_clean, en_queries, cache_dir, download, max(max_results, fetch_cap))
+    candidates = [c for c in candidates if not _is_excluded(c)]
     rel_dl_after = len([c for c in candidates if c.get("localPath") and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
-    if (channel == "web" or (use_web_fallback and rel_dl_after < 2)) and agy_bin:
+    if (channel == "web" or (use_web_fallback and (rel_dl_after < 2 or (batch_n > 0 and len(candidates) < max_results)))) and agy_bin:
         channels_used.append("agy_web_fallback")
         web_items = _search_agy_web_fallback(
             agy_bin, q_clean, journal_hint, fig_type_hint, structural_kw, fig_keywords, cache_dir, download,
         )
-        candidates.extend(web_items)
+        candidates.extend([w for w in web_items if not _is_excluded(w)])
 
     candidates.sort(
         key=lambda x: (1 if x.get("localPath") else 0, int(x.get("relevanceScore") or 0), int(x.get("score") or 0)),
@@ -788,6 +812,9 @@ def run_builtin_ai_search(
     return {
         "ok": True,
         "query": q_clean,
+        "batch": batch_n,
+        "excludedCount": len(excl_set),
+        "hasMore": len(candidates) > len(top),
         "promptVersion": PROMPT_VERSION,
         "channelsUsed": channels_used,
         "expansionMode": expanded.get("mode", ""),

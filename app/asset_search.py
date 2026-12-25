@@ -635,16 +635,21 @@ def search_visual_assets(
     kind: str = "all",
     max_results: int = 6,
     download: bool = True,
+    exclude_urls: Optional[List[str]] = None,
+    batch: int = 0,
 ) -> Dict[str, Any]:
     """Search open-licensed scientific SVGs (Bioicons 2,829 + Commons), curated domain photos (Wikipedia + Openverse) & Iconify.
 
-    Supports pipe-separated batch queries (`q1|q2|q3`) executed in parallel.
+    Supports pipe-separated batch queries (`q1|q2|q3`) executed in parallel, plus next-batch exclusion.
     """
     raw_q = str(query or "").strip()
     if not raw_q:
         return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Asset search query cannot be empty."}
     sub_queries = [q.strip() for q in raw_q.split("|") if q.strip()][:12]
     k = str(kind or "all").strip().lower()
+    batch_n = max(0, int(batch or 0))
+    excl_set = {str(x).strip() for x in (exclude_urls or []) if str(x).strip()}
+    pool_limit = min(30, max_results + len(excl_set) + batch_n * max_results)
     cache_dir = project_dir / "drafts" / "ai_search_cache"
     results: List[Dict[str, Any]] = []
 
@@ -675,33 +680,42 @@ def search_visual_assets(
     else:
         sq = sub_queries[0]
         if k in ("sci_vector", "bioicon", "scientific"):
-            results.extend(_fetch_sci_vector_best(cache_dir, sq, max_results, download))
+            results.extend(_fetch_sci_vector_best(cache_dir, sq, pool_limit, download))
         elif k == "icon":
-            bio = _search_bioicons(cache_dir, sq, max_results=max(1, max_results // 2), download=download)
+            bio = _search_bioicons(cache_dir, sq, max_results=max(1, pool_limit // 2), download=download)
             results.extend(bio)
-            rem = max(0, max_results - len(results))
+            rem = max(0, pool_limit - len(results))
             if rem > 0:
                 results.extend(_search_iconify_one(cache_dir, sq, max_results=rem, download=download))
         elif k == "svg":
-            bio = _search_bioicons(cache_dir, sq, max_results=max(1, max_results // 2), download=download)
+            bio = _search_bioicons(cache_dir, sq, max_results=max(1, pool_limit // 2), download=download)
             results.extend(bio)
-            rem = max(0, max_results - len(results))
+            rem = max(0, pool_limit - len(results))
             if rem > 0:
                 results.extend(_search_commons_assets(cache_dir, sq, kind="svg", max_results=rem, download=download))
         elif k in ("photo", "illustration", "diagram", "sci_photo"):
-            results.extend(_fetch_photo_best(cache_dir, sq, max_results, download))
+            results.extend(_fetch_photo_best(cache_dir, sq, pool_limit, download))
         else:
-            half = max(2, max_results // 2)
+            half = max(2, pool_limit // 2)
             results.extend(_fetch_sci_vector_best(cache_dir, sq, half, download))
-            results.extend(_fetch_photo_best(cache_dir, sq, max(1, max_results - len(results)), download))
+            results.extend(_fetch_photo_best(cache_dir, sq, max(1, pool_limit - len(results)), download))
 
+    if excl_set:
+        results = [
+            it for it in results
+            if not any(str(it.get(fk) or "").strip() in excl_set for fk in ("url", "imageUrl", "localPath", "id"))
+        ]
+    top = results[:max_results]
     return {
         "ok": True,
         "mode": "asset",
         "kind": k,
         "query": raw_q,
-        "count": len(results),
-        "results": results,
+        "batch": batch_n,
+        "excludedCount": len(excl_set),
+        "hasMore": len(results) > len(top),
+        "count": len(top),
+        "results": top,
     }
 
 

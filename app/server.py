@@ -49,7 +49,8 @@ from server_helpers import EventHub, launch_desktop_window, open_local_folder, p
 from server_routes_extra import (
     handle_asset_preview_file, handle_bioicons_fetch, handle_bioicons_index, handle_bioicons_preview,
     handle_figure_delete, handle_figure_duplicate, handle_figure_import, handle_figure_rename,
-    handle_figure_restore, handle_figure_trash_list, handle_import_shortlist, handle_project_assets_list,
+    handle_figure_restore, handle_figure_trash_list, handle_import_shortlist, handle_project_asset_file,
+    handle_project_assets_delete, handle_project_assets_list, handle_project_assets_save,
     handle_save_asset_to_project, handle_studio_asset_file,
 )
 from storage_guard import APP_VERSION, SAFE_ASSET_NAME_RE, SAFE_CSS_NAME_RE, SAFE_JS_NAME_RE, is_loopback_address, is_valid_host_header, is_valid_origin_header, validate_safe_path
@@ -472,8 +473,11 @@ def make_handler(rt: AppRuntime):
                     return self._send_json({"ok": False, "code": "ERR_NOT_FOUND", "error": ctype_bp}, st_bp)
                 self.send_response(200); self.send_header("Content-Type", ctype_bp); self.send_header("Content-Length", str(len(raw_bp))); self.send_header("Cache-Control", "public, max-age=86400"); self.end_headers(); self.wfile.write(raw_bp); return
             if path == "/api/assets/project":
-                st_pa, res_pa = handle_project_assets_list(rt)
+                st_pa, res_pa = handle_project_assets_list(rt, qs)
                 return self._send_json(res_pa, st_pa)
+            if path == "/api/assets/project/file":
+                pa_p, pa_ct = handle_project_asset_file(rt, qs)
+                return self._serve_file(pa_p, pa_ct) if pa_p else self._send_json({"ok": False, "code": "ERR_NOT_FOUND", "error": "Project asset file not found."}, 404)
             if path == "/api/assets/preview":
                 ap_p, ap_ct = handle_asset_preview_file(rt, qs)
                 return self._serve_file(ap_p, ap_ct) if ap_p else self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Asset preview unavailable."}, 404)
@@ -598,10 +602,8 @@ def make_handler(rt: AppRuntime):
                     return self._send_json({"ok": False, "code": "ERR_EMPTY_INSTRUCTION", "error": "Empty AI instruction."}, 400)
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
                 return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False)), model=str(body.get("model") or ""), effort=str(body.get("effort") or ""), client_bboxes=body.get("clientBboxes"), client_overlaps=body.get("clientOverlaps"), style_profile=str(body.get("styleProfile") or body.get("profile") or "auto"), blind_create=bool(body.get("blindCreate", False)), stage=str(body.get("stage") or "auto")))
-
             if path == "/api/ai/cancel":
                 return self._send_json(rt.cancel_in_app_ai(fig_id=str(body.get("figId") or ""), run_id=str(body.get("runId") or "")))
-
             if path == "/api/ai/quick":
                 fid = body.get("figId") or rt.active_fig_id
                 action = str(body.get("action") or "").strip()
@@ -612,19 +614,15 @@ def make_handler(rt: AppRuntime):
                     res["scene"] = sc_now
                     rt.hub.broadcast("scene_update", {"figId": fid, "actor": "ai", "note": res.get("note", "快捷优化"), "scene": sc_now})
                 return self._send_json(res, 200 if res.get("ok") else 400)
-
             if path == "/api/math/render":
                 res = render_latex_svg(str(body.get("latex", "")), color=str(body.get("color", "#0f172a")), font_size=float(body.get("fontSize", 16.0) or 16.0))
                 return self._send_json(res, 200 if res.get("ok") else 400)
-
             if path == "/api/chart/render":
                 res = render_chart_svg(body)
                 return self._send_json(res, 200 if res.get("ok") else 400)
-
             if path == "/api/chart/recommend":
                 res = recommend_charts(str(body.get("goal") or ""), str(body.get("csvData") or ""), top_k=int(body.get("topK") or 4))
                 return self._send_json(res)
-
             if path == "/api/chart/import-file":
                 b64 = str(body.get("base64Data") or "")
                 try:
@@ -635,10 +633,8 @@ def make_handler(rt: AppRuntime):
                     return self._send_json({"ok": False, "code": "ERR_BAD_REQUEST", "error": "文件为空或超过 8MB 限制"}, 400)
                 res = import_tabular_file(str(body.get("fileName") or ""), raw_b, str(body.get("sheetName") or ""))
                 return self._send_json(res, 200 if res.get("ok") else 400)
-
             if path == "/api/chart/export-code":
                 return self._send_json({"ok": True, "code": generate_reproducible_python(body)})
-
             if path == "/api/figures/new":
                 name = str(body.get("name") or "新建科研画布").strip()[:40] or "新建科研画布"
                 w = max(320, min(2400, int(body.get("width", 900) or 900)))
@@ -646,7 +642,6 @@ def make_handler(rt: AppRuntime):
                 fig = rt.store.create_blank_figure(name=name, width=w, height=h)
                 rt.active_fig_id = fig["id"]
                 return self._send_json({"ok": True, "figure": fig, "scene": rt.store.get_scene(fig["id"])})
-
             if path == "/api/figures/delete":
                 st_fd, res_fd = handle_figure_delete(rt, body)
                 return self._send_json(res_fd, st_fd)
@@ -662,18 +657,15 @@ def make_handler(rt: AppRuntime):
             if path == "/api/figures/import":
                 st_fi, res_fi = handle_figure_import(rt, body)
                 return self._send_json(res_fi, st_fi)
-
             if path == "/api/figures/save-back":
                 fid = body.get("figId") or rt.active_fig_id
                 res = rt.store.save_back_original_svg(fid, str(body.get("svg", "")))
                 return self._send_json(res, 200 if res.get("ok") else 400)
-
             if path == "/api/templates":
                 res = rt.templates.save_template(body)
                 if res.get("ok"):
                     rt.hub.broadcast("templates_updated", {"id": (res.get("template") or {}).get("id", ""), "updatedAt": (res.get("template") or {}).get("updatedAt", 0)})
                 return self._send_json(res, 200 if res.get("ok") else 400)
-
             if path == "/api/templates/delete":
                 res = rt.templates.delete_template(str(body.get("id") or ""))
                 if res.get("ok"):
@@ -689,6 +681,12 @@ def make_handler(rt: AppRuntime):
             if path == "/api/assets/import-shortlist":
                 st_is, res_is = handle_import_shortlist(rt, body)
                 return self._send_json(res_is, st_is)
+            if path == "/api/assets/project":
+                st_ps, res_ps = handle_project_assets_save(rt, body)
+                return self._send_json(res_ps, st_ps)
+            if path == "/api/assets/project/delete":
+                st_pd, res_pd = handle_project_assets_delete(rt, body)
+                return self._send_json(res_pd, st_pd)
             if path == "/api/icons/favorite":
                 res = rt.templates.toggle_favorite(str(body.get("iconId") or ""))
                 return self._send_json(res, 200 if res.get("ok") else 400)

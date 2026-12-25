@@ -1,6 +1,13 @@
 /* In-App AI Reference Image Attachment & Fast Visual Academic Reference Search Controller */
 
-import { APP, apiPost, escAttr, humanError, showToast } from "/js/state.js";
+import { addItemsToProjectAssets } from "/js/asset-pool-store.js";
+import { findOpenCanvasSlot } from "/js/canvas-placement.js";
+import { APP, apiGet, apiPost, commitChange, escAttr, getCurFig, humanError, pushHistory, showToast } from "/js/state.js";
+
+let _onSwitchToSwapTab = () => {};
+export function registerAiRefSearchCallbacks(cbs) {
+  if (cbs.onSwitchToSwapTab) _onSwitchToSwapTab = cbs.onSwitchToSwapTab;
+}
 
 function refThumbUrl(pathStr) {
   if (!pathStr) return "";
@@ -116,37 +123,103 @@ export function initAiRefSearch() {
     searchPanel?.classList.add("is-hidden");
   });
 
-  async function doAcademicSearch({ deepAi = false } = {}) {
+  let _lastQuery = "";
+  let _batch = 0;
+  const _seenUrls = new Set();
+
+  async function insertRefHitOntoCanvas(hit) {
+    const fig = getCurFig();
+    if (!fig || !hit?.localPath) return;
+    const label = `${hit.journal || "参考"} · ${hit.figureLabel || "素材"}`.slice(0, 26);
+    const slot = findOpenCanvasSlot(240, 170, fig);
+    pushHistory(false);
+    const res = await apiPost("/api/ops", {
+      figId: fig.id, actor: "human", entryPoint: "ui", note: `放入检索参考图 ${label}`,
+      ops: [{ op: "add_image", label, path: hit.localPath, x: slot.x, y: slot.y, w: 240, h: 170, fit: "contain", clip_shape: "roundrect", rx: 6, frame_border: false }],
+    });
+    if (res.ok) {
+      const boot = await apiGet(`/api/inspect?fig=${encodeURIComponent(fig.id)}&versionOnly=1&includeScene=1`);
+      if (boot.ok && boot.scene) APP.scenes[fig.id] = boot.scene;
+      const nid = res.results?.[0]?.id;
+      if (nid) APP.selectedIds = [nid];
+      // Auto-persist into Project Assets so other figures in this project can reuse it immediately!
+      addItemsToProjectAssets([{
+        sourcePath: hit.localPath,
+        name: label,
+        kind: "image",
+        source: hit.journal || "顶刊检索",
+        reason: (hit.caption || "").slice(0, 60),
+      }], { origin: "search", silent: true });
+      commitChange();
+      showToast("已放到画布并自动收入本项目素材（可 Ctrl+Z 撤销）");
+    } else {
+      showToast(humanError(res, "放入画布失败"));
+    }
+  }
+
+  async function doAcademicSearch({ deepAi = false, nextBatch = false } = {}) {
     const q = (searchInp?.value || "").trim();
     if (!q || !resultsHost) { showToast("请输入要检索的原图主题或期刊关键词"); return; }
+    if (!nextBatch || q !== _lastQuery) {
+      _batch = 0;
+      _seenUrls.clear();
+    } else {
+      _batch += 1;
+    }
+    _lastQuery = q;
     if (btnRunSearch) { btnRunSearch.disabled = true; btnRunSearch.textContent = "检索中..."; }
-    resultsHost.innerHTML = `<div class="sec-sub" style="padding:8px 2px;">${deepAi ? "正在联网扩搜顶刊公开原图（约 15 秒）..." : "正在检索开放获取顶刊与维基科研原图..."}</div>`;
+    resultsHost.innerHTML = `<div class="sec-sub" style="padding:8px 2px;">${nextBatch ? `正在换第 ${_batch + 1} 批候选图...` : (deepAi ? "正在联网扩搜顶刊公开原图（约 15 秒）..." : "正在检索开放获取顶刊与维基科研原图...")}</div>`;
     const r = await apiPost("/api/ai/search", {
       query: q,
       maxResults: 6,
       download: true,
       useAiExpand: deepAi,
-      useWebFallback: deepAi,
+      useWebFallback: deepAi || nextBatch,
+      batch: _batch,
+      excludeUrls: nextBatch ? Array.from(_seenUrls) : [],
     });
     if (btnRunSearch) { btnRunSearch.disabled = false; btnRunSearch.textContent = "搜原图"; }
     const hits = Array.isArray(r.results) ? r.results : [];
     const withImg = hits.filter((x) => x.localPath);
     const displayHits = withImg.length ? withImg : hits;
+    for (const h of displayHits) {
+      if (h.imageUrl) _seenUrls.add(h.imageUrl);
+      if (h.localPath) _seenUrls.add(h.localPath);
+      if (h.pmcid) _seenUrls.add(h.pmcid);
+    }
+    const altQueries = Array.isArray(r.expandedQueries) ? r.expandedQueries.filter((eq) => eq && eq.toLowerCase() !== q.toLowerCase()).slice(0, 3) : [];
+    const altChipsHtml = altQueries.length
+      ? `<div class="ai-sr-alt-row"><span class="sec-sub">换词试搜：</span>${altQueries.map((aq) => `<button type="button" class="ai-sr-chip" data-alt-q="${escAttr(aq)}">${escAttr(aq.slice(0, 28))}</button>`).join("")}</div>`
+      : "";
+
     if (!r.ok || !displayHits.length) {
       resultsHost.innerHTML = `
-        <div class="sec-sub" style="padding:8px 2px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <span>未命中公开原图，可换英文关键词或开启 AI 扩搜。</span>
-          ${!deepAi ? `<button type="button" class="btn-sm btn-xs ai" id="btnDeepAiSearch">AI 深度扩搜</button>` : ""}
+        <div class="ai-sr-empty">
+          <div class="sec-sub">${nextBatch ? "这一关键词暂无更多新结果，试试“再找一遍”扩搜或换关键词重搜。" : "未命中公开原图，可点“再找一遍”扩搜或换关键词重搜。"}</div>
+          <div class="row" style="gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn-sm btn-xs ai" id="btnDeepAiSearch">再找一遍（扩搜）</button>
+            <button type="button" class="btn-sm btn-xs" id="btnRequeryFocus">换关键词重搜</button>
+          </div>
+          ${altChipsHtml}
         </div>`;
-      document.getElementById("btnDeepAiSearch")?.addEventListener("click", () => doAcademicSearch({ deepAi: true }));
+      document.getElementById("btnDeepAiSearch")?.addEventListener("click", () => doAcademicSearch({ deepAi: true, nextBatch: true }));
+      document.getElementById("btnRequeryFocus")?.addEventListener("click", () => { searchInp?.focus(); searchInp?.select(); });
+      resultsHost.querySelectorAll("[data-alt-q]").forEach((b) => {
+        b.onclick = () => { if (searchInp) searchInp.value = b.dataset.altQ; doAcademicSearch({ deepAi: false, nextBatch: false }); };
+      });
       return;
     }
 
     resultsHost.innerHTML = `
       <div class="ai-sr-head">
-        <span>命中 ${displayHits.length} 张公开参考图</span>
-        ${!deepAi ? `<button type="button" class="btn-sm btn-xs" id="btnDeepAiSearch">AI 扩搜更多</button>` : ""}
+        <span>命中 ${displayHits.length} 张${_batch > 0 ? ` · 第 ${_batch + 1} 批` : ""}</span>
+        <div class="row" style="gap:4px;">
+          <button type="button" class="btn-sm btn-xs" id="btnNextBatchSearch">换一批</button>
+          <button type="button" class="btn-sm btn-xs" id="btnDeepAiSearch">再找一遍</button>
+          <button type="button" class="btn-sm btn-xs" id="btnRequeryFocus">换词</button>
+        </div>
       </div>
+      ${altChipsHtml}
       <div class="ai-sr-grid">
         ${displayHits.map((item, idx) => {
           const thumbSrc = item.localPath ? refThumbUrl(item.localPath) : "";
@@ -155,18 +228,24 @@ export function initAiRefSearch() {
             ${thumbSrc ? `<div class="ai-sr-thumb-wrap"><img class="ai-sr-img" src="${escAttr(thumbSrc)}" alt="${escAttr(item.figureLabel || "参考图")}" loading="lazy"/></div>` : ""}
             <div class="ai-sr-body">
               <div class="ai-sr-title" title="${escAttr(journalLbl)}">${escAttr(journalLbl)} · ${escAttr(item.figureLabel || "Fig")}</div>
-              <div class="ai-sr-cap">${escAttr((item.caption || item.title || "").slice(0, 74))}</div>
+              <div class="ai-sr-cap">${escAttr((item.caption || item.title || "").slice(0, 68))}</div>
               <div class="ai-sr-actions">
-                ${item.localPath ? `<button type="button" class="btn-sm btn-xs" data-use-ref="${idx}">设为参考</button>` : ""}
-                ${item.localPath ? `<button type="button" class="btn-sm btn-xs ai" data-follow-ref="${idx}">照这张改</button>` : ""}
+                ${item.localPath ? `<button type="button" class="btn-sm btn-xs" data-ins-hit="${idx}">放到画布</button>` : ""}
+                ${item.localPath ? `<button type="button" class="btn-sm btn-xs" data-proj-hit="${idx}">收入项目</button>` : ""}
+                ${item.localPath ? `<button type="button" class="btn-sm btn-xs ai" data-use-ref="${idx}">设为参考</button>` : ""}
               </div>
             </div>
           </div>`;
         }).join("")}
       </div>`;
 
-    document.getElementById("btnDeepAiSearch")?.addEventListener("click", () => doAcademicSearch({ deepAi: true }));
-    const attachHit = async (hit, fillPrompt) => {
+    document.getElementById("btnNextBatchSearch")?.addEventListener("click", () => doAcademicSearch({ deepAi, nextBatch: true }));
+    document.getElementById("btnDeepAiSearch")?.addEventListener("click", () => doAcademicSearch({ deepAi: true, nextBatch: true }));
+    document.getElementById("btnRequeryFocus")?.addEventListener("click", () => { searchInp?.focus(); searchInp?.select(); });
+    resultsHost.querySelectorAll("[data-alt-q]").forEach((b) => {
+      b.onclick = () => { if (searchInp) searchInp.value = b.dataset.altQ; doAcademicSearch({ deepAi: false, nextBatch: false }); };
+    });
+    const attachHit = async (hit) => {
       if (!hit?.localPath) return;
       const att = await apiPost("/api/ai/attach-ref", { figId: APP.figId, path: hit.localPath });
       if (!att.ok) { showToast(humanError(att, "绑定参考图失败")); return; }
@@ -174,25 +253,34 @@ export function initAiRefSearch() {
       APP.aiRefName = `${hit.pmcid || "OA"} · ${hit.figureLabel || "参考图"}`;
       APP.aiRefPreviewUrl = refThumbUrl(APP.aiRefImagePath);
       renderRefBadge();
-      if (fillPrompt) {
-        const inp = document.getElementById("aiPromptInput");
-        if (inp) {
-          inp.value = `请参考这张 ${hit.journal || "顶刊"} 原图的视觉布局、层次配色与构图比例，优化当前画布（所有文字和图形保持可拆改）。`;
-          inp.focus();
-        }
-        searchPanel?.classList.add("is-hidden");
-      }
-      showToast("已将公开原图设为 AI 参考图");
+      showToast("已设为 AI 构图参考图");
     };
-    resultsHost.querySelectorAll("[data-use-ref]").forEach((btn) => {
-      btn.onclick = () => attachHit(displayHits[Number(btn.dataset.useRef)], false);
+    resultsHost.querySelectorAll("[data-ins-hit]").forEach((btn) => {
+      btn.onclick = () => insertRefHitOntoCanvas(displayHits[Number(btn.dataset.insHit)]);
     });
-    resultsHost.querySelectorAll("[data-follow-ref]").forEach((btn) => {
-      btn.onclick = () => attachHit(displayHits[Number(btn.dataset.followRef)], true);
+    resultsHost.querySelectorAll("[data-proj-hit]").forEach((btn) => {
+      btn.onclick = async () => {
+        const h = displayHits[Number(btn.dataset.projHit)];
+        if (!h?.localPath) return;
+        const saved = await addItemsToProjectAssets([{
+          sourcePath: h.localPath,
+          name: `${h.journal || "参考"} · ${h.figureLabel || "素材"}`.slice(0, 28),
+          kind: "image",
+          source: h.journal || "顶刊检索",
+          reason: (h.caption || "").slice(0, 60),
+        }], { origin: "search" });
+        if (saved.length) {
+          _onSwitchToSwapTab();
+          showToast("已收入本项目素材并同步至右侧“同型互换”顶部");
+        }
+      };
+    });
+    resultsHost.querySelectorAll("[data-use-ref]").forEach((btn) => {
+      btn.onclick = () => attachHit(displayHits[Number(btn.dataset.useRef)]);
     });
   }
 
   _runSearchFn = doAcademicSearch;
-  btnRunSearch?.addEventListener("click", () => doAcademicSearch({ deepAi: false }));
-  searchInp?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doAcademicSearch({ deepAi: false }); } });
+  btnRunSearch?.addEventListener("click", () => doAcademicSearch({ deepAi: false, nextBatch: false }));
+  searchInp?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doAcademicSearch({ deepAi: false, nextBatch: false }); } });
 }

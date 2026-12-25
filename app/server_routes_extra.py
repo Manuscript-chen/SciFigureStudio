@@ -9,15 +9,18 @@ from typing import Any, Dict, Optional, Tuple
 from bioicons_catalog import (
     fetch_bioicon_editable,
     get_bioicon_preview_bytes,
-    list_project_saved_assets,
     query_bioicons,
     resolve_preview_asset_file,
-    save_asset_to_project,
 )
 import re
 from figure_manager import (
     delete_figure_impl, duplicate_figure_impl, import_figure_impl,
     list_trash_figures_impl, rename_figure_impl, restore_figure_impl,
+)
+from project_assets import (
+    delete_project_asset, get_project_asset_file, get_project_asset_item,
+    list_project_assets, resolve_catalog_display_name, save_project_asset,
+    save_project_assets_batch,
 )
 from storage_guard import validate_safe_path
 
@@ -50,24 +53,68 @@ def handle_bioicons_fetch(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str,
     return (200 if res.get("ok") else 404), res
 
 
-def handle_project_assets_list(rt: Any) -> Tuple[int, Dict[str, Any]]:
-    return 200, list_project_saved_assets(rt.store.project_dir)
+def handle_project_assets_list(rt: Any, qs: Optional[Dict[str, Any]] = None) -> Tuple[int, Dict[str, Any]]:
+    qs = qs or {}
+    aid = str((qs.get("id") or [""])[0]).strip()
+    if aid:
+        res = get_project_asset_item(rt.store.project_dir, aid)
+        return (200 if res.get("ok") else 404), res
+    q = str((qs.get("q") or [""])[0]).strip()
+    return 200, list_project_assets(rt.store.project_dir, query=q)
+
+
+def handle_project_asset_file(rt: Any, qs: Dict[str, Any]) -> Tuple[Optional[pathlib.Path], str]:
+    aid = str((qs.get("id") or [""])[0]).strip()
+    return get_project_asset_file(rt.store.project_dir, aid)
+
+
+def handle_project_assets_save(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    items = body.get("items")
+    if isinstance(items, list) and items:
+        res = save_project_assets_batch(
+            rt.store.project_dir, items,
+            origin=str(body.get("origin") or "ai"),
+            allowed_roots=rt.store.allowed_asset_roots(),
+        )
+        if res.get("ok"):
+            rt.hub.broadcast("project_assets_updated", {"count": res.get("savedCount", 0)})
+            return 200, res
+        return 400, res
+    res = save_project_asset(rt.store.project_dir, body, allowed_roots=rt.store.allowed_asset_roots())
+    if res.get("ok"):
+        rt.hub.broadcast("project_assets_updated", {"id": (res.get("asset") or {}).get("id", "")})
+        return 200, res
+    return 400, res
+
+
+def handle_project_assets_delete(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    aid = str(body.get("id") or "").strip()
+    res = delete_project_asset(rt.store.project_dir, aid)
+    if res.get("ok"):
+        rt.hub.broadcast("project_assets_updated", {"deletedId": aid})
+        return 200, res
+    return 404, res
 
 
 def handle_save_asset_to_project(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     raw_path = str(body.get("path") or body.get("localPath") or "").strip()
     if not raw_path:
         return 400, {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Missing asset path."}
-    res = save_asset_to_project(
+    res = save_project_asset(
         rt.store.project_dir,
-        raw_path,
-        title=str(body.get("title") or ""),
-        kind=str(body.get("kind") or "photo"),
-        source=str(body.get("source") or "Online Asset"),
-        license_str=str(body.get("license") or "Open"),
+        {
+            "sourcePath": raw_path,
+            "name": str(body.get("title") or body.get("name") or ""),
+            "kind": str(body.get("kind") or "photo"),
+            "origin": str(body.get("origin") or "search"),
+            "source": str(body.get("source") or "检索收入"),
+        },
         allowed_roots=rt.store.allowed_asset_roots(),
     )
-    return (200 if res.get("ok") else 400), res
+    if res.get("ok"):
+        rt.hub.broadcast("project_assets_updated", {"id": (res.get("asset") or {}).get("id", "")})
+        return 200, res
+    return 400, res
 
 
 def handle_asset_preview_file(rt: Any, qs: Dict[str, Any]) -> Tuple[Optional[pathlib.Path], str]:
@@ -215,8 +262,125 @@ def _norm_panel_key(raw: Any) -> str:
     return s.strip("()[] ")
 
 
+def _boxes_overlap(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float], pad: float = 0.0) -> bool:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return (ax < bx + bw + pad) and (ax + aw + pad > bx) and (ay < by + bh + pad) and (ay + ah + pad > by)
+
+
+def _collect_existing_boxes(fig: Dict[str, Any], sc: Dict[str, Any], cw: float, ch: float) -> list[Tuple[float, float, float, float]]:
+    """Collect visible non-background element bounding boxes on the active canvas."""
+    boxes: list[Tuple[float, float, float, float]] = []
+    geom = sc.get("geometry") if isinstance(sc.get("geometry"), dict) else {}
+    blocks_cfg = sc.get("blocks") if isinstance(sc.get("blocks"), dict) else {}
+    for blk in fig.get("blocks") or []:
+        if not isinstance(blk, dict):
+            continue
+        bid = str(blk.get("id") or "")
+        bc = blocks_cfg.get(bid) if isinstance(blocks_cfg.get(bid), dict) else {}
+        if bc.get("hidden"):
+            continue
+        g = geom.get(bid) if isinstance(geom.get(bid), dict) else None
+        if g and float(g.get("w") or 0) > 2 and float(g.get("h") or 0) > 2:
+            bx, by, bw, bh = float(g["x"]), float(g["y"]), float(g["w"]), float(g["h"])
+        elif isinstance(blk.get("bbox"), list) and len(blk["bbox"]) >= 4:
+            bx, by, bw, bh = [float(v) for v in blk["bbox"][:4]]
+            bx += float(bc.get("dx") or 0)
+            by += float(bc.get("dy") or 0)
+        else:
+            continue
+        if bw >= cw * 0.90 and bh >= ch * 0.90:
+            continue
+        boxes.append((bx, by, max(8.0, bw), max(8.0, bh)))
+
+    for it in sc.get("addedItems") or []:
+        if not isinstance(it, dict) or it.get("hidden"):
+            continue
+        iid = str(it.get("id") or "")
+        g = geom.get(iid) if isinstance(geom.get(iid), dict) else None
+        if g and float(g.get("w") or 0) > 2 and float(g.get("h") or 0) > 2:
+            bx, by, bw, bh = float(g["x"]), float(g["y"]), float(g["w"]), float(g["h"])
+        elif it.get("addType") == "connector":
+            x1, y1 = float(it.get("x") or 0), float(it.get("y") or 0)
+            x2, y2 = float(it.get("x2") or x1), float(it.get("y2") or y1)
+            bx, by = min(x1, x2) - 4, min(y1, y2) - 4
+            bw, bh = abs(x2 - x1) + 8, abs(y2 - y1) + 8
+        else:
+            bx, by = float(it.get("x") or 0), float(it.get("y") or 0)
+            bw, bh = max(24.0, float(it.get("w") or 80)), max(18.0, float(it.get("h") or 40))
+        if bw >= cw * 0.90 and bh >= ch * 0.90:
+            continue
+        boxes.append((bx, by, bw, bh))
+    return boxes
+
+
+def _find_free_canvas_region(
+    existing_boxes: list[Tuple[float, float, float, float]],
+    cw: float,
+    ch: float,
+    n_items: int,
+) -> Tuple[float, float, float, float, float, float, bool]:
+    """Find the largest non-overlapping canvas region for new auto-arranged assets.
+
+    Returns (rx, ry, rw, rh, out_cw, out_ch, resized_canvas).
+    """
+    margin_x, margin_y = 28.0, 32.0
+    if not existing_boxes:
+        return margin_x, margin_y, max(160.0, cw - margin_x * 2.0), max(120.0, ch - margin_y * 2.0), cw, ch, False
+
+    ux1 = min(b[0] for b in existing_boxes)
+    uy1 = min(b[1] for b in existing_boxes)
+    ux2 = max(b[0] + b[2] for b in existing_boxes)
+    uy2 = max(b[1] + b[3] for b in existing_boxes)
+    gap = 22.0
+
+    candidates = [
+        (ux2 + gap, margin_y, cw - margin_x - (ux2 + gap), ch - margin_y * 2.0),         # Right of existing
+        (margin_x, uy2 + gap, cw - margin_x * 2.0, ch - margin_y - (uy2 + gap)),         # Below existing
+        (margin_x, margin_y, ux1 - gap - margin_x, ch - margin_y * 2.0),                 # Left of existing
+        (margin_x, margin_y, cw - margin_x * 2.0, uy1 - gap - margin_y),                 # Above existing
+    ]
+    # Also probe quadrant halves in case content occupies only one corner (e.g. L-shaped canvas)
+    mid_x, mid_y = cw * 0.5, ch * 0.5
+    candidates.extend([
+        (mid_x + 12.0, margin_y, cw - margin_x - (mid_x + 12.0), mid_y - margin_y - 12.0),
+        (mid_x + 12.0, mid_y + 12.0, cw - margin_x - (mid_x + 12.0), ch - margin_y - (mid_y + 12.0)),
+        (margin_x, mid_y + 12.0, mid_x - margin_x - 12.0, ch - margin_y - (mid_y + 12.0)),
+        (margin_x, margin_y, mid_x - margin_x - 12.0, mid_y - margin_y - 12.0),
+    ])
+
+    min_w = max(160.0, min(cw * 0.36, 120.0 * min(max(1, n_items), 3)))
+    min_h = 128.0
+    min_area = max(20000.0, n_items * 9000.0)
+    best: Optional[Tuple[float, float, float, float]] = None
+    best_area = 0.0
+    for rx, ry, rw, rh in candidates:
+        if rw < min_w or rh < min_h:
+            continue
+        if any(_boxes_overlap((rx, ry, rw, rh), eb, pad=10.0) for eb in existing_boxes):
+            continue
+        area = rw * rh
+        if area >= min_area and area > best_area:
+            best_area = area
+            best = (round(rx, 1), round(ry, 1), round(rw, 1), round(rh, 1))
+
+    if best is not None:
+        return best[0], best[1], best[2], best[3], cw, ch, False
+
+    # Existing figure occupies most of canvas: cleanly expand canvas right or down to guarantee zero overlap!
+    if cw <= ch * 1.65:
+        add_w = max(240.0, min(520.0, 170.0 * min(max(1, n_items), 3)))
+        rx = round(max(margin_x, ux2 + gap), 1)
+        new_cw = round(max(cw, rx + add_w + margin_x), 1)
+        return rx, margin_y, round(new_cw - rx - margin_x, 1), round(ch - margin_y * 2.0, 1), new_cw, ch, True
+    add_h = max(210.0, min(360.0, 230.0))
+    ry = round(max(margin_y, uy2 + gap), 1)
+    new_ch = round(max(ch, ry + add_h + margin_y), 1)
+    return margin_x, ry, round(cw - margin_x * 2.0, 1), round(new_ch - ry - margin_y, 1), cw, new_ch, True
+
+
 def handle_import_shortlist(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
-    """Batch-import stage='retrieve' Direct Import JSON shortlist into target panels in 1 atomic Undo step."""
+    """Batch-import shortlist or project assets with canvas-aware collision avoidance (1 atomic Undo step)."""
     fid = str(body.get("figId") or rt.active_fig_id).strip()
     fig = rt.store.get_figure_meta(fid)
     if not fig:
@@ -230,8 +394,19 @@ def handle_import_shortlist(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[st
     ch = max(240.0, float(fig.get("height") or 540.0))
     sc = rt.store.get_scene(fid)
 
-    # Discover existing panel containers so shortlisted assets land directly inside their target_panel
+    auto_arrange = bool(body.get("autoArrange", False))
+    arrange_mode = str(body.get("arrangeMode") or ("relayout_all" if body.get("relayoutAll") else "avoid_existing")).strip().lower()
+    if arrange_mode not in ("avoid_existing", "relayout_all"):
+        arrange_mode = "avoid_existing"
+    create_panels = bool(body.get("createPanelsIfMissing", auto_arrange))
+    add_flow_arrows = bool(body.get("addFlowArrows", False))
+
+    existing_boxes = _collect_existing_boxes(fig, sc, cw, ch)
+    has_existing_content = len(existing_boxes) > 0
+
+    # Discover existing panel containers so targeted imports land inside empty sub-slots
     panels: Dict[str, Dict[str, Any]] = {}
+    used_panel_letters: set[str] = set()
     for it in sc.get("addedItems") or []:
         if not isinstance(it, dict) or it.get("hidden"):
             continue
@@ -240,27 +415,152 @@ def handle_import_shortlist(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[st
         if not pkey and is_pan:
             pkey = _norm_panel_key(it.get("label") or "")
         if is_pan and pkey:
+            used_panel_letters.add(pkey)
             panels[pkey] = {
                 "id": str(it.get("id") or ""),
                 "x": float(it.get("x", 0)), "y": float(it.get("y", 0)),
                 "w": max(48.0, float(it.get("w", 200))), "h": max(48.0, float(it.get("h", 160))),
-                "placed": 0,
+                "placed": len(it.get("panelContentIds") or []),
             }
-
-    # Count items per panel first so multiple imports into one panel lay out cleanly side-by-side
-    panel_totals: Dict[str, int] = {}
-    unassigned_total = 0
-    for entry in raw_items:
-        if not isinstance(entry, dict):
-            continue
-        pk = _norm_panel_key(entry.get("target_panel") or entry.get("targetPanel") or "")
-        if pk and pk in panels:
-            panel_totals[pk] = panel_totals.get(pk, 0) + 1
-        else:
-            unassigned_total += 1
 
     ops: list[Dict[str, Any]] = []
     op_meta: list[Dict[str, Any]] = []
+    relayout_move_ids: list[str] = []
+
+    if auto_arrange and arrange_mode == "relayout_all":
+        # Full-figure relayout: clear existing panels dictionary and re-grid existing movable items + new items cleanly
+        panels = {}
+        reg_x, reg_y, reg_w, reg_h = 28.0, 34.0, max(200.0, cw - 56.0), max(160.0, ch - 68.0)
+        movable = [
+            it for it in (sc.get("addedItems") or [])
+            if isinstance(it, dict) and not it.get("hidden") and not it.get("locked")
+            and not it.get("isPanelContainer") and it.get("addType") != "connector"
+            and not str(it.get("label") or "").startswith("标号 ")
+        ]
+        total_slots = len(movable) + len(raw_items)
+        cols_r = min(4, max(2, int(round(total_slots ** 0.5 + 0.3)))) if total_slots >= 2 else 1
+        rows_r = max(1, (total_slots + cols_r - 1) // cols_r)
+        cell_w = reg_w / cols_r
+        cell_h = reg_h / rows_r
+        for mi, mit in enumerate(movable):
+            ci, ri = mi % cols_r, mi // cols_r
+            mw = max(28.0, min(cell_w - 20.0, float(mit.get("w") or 120.0)))
+            mh = max(24.0, min(cell_h - 20.0, float(mit.get("h") or 90.0)))
+            nx = round(reg_x + ci * cell_w + (cell_w - mw) / 2.0, 1)
+            ny = round(reg_y + ri * cell_h + (cell_h - mh) / 2.0, 1)
+            dx_m = round(nx - float(mit.get("x") or 0), 1)
+            dy_m = round(ny - float(mit.get("y") or 0), 1)
+            if abs(dx_m) > 0.5 or abs(dy_m) > 0.5:
+                ops.append({"op": "move", "id": str(mit["id"]), "dx": dx_m, "dy": dy_m})
+                op_meta.append({"_kind": "relayout_move"})
+                relayout_move_ids.append(str(mit["id"]))
+        # Reserve remaining grid cells for newly imported items
+        reg_slots: list[Tuple[float, float, float, float]] = []
+        for ni in range(len(raw_items)):
+            si = len(movable) + ni
+            ci, ri = si % cols_r, si // cols_r
+            reg_slots.append((reg_x + ci * cell_w, reg_y + ri * cell_h, cell_w, cell_h))
+        out_cw, out_ch, canvas_resized = cw, ch, False
+    else:
+        reg_slots = []
+        reg_x, reg_y, reg_w, reg_h, out_cw, out_ch, canvas_resized = _find_free_canvas_region(
+            existing_boxes if auto_arrange else [], cw, ch, len(raw_items)
+        )
+        if auto_arrange and canvas_resized:
+            ops.append({"op": "set_canvas", "width": out_cw, "height": out_ch})
+            op_meta.append({"_kind": "set_canvas"})
+            cw, ch = out_cw, out_ch
+
+        # Synthesize balanced panels inside the non-overlapping free region when autoArrange is on and no existing panels match
+        if auto_arrange and create_panels and not panels and len(raw_items) >= 2:
+            explicit_keys: list[str] = []
+            for entry in raw_items:
+                if isinstance(entry, dict):
+                    pk0 = _norm_panel_key(entry.get("target_panel") or entry.get("targetPanel") or "")
+                    if pk0 and pk0 not in explicit_keys and pk0 not in used_panel_letters:
+                        explicit_keys.append(pk0)
+            if not explicit_keys:
+                next_ord = ord("a")
+                n_pan = min(6, len(raw_items))
+                while len(explicit_keys) < n_pan and next_ord <= ord("z"):
+                    cand_k = chr(next_ord)
+                    next_ord += 1
+                    if cand_k not in used_panel_letters:
+                        explicit_keys.append(cand_k)
+            else:
+                explicit_keys.sort()
+            n_p = len(explicit_keys)
+            # Pick horizontal vs vertical layout to best match the free region's aspect ratio
+            if reg_h > reg_w * 1.15 and n_p <= 3:
+                cols_p, rows_p = 1, n_p
+            else:
+                cols_p = min(3, n_p) if n_p <= 3 else (2 if n_p == 4 else 3)
+                rows_p = max(1, (n_p + cols_p - 1) // cols_p)
+            gap_x, gap_y = 18.0, 16.0
+            pw = round(max(80.0, (reg_w - gap_x * (cols_p - 1)) / cols_p), 1)
+            ph = round(max(80.0, (reg_h - gap_y * (rows_p - 1)) / rows_p), 1)
+            for pi, pk_new in enumerate(explicit_keys):
+                ci, ri = pi % cols_p, pi // cols_p
+                px = round(reg_x + ci * (pw + gap_x), 1)
+                py = round(reg_y + ri * (ph + gap_y), 1)
+                panels[pk_new] = {"id": "", "x": px, "y": py, "w": pw, "h": ph, "placed": 0, "autoCreated": True}
+                ops.append({
+                    "op": "add_shape", "shape": "roundrect", "label": f"面板 {pk_new}",
+                    "x": px, "y": py, "w": pw, "h": ph, "rx": 8,
+                    "fill": "#f8fafc", "fill_opacity": 0.96, "stroke": "#cbd5e1", "stroke_width": 1.1, "z_offset": -6,
+                })
+                op_meta.append({"_kind": "panel_box", "panelKey": pk_new})
+                ops.append({
+                    "op": "add_text", "text": f"({pk_new})", "label": f"标号 {pk_new}",
+                    "x": round(px + 10, 1), "y": round(py + 9, 1), "font_size": 12.5, "bold": True, "color": "#1e293b", "z_offset": 8,
+                })
+                op_meta.append({"_kind": "panel_badge", "panelKey": pk_new})
+            if add_flow_arrows and rows_p == 1 and cols_p >= 2:
+                for pi in range(cols_p - 1):
+                    p_left = panels[explicit_keys[pi]]
+                    p_right = panels[explicit_keys[pi + 1]]
+                    cy_mid = round(p_left["y"] + p_left["h"] / 2.0, 1)
+                    ops.append({
+                        "op": "add_connector", "style": "straight", "label": f"流向 {explicit_keys[pi]}→{explicit_keys[pi + 1]}",
+                        "x1": round(p_left["x"] + p_left["w"] + 3, 1), "y1": cy_mid,
+                        "x2": round(p_right["x"] - 3, 1), "y2": cy_mid,
+                        "color": "#475569", "width": 1.6, "end_marker": "arrow", "z_offset": 12,
+                    })
+                    op_meta.append({"_kind": "flow_arrow"})
+            elif add_flow_arrows and cols_p == 1 and rows_p >= 2:
+                for pi in range(rows_p - 1):
+                    p_top = panels[explicit_keys[pi]]
+                    p_bot = panels[explicit_keys[pi + 1]]
+                    cx_mid = round(p_top["x"] + p_top["w"] / 2.0, 1)
+                    ops.append({
+                        "op": "add_connector", "style": "straight", "label": f"流向 {explicit_keys[pi]}→{explicit_keys[pi + 1]}",
+                        "x1": cx_mid, "y1": round(p_top["y"] + p_top["h"] + 3, 1),
+                        "x2": cx_mid, "y2": round(p_bot["y"] - 3, 1),
+                        "color": "#475569", "width": 1.6, "end_marker": "arrow", "z_offset": 12,
+                    })
+                    op_meta.append({"_kind": "flow_arrow"})
+
+    # Count items per panel first (round-robin fallback when autoArrange is on and target_panel omitted)
+    panel_keys_order = list(panels.keys())
+    resolved_pks: list[str] = []
+    panel_totals: Dict[str, int] = {}
+    unassigned_total = 0
+    for idx_e, entry in enumerate(raw_items):
+        if not isinstance(entry, dict):
+            resolved_pks.append("")
+            continue
+        pk = _norm_panel_key(entry.get("target_panel") or entry.get("targetPanel") or "")
+        if pk and pk in panels:
+            resolved_pks.append(pk)
+            panel_totals[pk] = panel_totals.get(pk, 0) + 1
+        elif auto_arrange and panel_keys_order:
+            pk_auto = panel_keys_order[idx_e % len(panel_keys_order)]
+            resolved_pks.append(pk_auto)
+            panel_totals[pk_auto] = panel_totals.get(pk_auto, 0) + 1
+        else:
+            resolved_pks.append("")
+            unassigned_total += 1
+
     skipped: list[Dict[str, Any]] = []
     allowed_roots = rt.store.allowed_asset_roots()
     unassigned_idx = 0
@@ -271,54 +571,75 @@ def handle_import_shortlist(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[st
         asset_id = str(entry.get("asset_id") or entry.get("assetId") or entry.get("id") or "").strip()
         src_lib = str(entry.get("source_lib") or entry.get("sourceLib") or entry.get("kind") or "specimen").strip().lower()
         local_path = str(entry.get("local_path") or entry.get("localPath") or "").strip()
-        pk = _norm_panel_key(entry.get("target_panel") or entry.get("targetPanel") or "")
+        pk = resolved_pks[idx] if idx < len(resolved_pks) else ""
         sem_key = str(entry.get("color_semantic") or entry.get("colorSemantic") or "").strip().lower()
         sem_hex = _SEMANTIC_PALETTE.get(sem_key, "")
-        rec_sz = entry.get("recommended_size") or entry.get("recommendedSize") or [110, 96]
+        rec_sz = entry.get("recommended_size") or entry.get("recommendedSize") or [130, 110]
         try:
             req_w = max(28.0, min(cw * 0.85, float(rec_sz[0])))
             req_h = max(28.0, min(ch * 0.85, float(rec_sz[1])))
         except (TypeError, ValueError, IndexError):
-            req_w, req_h = 110.0, 96.0
+            req_w, req_h = 130.0, 110.0
 
         panel_id = ""
-        if pk and pk in panels:
+        if reg_slots and idx < len(reg_slots):
+            sx, sy, sw_c, sh_c = reg_slots[idx]
+            fit_s = min((sw_c - 16.0) / max(req_w, 1.0), (sh_c - 16.0) / max(req_h, 1.0), 1.25)
+            w = round(max(28.0, req_w * fit_s), 1)
+            h = round(max(28.0, req_h * fit_s), 1)
+            x = round(sx + (sw_c - w) / 2.0, 1)
+            y = round(sy + (sh_c - h) / 2.0, 1)
+        elif pk and pk in panels:
             pan = panels[pk]
             panel_id = pan["id"]
-            n_in_pan = max(1, panel_totals.get(pk, 1))
+            n_in_pan = max(1, panel_totals.get(pk, 1) + (0 if pan.get("autoCreated") else pan["placed"]))
             slot_i = pan["placed"]
             pan["placed"] += 1
-            pad_x, pad_top, pad_bot = 14.0, 26.0, 12.0
+            pad_x, pad_top, pad_bot = 14.0, 30.0, 16.0
             inner_w = max(36.0, pan["w"] - pad_x * 2.0)
             inner_h = max(36.0, pan["h"] - pad_top - pad_bot)
             cols = min(n_in_pan, max(1, int(round(inner_w / max(req_w, 84.0))) or 1))
             rows = max(1, (n_in_pan + cols - 1) // cols)
             cell_w = inner_w / cols
             cell_h = inner_h / rows
-            fit_s = min((cell_w - 8.0) / max(req_w, 1.0), (cell_h - 8.0) / max(req_h, 1.0), 1.0)
-            w = round(max(24.0, req_w * fit_s), 1)
-            h = round(max(24.0, req_h * fit_s), 1)
+            fit_s = min((cell_w - 8.0) / max(req_w, 1.0), (cell_h - 8.0) / max(req_h, 1.0), 1.35 if auto_arrange else 1.0)
+            w = round(max(28.0, req_w * fit_s), 1)
+            h = round(max(28.0, req_h * fit_s), 1)
             c_idx, r_idx = slot_i % cols, slot_i // cols
             x = round(pan["x"] + pad_x + c_idx * cell_w + (cell_w - w) / 2.0, 1)
             y = round(pan["y"] + pad_top + r_idx * cell_h + (cell_h - h) / 2.0, 1)
         else:
             cols = max(1, min(4, unassigned_total))
             rows = max(1, (max(1, unassigned_total) + cols - 1) // cols)
-            pad = 32.0
-            cell_w = max(80.0, (cw - pad * 2.0) / cols)
-            cell_h = max(72.0, (ch - pad * 2.0) / rows)
-            fit_s = min((cell_w - 16.0) / max(req_w, 1.0), (cell_h - 16.0) / max(req_h, 1.0), 1.0)
+            cell_w = max(72.0, reg_w / cols)
+            cell_h = max(68.0, reg_h / rows)
+            fit_s = min((cell_w - 14.0) / max(req_w, 1.0), (cell_h - 14.0) / max(req_h, 1.0), 1.2 if auto_arrange else 1.0)
             w = round(max(28.0, req_w * fit_s), 1)
             h = round(max(28.0, req_h * fit_s), 1)
             c_idx, r_idx = unassigned_idx % cols, unassigned_idx // cols
             unassigned_idx += 1
-            x = round(pad + c_idx * cell_w + (cell_w - w) / 2.0, 1)
-            y = round(pad + r_idx * cell_h + (cell_h - h) / 2.0, 1)
+            x = round(reg_x + c_idx * cell_w + (cell_w - w) / 2.0, 1)
+            y = round(reg_y + r_idx * cell_h + (cell_h - h) / 2.0, 1)
 
-        label = str(entry.get("label") or entry.get("title") or asset_id.split("/")[-1] or f"素材{idx + 1}")[:26]
+        raw_lbl = str(entry.get("label") or entry.get("title") or entry.get("name") or "").strip()
+        label = resolve_catalog_display_name(asset_id, raw_lbl or (asset_id.split("/")[-1] if asset_id else f"素材{idx + 1}"))[:26]
+        is_project_asset = src_lib in ("project", "personal", "custom") or asset_id.startswith("pa_")
         op: Optional[Dict[str, Any]] = None
 
-        # 1. Existing local file path (cached search photo/map_tile/svg)
+        # 0. Project-level asset pool lookup (pa_*)
+        if is_project_asset or asset_id:
+            pa_res = get_project_asset_item(rt.store.project_dir, asset_id)
+            if pa_res.get("ok") and isinstance(pa_res.get("asset"), dict):
+                pa_obj = pa_res["asset"]
+                if pa_obj.get("localPath"):
+                    local_path = str(pa_obj["localPath"])
+                    is_project_asset = True
+                if pa_obj.get("assetId") and pa_obj["assetId"] != asset_id:
+                    asset_id = str(pa_obj["assetId"])
+                    src_lib = str(pa_obj.get("sourceLib") or src_lib)
+                label = str(pa_obj.get("name") or label)[:26]
+
+        # 1. Existing local file path (project asset / cached search image or SVG)
         if local_path:
             ok_lp, _, rp = validate_safe_path(
                 local_path, must_exist=True, expect_dir=False,
@@ -328,7 +649,8 @@ def handle_import_shortlist(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[st
             if ok_lp and rp is not None:
                 if rp.suffix.lower() == ".svg":
                     op = {"op": "add_raw_svg", "svg_file": str(rp), "x": x, "y": y, "w": w, "h": h, "keep_aspect": True, "label": label}
-                    if sem_hex:
+                    # Preserve user's multi-color project SVGs faithfully; only tint monochrome external SVGs
+                    if sem_hex and not is_project_asset:
                         op["color"] = sem_hex
                 else:
                     op = {"op": "add_image", "path": str(rp), "x": x, "y": y, "w": w, "h": h, "fit": "contain", "label": label}
@@ -353,38 +675,54 @@ def handle_import_shortlist(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[st
                     if sem_hex:
                         op["color"] = sem_hex
 
-        # 3. Built-in specimen / bioicons_pro / lucide / photos_cc0 fallback
+        # 3. Built-in specimen / bioicons_pro / lucide fallback
         if op is None and asset_id:
             op = {"op": "add_specimen", "query": asset_id, "x": x, "y": y, "w": w, "h": h, "label": label}
-            if sem_hex:
+            if sem_hex and asset_id.startswith("lu_"):
                 op["color"] = sem_hex
 
         if op is None:
             skipped.append({"index": idx, "asset_id": asset_id, "reason": "未找到对应本地文件或内置素材 ID"})
             continue
         ops.append(op)
-        op_meta.append({"asset_id": asset_id, "source_lib": src_lib, "target_panel": pk, "panelId": panel_id, "x": x, "y": y, "w": w, "h": h, "label": label})
+        op_meta.append({"_kind": "asset", "asset_id": asset_id, "source_lib": src_lib, "target_panel": pk, "panelId": panel_id, "x": x, "y": y, "w": w, "h": h, "label": label})
 
-    if not ops:
+    if not any(m.get("_kind") == "asset" for m in op_meta):
         return 400, {"ok": False, "code": "ERR_NOT_FOUND", "error": "清单中没有任何可导入的有效素材。", "skipped": skipped}
 
-    note = str(body.get("note") or f"批量导入 {len(ops)} 项 AI 候选素材")
+    n_assets = sum(1 for m in op_meta if m.get("_kind") == "asset")
+    note = str(body.get("note") or (
+        f"全图重排 {n_assets} 项素材" if arrange_mode == "relayout_all"
+        else (f"避让已有内容并摆好 {n_assets} 项素材" if (auto_arrange and has_existing_content) else f"一键智能摆位 {n_assets} 项素材")
+    ))
     res = rt.store.apply_ops(fid, ops, actor="human", entry_point="ui", note=note)
     imported: list[Dict[str, Any]] = []
     panel_links: list[Tuple[str, str, str]] = []
+    created_panel_ids: Dict[str, str] = {}
     for meta_i, r_op in zip(op_meta, res.get("results") or []):
-        if r_op.get("ok") and r_op.get("id"):
-            imported.append({**meta_i, "id": r_op["id"]})
-            if meta_i.get("panelId") or meta_i.get("target_panel"):
-                panel_links.append((str(r_op["id"]), str(meta_i.get("panelId") or ""), str(meta_i.get("target_panel") or "")))
-        else:
-            skipped.append({"asset_id": meta_i["asset_id"], "reason": str(r_op.get("error") or "导入失败")})
+        mk = meta_i.get("_kind")
+        if mk == "panel_box" and r_op.get("ok") and r_op.get("id"):
+            created_panel_ids[str(meta_i["panelKey"])] = str(r_op["id"])
+        elif mk == "asset":
+            if r_op.get("ok") and r_op.get("id"):
+                eff_pan_id = str(meta_i.get("panelId") or created_panel_ids.get(str(meta_i.get("target_panel") or ""), ""))
+                imported.append({k: v for k, v in meta_i.items() if k != "_kind"} | {"id": r_op["id"], "panelId": eff_pan_id})
+                if eff_pan_id or meta_i.get("target_panel"):
+                    panel_links.append((str(r_op["id"]), eff_pan_id, str(meta_i.get("target_panel") or "")))
+            else:
+                skipped.append({"asset_id": meta_i["asset_id"], "reason": str(r_op.get("error") or "导入失败")})
 
     sc_final = rt.store.get_scene(fid)
-    if panel_links:
+    if panel_links or created_panel_ids:
         with rt.store._lock:
             sc_mut = rt.store.get_scene(fid)
             by_id = {str(it.get("id") or ""): it for it in (sc_mut.get("addedItems") or []) if isinstance(it, dict)}
+            for pk_c, pid_c in created_panel_ids.items():
+                p_obj = by_id.get(pid_c)
+                if p_obj is not None:
+                    p_obj["isPanelContainer"] = True
+                    p_obj["panelKey"] = pk_c
+                    p_obj["panelContentIds"] = list(p_obj.get("panelContentIds") or [])
             for item_id, pan_id, pkey in panel_links:
                 it_obj = by_id.get(item_id)
                 if it_obj is not None:
@@ -400,10 +738,16 @@ def handle_import_shortlist(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[st
                                 pan_obj["panelContentIds"] = cids
             sc_final = rt.store.save_scene(fid, sc_mut, bump_version=False)
 
+    fig_after = rt.store.get_figure_meta(fid) or fig
     rt.hub.broadcast("scene_update", {"figId": fid, "actor": "human", "note": note, "scene": sc_final})
     return 200, {
         "ok": len(imported) > 0,
         "figId": fid,
+        "arrangeMode": arrange_mode,
+        "avoidedExisting": bool(auto_arrange and arrange_mode == "avoid_existing" and has_existing_content),
+        "canvasResized": bool(canvas_resized),
+        "canvasWidth": float(fig_after.get("width") or cw),
+        "canvasHeight": float(fig_after.get("height") or ch),
         "importedCount": len(imported),
         "imported": imported,
         "skipped": skipped,

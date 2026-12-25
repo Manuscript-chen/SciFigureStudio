@@ -1,6 +1,8 @@
 /* Direction A Studio Chrome: Top Doc Tabs, Collapsible Slides (True-Parity Thumbnails / Confirm Delete / Duplicate / Trash), Layers Rail, Theme & Settings */
 
+import { pasteOrDropFilesOntoCanvas } from "/js/asset-pool-store.js";
 import { renderLayersTab } from "/js/inspector-layers.js";
+import { openSaveLibraryModal } from "/js/save-library-modal.js";
 import { APP, apiPost, commitChange, escAttr, flushSyncScene, getCurFig, getScene, humanError, showToast } from "/js/state.js";
 import { buildFigureThumbUrl, hydrateMissingFigureScenes, invalidateFigureThumb } from "/js/thumb-renderer.js";
 import {
@@ -167,8 +169,12 @@ function _readFileAsDataUrl(file) {
 }
 
 export async function runImportLocalFiles(files, mode, { switchFigureById, renderCanvas, renderSidebarAll }) {
-  const list = Array.from(files || []).filter((f) => /\.(svg|png|jpe?g|webp)$/i.test(f.name || ""));
+  const list = Array.from(files || []).filter((f) => /\.(svg|png|jpe?g|webp|gif)$/i.test(f.name || "") || String(f.type || "").startsWith("image/"));
   if (!list.length) { showToast("请选择 SVG / PNG / JPG / WEBP 文件"); return; }
+  if (mode === "canvas") {
+    await pasteOrDropFilesOntoCanvas(list, { origin: "upload" });
+    return;
+  }
   let importedCount = 0;
   let lastFigId = "";
   let lastItemId = "";
@@ -212,7 +218,7 @@ export function bindCanvasFileDrop(stageEl, onDropFiles) {
     ev.preventDefault();
     dragDepth = 0;
     stageEl.classList.remove("is-file-drag");
-    if (ev.dataTransfer?.files?.length) onDropFiles(ev.dataTransfer.files);
+    if (ev.dataTransfer?.files?.length) onDropFiles(ev.dataTransfer.files, ev);
   });
 }
 
@@ -299,6 +305,7 @@ export function renderLeftSlidePane() {
       openFigureActionMenu(e.clientX, e.clientY, fid, {
         onRename: _startRenameFigure,
         onDuplicate: (id) => _onDuplicateFig(id),
+        onSaveLib: (id) => openSaveLibraryModal({ target: "template", scope: "figure", figId: id }),
         onDelete: (id) => confirmAndDeleteFigure(id),
       });
     };
@@ -310,6 +317,7 @@ export function renderLeftSlidePane() {
       openFigureActionMenu(r.left, r.bottom + 4, b.dataset.slideMore, {
         onRename: _startRenameFigure,
         onDuplicate: (id) => _onDuplicateFig(id),
+        onSaveLib: (id) => openSaveLibraryModal({ target: "template", scope: "figure", figId: id }),
         onDelete: (id) => confirmAndDeleteFigure(id),
       });
     };

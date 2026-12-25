@@ -9,8 +9,9 @@ import {
 } from "/js/ai-copilot.js";
 import { applyAiConfigSnapshot, fetchAiConfig, initAiConfigUi } from "/js/ai-config-ui.js";
 import { closeAiInlineBar, isAiInlineBarOpen } from "/js/ai-inline-bar.js";
-import { initAiRefSearch } from "/js/ai-ref-search.js";
+import { initAiRefSearch, registerAiRefSearchCallbacks } from "/js/ai-ref-search.js";
 import { cropSelectionToAiRef, searchSimilarForSelection } from "/js/ai-region-tools.js";
+import { fetchProjectAssets, invalidateProjectAssetsCache, pasteOrDropFilesOntoCanvas } from "/js/asset-pool-store.js";
 import { CONNECTOR_STYLES } from "/js/catalogs.js";
 import { closeChartModal, initChartModal, insertAutoSubfigBadge, isChartModalOpen, openChartModal } from "/js/chart-modal.js";
 import { closeQuickDropdown, initQuickDropdowns, isQuickDropOpen } from "/js/color-dropdown.js";
@@ -32,6 +33,7 @@ import {
 } from "/js/mobile-ui.js";
 import { registerOnboardingCallbacks, syncOnboardingCard } from "/js/onboarding.js";
 import { closeLayoutModal, initPanelComposer, isLayoutModalOpen, openLayoutModal, registerPanelComposerCallbacks } from "/js/panel-composer.js";
+import { closeSaveLibraryModal, initSaveLibraryModal, isSaveLibraryModalOpen, openSaveLibraryModal } from "/js/save-library-modal.js";
 import { registerPickModeCallbacks, syncPickBar, togglePickMode } from "/js/pick-mode.js";
 import { initGlobalShortcuts, registerShortcutCallbacks } from "/js/shortcuts.js";
 import {
@@ -131,8 +133,9 @@ registerHooks({ renderCanvas, renderSidebar: renderSidebarAll, renderAiDrawerMet
 registerRenderCallbacks({ bindElementEvents, startConnectorHandleDrag, applyCanvasTransform, updateFloatBar });
 registerInteractionCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer });
 registerInspectorCallbacks({ toggleAiDrawer });
-registerSwapCallbacks({ onAskAiSwap: openAiChatWithPrompt });
+registerSwapCallbacks({ onAskAiSwap: openAiChatWithPrompt, onOpenSaveModal: openSaveLibraryModal });
 registerIconStudioCallbacks({ onAiGenIcon: openAiChatWithPrompt });
+registerAiRefSearchCallbacks({ onSwitchToSwapTab: () => switchRightTab("swap") });
 registerTemplateStudioCallbacks({ onAiGenTpl: openAiChatWithPrompt, onCreateBlankFig: createBlankFigure });
 registerContextMenuCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer, openInlineTextEditor });
 registerTouchCallbacks({ clientToSvg, applyCanvasTransform, openInlineTextEditor, cancelMoveDrag: cancelActiveMoveDrag });
@@ -255,6 +258,8 @@ async function bootApp() {
   updateBuildInfoDisplay();
   updateMobilePairBanner();
   refreshTrashCount();
+  invalidateProjectAssetsCache();
+  fetchProjectAssets(true).then(() => { if (APP.sideTab === "swap") renderSidebar(); }).catch((err) => console.warn("project assets sync skipped:", err));
 
   const figs = APP.payload.figures || [];
   APP.figId = (urlFig && figs.some((f) => f.id === urlFig)) ? urlFig : (data.activeFigId || (figs[0]?.id || ""));
@@ -299,7 +304,11 @@ function initUI() {
   initQuickDropdowns(); initCollabUi();
   renderShapePicker(); renderTextboxDropdown();
   initIconStudio(); initTemplateStudio(); initMathModal(); initChartModal(); initPanelComposer();
-  initColorStudio(); initAiConfigUi(); initAiRefSearch();
+  initColorStudio(); initAiConfigUi(); initAiRefSearch(); initSaveLibraryModal();
+  window.addEventListener("sfs:open-swap-tab", () => switchRightTab("swap"));
+  window.addEventListener("sfs:project-assets-updated", () => {
+    fetchProjectAssets(true).then(() => { if (APP.sideTab === "swap") renderSidebar(); }).catch((err) => console.warn("project assets refresh skipped:", err));
+  });
 
   const shapeSearch = document.getElementById("shapeSearchInp");
   if (shapeSearch) { bindImeGuard(shapeSearch); shapeSearch.addEventListener("input", renderShapePicker); }
@@ -463,6 +472,7 @@ function initUI() {
   document.getElementById("miPubPng").onclick = () => { closeAllPopovers(); doExportPublication("png"); };
   document.getElementById("miPubPptx").onclick = () => { closeAllPopovers(); doExportPublication("pptx"); };
   document.getElementById("miSaveBackSvg")?.addEventListener("click", () => { closeAllPopovers(); doSaveBackOriginalSvg(); });
+  document.getElementById("miSaveToLibrary")?.addEventListener("click", () => { closeAllPopovers(); openSaveLibraryModal({ figId: APP.figId }); });
   document.getElementById("miFastSvg").onclick = () => { closeAllPopovers(); doExportSvg(); };
   document.getElementById("miFastPng").onclick = () => { closeAllPopovers(); doExportFastPng(); };
   document.getElementById("miLearnReview").onclick = async () => {
@@ -502,13 +512,14 @@ function initUI() {
 
   registerShortcutCallbacks({
     isAnyModalOpen: () => Boolean(
-      isInlineEditorOpen() || isAiInlineBarOpen() || isConfirmModalOpen() || isTrashModalOpen()
+      isInlineEditorOpen() || isAiInlineBarOpen() || isConfirmModalOpen() || isTrashModalOpen() || isSaveLibraryModalOpen()
       || isColorStudioOpen() || isIconModalOpen() || isLayoutModalOpen() || isTemplateModalOpen()
       || isSettingsModalOpen() || isMathModalOpen() || isChartModalOpen() || isPairModalOpen() || isReviewModalOpen()
     ),
     closeTopModalOrOverlay: () => {
       if (isInlineEditorOpen()) { closeInlineTextEditor(false); return true; }
       if (isConfirmModalOpen()) { closeConfirmModal(false); return true; }
+      if (isSaveLibraryModalOpen()) { closeSaveLibraryModal(); return true; }
       if (isTrashModalOpen()) { closeTrashModal(); return true; }
       if (isAiInlineBarOpen()) { closeAiInlineBar({ discardRegion: true }); return true; }
       if (isCustomDropdownOpen()) { closeCustomDropdowns(); return true; }
@@ -529,6 +540,7 @@ function initUI() {
     },
     closeAiDrawer: () => { if (APP.aiDrawerOpen) { toggleAiDrawer(false); return true; } return false; },
     renderCanvas, renderSidebarAll, applyCanvasTransform, updateFloatBar, fitViewport, openMathModal, openChartModal,
+    onPasteExternalFiles: (files) => pasteOrDropFilesOntoCanvas(files, { origin: "paste" }),
   });
   initGlobalShortcuts();
 
@@ -559,7 +571,10 @@ function initUI() {
   });
 
   initStageEvents();
-  bindCanvasFileDrop(document.getElementById("canvasStage"), (files) => importLocalFiles(files, "canvas"));
+  bindCanvasFileDrop(document.getElementById("canvasStage"), (files, ev) => {
+    const dropPt = ev ? clientToSvg(ev.clientX, ev.clientY) : null;
+    pasteOrDropFilesOntoCanvas(files, { origin: "drop", dropPt });
+  });
   initTouchGestures();
   initMobileUI();
   connectLiveEvents();

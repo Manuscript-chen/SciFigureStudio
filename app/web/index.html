@@ -485,6 +485,7 @@
   <button type="button" class="drop-item" id="miPubPptx"><strong>原生可拆改 PPTX</strong><span>保留原字体斜体与矢量连线，PowerPoint 直接改字改线</span></button>
   <div class="drop-sep"></div>
   <button type="button" class="drop-item" id="miSaveBackSvg"><strong>写回原项目 SVG（自动留备份）</strong><span>更新原项目目录同名 SVG，并保存 .bak 历史备份</span></button>
+  <button type="button" class="drop-item" id="miSaveToLibrary"><strong>保存为我的模板</strong><span>自定义命名与分类，后续画新图一键套用版式</span></button>
   <button type="button" class="drop-item" id="miFastPng"><strong>快速导出高清 PNG</strong><span>3 倍分辨率保存到项目导出目录</span></button>
   <button type="button" class="drop-item" id="miFastSvg"><strong>导出纯净矢量 SVG</strong><span>保存独立矢量文件供 Illustrator 或 Inkscape 使用</span></button>
 </div>
@@ -627,6 +628,7 @@
     <div class="modal-hd">
       <strong id="iconModalTitle">专业矢量图标与科研插图库</strong>
       <div class="row">
+        <button type="button" class="btn-sm" id="btnUploadCustomAsset">+ 导入到本项目</button>
         <button type="button" class="btn-sm ai" id="btnAiGenIcon">AI 生成图标</button>
         <button class="tb-btn tb-icon-only" id="btnCloseIcon" type="button" title="关闭" aria-label="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -1051,6 +1053,49 @@
       <div class="tb-zone">
         <button type="button" class="btn-sm" id="btnConfirmCancel">取消</button>
         <button type="button" class="btn-sm danger" id="btnConfirmOk">删除</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Save Good Figure as Template Modal (Whole-Figure / Layout Reuse) -->
+<div class="modal-mask" id="saveLibraryModal" role="dialog" aria-modal="true" aria-labelledby="saveLibModalTitle" aria-hidden="true">
+  <div class="modal modal-save-lib">
+    <div class="modal-hd">
+      <strong id="saveLibModalTitle">保存为我的模板</strong>
+      <button class="tb-btn tb-icon-only" id="btnCloseSaveLib" type="button" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-bd save-lib-form">
+      <div class="save-lib-preview-wrap">
+        <div class="save-lib-preview" id="saveLibPreviewBox"></div>
+        <span class="sec-sub" id="saveLibPreviewMeta">预览加载中...</span>
+      </div>
+      <div class="save-lib-field">
+        <label class="save-lib-lbl" for="saveLibNameInp">模板名称</label>
+        <input type="text" class="in-text" id="saveLibNameInp" maxlength="48" placeholder="例如：双面板对比架构 / 技术路线模板" />
+      </div>
+      <div class="save-lib-grid-2" id="saveLibTplCats">
+        <div class="save-lib-field">
+          <span class="save-lib-lbl">用途分类</span>
+          <div id="saveLibUsageDrop"></div>
+        </div>
+        <div class="save-lib-field">
+          <span class="save-lib-lbl">构图分类</span>
+          <div id="saveLibLayoutDrop"></div>
+        </div>
+      </div>
+      <div class="save-lib-field">
+        <label class="save-lib-lbl" for="saveLibTagsInp">标签 / 备注（可选）</label>
+        <input type="text" class="in-text" id="saveLibTagsInp" maxlength="100" placeholder="可选：如 顶刊双栏、机制示意、深海蓝（逗号分隔）" />
+      </div>
+    </div>
+    <div class="modal-ft">
+      <span class="sec-sub">保存后可在模板库中按分类一键套用到新图</span>
+      <div class="tb-zone">
+        <button type="button" class="btn-sm" id="btnSaveLibCancel">取消</button>
+        <button type="button" class="tb-btn primary" id="btnSaveLibConfirm">保存到我的模板</button>
       </div>
     </div>
   </div>

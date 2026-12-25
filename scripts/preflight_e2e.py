@@ -304,8 +304,10 @@ def run_playwright_probes(
             if screenshots_dir:
                 page.screenshot(path=str(screenshots_dir / "desktop_1440_template_studio.png"))
             page.click("#btnShowSaveTpl")
-            page.fill("#tplNameInp", "自动验收自定义模板")
-            page.click("#btnConfirmSaveTpl")
+            page.wait_for_selector("#saveLibraryModal.open", state="visible", timeout=4000)
+            page.fill("#saveLibNameInp", "自动验收自定义模板")
+            page.click("#btnSaveLibConfirm")
+            page.wait_for_selector("#saveLibraryModal.open", state="hidden", timeout=4000)
             page.wait_for_selector('[data-apply-utpl]', state="visible", timeout=4000)
             page.locator('[data-del-utpl]').first.click()
             page.wait_for_timeout(180)

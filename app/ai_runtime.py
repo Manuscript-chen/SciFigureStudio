@@ -363,6 +363,9 @@ def handle_render_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str,
 
 def handle_search_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     mode = str(body.get("mode") or "paper").strip().lower()
+    excl = body.get("excludeUrls") or body.get("excludeIds") or []
+    excl_list = [str(x).strip() for x in excl if str(x).strip()] if isinstance(excl, list) else []
+    batch = max(0, int(body.get("batch") or 0))
     if mode == "asset":
         from asset_search import search_visual_assets
         query = str(body.get("query") or "").strip()
@@ -373,6 +376,8 @@ def handle_search_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str,
             kind=str(body.get("kind") or "all"),
             max_results=max(1, min(12, int(body.get("maxResults") or 6))),
             download=bool(body.get("download", True)),
+            exclude_urls=excl_list,
+            batch=batch,
         )
         return (200 if res.get("ok") else 500), res
     if mode == "map_tile":
@@ -403,6 +408,8 @@ def handle_search_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str,
         use_web_fallback=bool(body.get("useWebFallback", True)),
         channel=str(body.get("channel") or "auto").strip().lower(),
         agy_bin=rt.agy_bin,
+        exclude_urls=excl_list,
+        batch=batch,
     )
     return (200 if res.get("ok") else 500), res
 
