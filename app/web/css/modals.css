@@ -309,9 +309,21 @@
   .modal.modal-wide { width: min(880px, 100%); height: min(84vh, 720px); }
   .modal.modal-wide .modal-bd { overflow: hidden; padding-bottom: 0; }
   .modal.modal-chart-wide { width: min(1080px, 100%); height: min(88vh, 760px); }
-  .modal.modal-math { width: min(720px, 100%); }
+  .modal.modal-math { width: min(760px, 100%); }
   .modal.modal-settings { width: min(740px, 100%); height: min(80vh, 560px); }
   .modal.modal-pair { width: min(460px, 100%); }
+  .modal.modal-confirm { width: min(430px, 100%); }
+  .modal.modal-trash { width: min(500px, 100%); }
+  .confirm-msg { font-size: 13px; line-height: 1.6; color: var(--ink); }
+  .trash-empty { padding: 28px 12px; text-align: center; font-size: 12.5px; color: var(--ink-3); }
+  .trash-list { display: flex; flex-direction: column; gap: 7px; }
+  .trash-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 11px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--panel);
+  }
+  .trash-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .trash-info strong { font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trash-info span { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
   .modal-hd {
     padding: 13px 16px;
@@ -1024,7 +1036,90 @@
     font-size: 12.5px;
     min-height: 76px;
   }
+  .ic-sub-seg {
+    align-self: flex-start;
+  }
+  .tpl-tier-bar {
+    align-items: center;
+  }
+  .tpl-tier-lbl {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-3);
+    padding-right: 4px;
+    flex-shrink: 0;
+  }
+  .tpl-bench-chip {
+    margin-left: auto;
+    border-style: dashed;
+  }
+  .tpl-bench-chip.active {
+    border-style: solid;
+    background: var(--ai);
+    border-color: var(--ai);
+    color: var(--ai-fg);
+  }
+  .tpl-tags-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .tpl-bench-tag {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 99px;
+    background: var(--ai-bg);
+    color: var(--ai);
+    border: 1px solid var(--ai-bd);
+  }
+  .math-preset-bar {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .math-pres-lbl {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-3);
+    padding-right: 3px;
+  }
+  .math-opts-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+  }
+  .math-fs-group,
+  .math-eq-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .math-fs-inp {
+    width: 54px;
+    height: 26px;
+    text-align: center;
+    padding: 2px 4px;
+    font-size: 12px;
+  }
+  .math-col-btn {
+    width: auto;
+    height: 28px;
+    min-width: 118px;
+  }
+  .math-mode-seg {
+    width: 146px;
+    flex-shrink: 0;
+  }
+  .math-eq-inp {
+    width: 84px;
+    height: 26px;
+    padding: 2px 7px;
+    font-size: 11.5px;
+  }
   .math-preview-box {
+    position: relative;
     min-height: 112px;
     border-radius: var(--r-md);
     border: 1px solid var(--line-strong);
@@ -1034,6 +1129,33 @@
     display: grid;
     place-items: center;
     overflow: auto;
+  }
+  .math-preview-box.is-updating::after {
+    content: "更新中…";
+    position: absolute;
+    top: 7px;
+    right: 10px;
+    font-size: 10.5px;
+    color: #64748B;
+  }
+  .math-preview-box.is-updating .math-prev-stage {
+    opacity: 0.62;
+  }
+  .math-prev-stage {
+    display: inline-flex;
+    align-items: center;
+    gap: 16px;
+    padding: 6px 10px;
+    border-radius: 5px;
+  }
+  .math-prev-stage.has-bg {
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+  }
+  .math-eq-tag {
+    font-family: "Times New Roman", serif;
+    font-size: 14px;
+    color: #334155;
   }
   .math-empty { font-size: 12px; color: #64748B; }
   .math-err { font-size: 12px; color: #B91C1C; font-weight: 500; }

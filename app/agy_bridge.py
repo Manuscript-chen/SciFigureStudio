@@ -23,16 +23,16 @@ MODELS_TTL_SEC = 600.0
 
 EFFORT_OPTIONS: List[Dict[str, str]] = [
     {"value": "", "label": "自动（随模型默认）"},
-    {"value": "low", "label": "低 · 快速响应 (low)"},
-    {"value": "medium", "label": "中 · 均衡推理 (medium)"},
-    {"value": "high", "label": "高 · 深度规划 (high)"},
-    {"value": "xhigh", "label": "极高 · 复杂重构 (xhigh)"},
-    {"value": "max", "label": "最高 · 极限思考 (max)"},
-    {"value": "none", "label": "关闭思考 (none)"},
+    {"value": "low", "label": "低 · 快速响应"},
+    {"value": "medium", "label": "中 · 均衡推理"},
+    {"value": "high", "label": "高 · 深度规划"},
+    {"value": "xhigh", "label": "极高 · 复杂重构"},
+    {"value": "max", "label": "最高 · 极限思考"},
+    {"value": "none", "label": "关闭思考"},
 ]
 
 FALLBACK_MODELS: List[Dict[str, str]] = [
-    {"id": "", "label": "跟随 Antigravity 默认"},
+    {"id": "", "label": "跟随默认"},
     {"id": "gemini-4-neon-high", "label": "Gemini Neon (High)"},
     {"id": "gemini-4-neon-xhigh", "label": "Gemini Neon (XHigh)"},
     {"id": "gemini-4-neon-medium", "label": "Gemini Neon (Medium)"},
@@ -42,11 +42,61 @@ FALLBACK_MODELS: List[Dict[str, str]] = [
     {"id": "gemini-helium-high", "label": "Gemini Helium (High)"},
     {"id": "gemini-4-hydrogen-high", "label": "Gemini Hydrogen (High)"},
     {"id": "gemini-pro-orchestrator-neon", "label": "Orchestrator (Neon)"},
+    {"id": "gemini-pro-orchestrator-carbon", "label": "Orchestrator (Carbon)"},
     {"id": "claude-opus-5-5-high", "label": "Claude Opus 5.5 (High)"},
     {"id": "claude-opus-5-5-medium", "label": "Claude Opus 5.5 (Medium)"},
     {"id": "claude-sonnet-5-5-high", "label": "Claude Sonnet 5.5 (High)"},
     {"id": "claude-sonnet-5-5-medium", "label": "Claude Sonnet 5.5 (Medium)"},
 ]
+
+_TIER_ID_RE = re.compile(r"^(.*)-(low|medium|high|xhigh|max)$", re.I)
+_TIER_LBL_RE = re.compile(r"\s*\((?:High|Medium|Low|XHigh|Max)\)\s*$", re.I)
+
+
+def normalize_model_family_id(model_id: str) -> str:
+    s = str(model_id or "").strip()
+    if not s:
+        return ""
+    m = _TIER_ID_RE.match(s)
+    return m.group(1) if m else s
+
+
+def clean_model_family_label(label: str, model_id: str = "") -> str:
+    if not model_id and not label:
+        return "跟随默认"
+    txt = _TIER_LBL_RE.sub("", str(label or model_id)).strip()
+    if txt in ("跟随 Antigravity 默认", "默认模型", ""):
+        return "跟随默认"
+    return txt
+
+
+def deduplicate_model_families(raw_models: List[Dict[str, str]]) -> Tuple[List[Dict[str, str]], Dict[str, Dict[str, str]]]:
+    """Collapse per-tier variants (-low/-medium/-high/-xhigh) into one clean family entry."""
+    families: List[Dict[str, str]] = []
+    seen: Dict[str, Dict[str, str]] = {}
+    variant_map: Dict[str, Dict[str, str]] = {}
+
+    for m in raw_models:
+        mid = str(m.get("id") or "").strip()
+        lbl = str(m.get("label") or mid).strip()
+        if not mid:
+            if "" not in seen:
+                entry = {"id": "", "label": "跟随默认"}
+                seen[""] = entry
+                families.insert(0, entry)
+            continue
+        mm = _TIER_ID_RE.match(mid)
+        fam_id = mm.group(1) if mm else mid
+        tier = mm.group(2).lower() if mm else "base"
+        variant_map.setdefault(fam_id, {})[tier] = mid
+        if fam_id not in seen:
+            entry = {"id": fam_id, "label": clean_model_family_label(lbl, fam_id)}
+            seen[fam_id] = entry
+            families.append(entry)
+
+    if "" not in seen:
+        families.insert(0, {"id": "", "label": "跟随默认"})
+    return families, variant_map
 
 
 def _session_key(project_dir: pathlib.Path, fig_id: str) -> str:
@@ -75,6 +125,7 @@ class AgyBridge:
         self.agy_bin = agy_bin
         self._lock = threading.Lock()
         self._models_cache: List[Dict[str, str]] = []
+        self._variant_map: Dict[str, Dict[str, str]] = {}
         self._models_live = False
         self._models_fetched_at = 0.0
         self._state = self._load_state()
@@ -96,7 +147,7 @@ class AgyBridge:
             if isinstance(k, str) and isinstance(v, str) and SAFE_CID_RE.match(v.strip())
         }
         return {
-            "model": model if SAFE_MODEL_RE.match(model) else "",
+            "model": normalize_model_family_id(model) if SAFE_MODEL_RE.match(model) else "",
             "effort": effort if effort in VALID_EFFORTS else "",
             "sessions": sessions,
         }
@@ -165,11 +216,13 @@ class AgyBridge:
                 proc = subprocess.run([self.agy_bin, "models"], **kwargs)
                 parsed = _parse_models_stdout(proc.stdout or "")
                 if proc.returncode == 0 and parsed:
-                    cached = [{"id": "", "label": "跟随 Antigravity 默认"}, *parsed]
+                    fams, vmap = deduplicate_model_families([{"id": "", "label": "跟随默认"}, *parsed])
+                    cached = fams
                     is_live = True
-                    note = f"已从本机 Antigravity 同步 {len(parsed)} 个可用模型"
+                    note = f"已从本机同步 {max(0, len(fams) - 1)} 个模型系列"
                     with self._lock:
-                        self._models_cache = list(cached)
+                        self._models_cache = list(fams)
+                        self._variant_map = vmap
                         self._models_live = True
                         self._models_fetched_at = time.monotonic()
                 else:
@@ -180,13 +233,20 @@ class AgyBridge:
         elif force_refresh and not self.agy_bin:
             note = "未检测到本机 Antigravity CLI，显示内置参考列表"
         elif not fresh and not cached:
-            cached = list(FALLBACK_MODELS)
+            fams, vmap = deduplicate_model_families(FALLBACK_MODELS)
+            cached = fams
+            with self._lock:
+                self._variant_map = vmap
             is_live = False
 
         if not cached:
-            cached = list(FALLBACK_MODELS)
-        if saved_model and not any(m["id"] == saved_model for m in cached):
-            cached.append({"id": saved_model, "label": f"{saved_model}（已保存）"})
+            fams, vmap = deduplicate_model_families(FALLBACK_MODELS)
+            cached = fams
+            with self._lock:
+                self._variant_map = vmap
+        saved_fam = normalize_model_family_id(saved_model)
+        if saved_fam and not any(m["id"] == saved_fam for m in cached):
+            cached.append({"id": saved_fam, "label": f"{clean_model_family_label(saved_fam, saved_fam)}（已保存）"})
         return cached, is_live, note
 
     def snapshot(self, project_dir: pathlib.Path, fig_id: str, force_refresh: bool = False) -> Dict[str, Any]:
@@ -211,7 +271,7 @@ class AgyBridge:
     def apply_post(self, project_dir: pathlib.Path, active_fig_id: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         fig_id = str(body.get("figId") or active_fig_id or "")
         if "model" in body:
-            model = str(body.get("model") or "").strip()
+            model = normalize_model_family_id(str(body.get("model") or "").strip())
             if not SAFE_MODEL_RE.match(model):
                 return 400, {"ok": False, "code": "ERR_BAD_REQUEST", "error": "模型标识格式不合法。"}
             with self._lock:
@@ -231,36 +291,49 @@ class AgyBridge:
         return 200, self.snapshot(project_dir, fig_id, force_refresh=False)
 
     def resolve_label(self, model_id: str) -> str:
-        clean = str(model_id or "").strip()
+        clean = normalize_model_family_id(model_id)
         if not clean:
             return "默认模型"
         with self._lock:
-            pool = list(self._models_cache) if self._models_cache else list(FALLBACK_MODELS)
+            pool = list(self._models_cache) if self._models_cache else deduplicate_model_families(FALLBACK_MODELS)[0]
         for item in pool:
             if item.get("id") == clean:
-                return str(item.get("label") or clean)
-        return clean
+                return clean_model_family_label(str(item.get("label") or clean), clean)
+        return clean_model_family_label(clean, clean)
 
     def _resolve_model_effort(self, model_override: str = "", effort_override: str = "") -> Tuple[str, str, str]:
         with self._lock:
-            eff_model = (model_override or str(self._state.get("model") or "")).strip()
+            raw_m = (model_override or str(self._state.get("model") or "")).strip()
             eff_effort = (effort_override or str(self._state.get("effort") or "")).strip().lower()
-        if not SAFE_MODEL_RE.match(eff_model):
-            eff_model = ""
+            vmap = dict(self._variant_map)
+        if not SAFE_MODEL_RE.match(raw_m):
+            raw_m = ""
         if eff_effort not in VALID_EFFORTS:
             eff_effort = ""
         cli_effort = eff_effort
-        if eff_model:
-            m_suf = re.match(r"^(.*)-(low|medium|high|xhigh)$", eff_model)
-            if m_suf:
-                base_m = m_suf.group(1)
-                if eff_effort in ("low", "medium", "high", "xhigh"):
+        eff_model = raw_m
+        if raw_m:
+            fam = normalize_model_family_id(raw_m)
+            variants = vmap.get(fam) or {}
+            if not variants:
+                _, fb_map = deduplicate_model_families(FALLBACK_MODELS)
+                variants = fb_map.get(fam) or {}
+            if variants:
+                if eff_effort in ("low", "medium", "high", "xhigh", "max"):
+                    picked = variants.get(eff_effort) or variants.get("high") or variants.get("medium") or variants.get("base") or next(iter(variants.values()))
+                    eff_model = picked
+                    cli_effort = eff_effort
+                else:
+                    eff_model = variants.get("base") or variants.get("high") or variants.get("medium") or next(iter(variants.values()))
+                    cli_effort = ""
+            else:
+                m_suf = _TIER_ID_RE.match(raw_m)
+                if m_suf and eff_effort in ("low", "medium", "high", "xhigh"):
+                    base_m = m_suf.group(1)
                     tier = "high" if (eff_effort == "xhigh" and ("carbon" in base_m or "claude" in base_m)) else eff_effort
                     eff_model = f"{base_m}-{tier}"
                     eff_effort = tier
                     cli_effort = tier
-                else:
-                    cli_effort = ""
         return eff_model, eff_effort, cli_effort
 
     def build_command(

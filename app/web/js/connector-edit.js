@@ -183,9 +183,9 @@ export function renderConnectorOverlay(ovHost, it, coarse) {
     const mx = dx >= dy ? (it.x + (it.x2 - it.x) * (it.midRatio ?? 0.5)) : (it.x + it.x2) / 2;
     const my = dx >= dy ? (it.y + it.y2) / 2 : (it.y + (it.y2 - it.y) * (it.midRatio ?? 0.5));
     mid = sq("mid", mx, my, "#f59e0b");
-  } else if (it.connStyle === "curved" || it.connStyle === "spline" || it.connStyle === "curved_block") {
+  } else if (it.connStyle === "curved" || it.connStyle === "spline" || it.connStyle === "curved_block" || it.connStyle === "ribbon_flow" || it.connStyle === "cycle_loop") {
     const { c1, c2 } = _cubicHandles(it);
-    if (it.connStyle === "curved_block") {
+    if (it.connStyle === "curved_block" || it.connStyle === "cycle_loop") {
       const mx = (it.x + it.x2) / 2, my = (it.y + it.y2) / 2;
       const len = Math.max(Math.hypot(it.x2 - it.x, it.y2 - it.y), 1);
       const off = Number(it.curveOffset ?? 38);

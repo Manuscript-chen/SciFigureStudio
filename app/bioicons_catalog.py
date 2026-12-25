@@ -139,6 +139,61 @@ def _project_assets_dir(project_dir: pathlib.Path) -> pathlib.Path:
     return d
 
 
+_CAT_ZH: Dict[str, str] = {
+    "Amino-Acids": "氨基酸结构", "Animals": "实验动物", "Blood_Immunology": "血液与免疫",
+    "Cell_culture": "细胞培养", "Cell_lines": "细胞系", "Cell_membrane": "细胞膜",
+    "Cell_types": "细胞类型", "Chemistry": "化学分子", "Chemo-_and_Bioinformatics": "生物信息",
+    "Computer_hardware": "计算硬件", "Epigenetics": "表观遗传", "Extracellular_matrix": "细胞外基质",
+    "General_items": "通用科研项", "Genetics": "遗传学", "Genomics": "基因组学",
+    "Human_physiology": "人体生理", "Imaging": "显微成像", "Intracellular_components": "细胞器结构",
+    "Lab_apparatus": "实验仪器", "Machine_Learning": "机器学习", "Microbiology": "微生物",
+    "Molecular_Biology": "分子生物学", "Molecular_modelling": "分子建模", "Nanotechnology": "纳米技术",
+    "Neuroscience": "神经科学", "Nucleic_acids": "核酸与基因", "Oncology": "肿瘤学",
+    "Parasites": "寄生虫", "People-Other": "人物与群体", "Peptides": "多肽结构",
+    "Plants_Algae": "植物与藻类", "Procedures": "实验流程", "Receptors_channels": "受体与通道",
+    "Safety_symbols": "安全标识", "Scientific_graphs": "科研微图", "Tissues": "组织切片",
+    "Viruses": "病毒学",
+}
+
+_DEFAULT_PRIORITY_CATS = {
+    "Lab_apparatus": 24, "Cell_types": 22, "Intracellular_components": 20,
+    "Human_physiology": 20, "Neuroscience": 19, "Blood_Immunology": 19,
+    "Nucleic_acids": 18, "Animals": 18, "Microbiology": 17, "Viruses": 16,
+    "Molecular_Biology": 16, "Plants_Algae": 15, "Nanotechnology": 15,
+    "Imaging": 15, "Scientific_graphs": 14, "Receptors_channels": 14,
+}
+_DEFAULT_DEMOTED_CATS = {"Machine_Learning": -30, "Amino-Acids": -28, "Safety_symbols": -20, "Peptides": -18}
+_PRIORITY_NAME_HINTS = (
+    "microscope", "dna", "rna", "antibody", "neuron", "mouse", "brain", "heart", "lung",
+    "pipette", "flask", "beaker", "centrifuge", "petri", "tube", "cell", "mitochondri",
+    "nucleus", "membrane", "virus", "bacteri", "plasmid", "chromosome", "macrophage",
+    "receptor", "protein", "tumor", "leaf", "plant", "syringe", "microplate",
+)
+_LOGO_DEMOTE_HINTS = (
+    "logo", "pytorch", "tensorflow", "keras", "python", "jupyter", "github", "docker",
+    "rstudio", "scikit", "pandas", "numpy", "linux", "windows", "apple", "android",
+    "vscode", "anaconda", "conda", "latex", "bioconductor", "galaxy", "nextflow",
+)
+
+
+def _default_icon_rank(it: Dict[str, Any]) -> Tuple[int, int, str]:
+    cat = str(it.get("category") or "")
+    nl = str(it.get("name") or "").lower()
+    score = _DEFAULT_PRIORITY_CATS.get(cat, 4) + _DEFAULT_DEMOTED_CATS.get(cat, 0)
+    if any(h in nl for h in _LOGO_DEMOTE_HINTS):
+        score -= 50
+    for idx, kw in enumerate(_PRIORITY_NAME_HINTS):
+        if nl == kw or nl.startswith(kw + "-") or nl.startswith(kw + "_"):
+            score += 40 - min(idx, 20)
+            break
+        if kw in nl:
+            score += 18
+            break
+    if str(it.get("license") or "").lower().startswith("cc-0"):
+        score += 2
+    return (-score, len(nl), nl)
+
+
 def query_bioicons(
     project_dir: pathlib.Path,
     *,
@@ -153,7 +208,7 @@ def query_bioicons(
         c = it["category"]
         cat_counts[c] = cat_counts.get(c, 0) + 1
     categories = [{"id": "all", "name": "全部分类", "count": len(items)}] + [
-        {"id": k, "name": k.replace("_", " "), "count": v}
+        {"id": k, "name": _CAT_ZH.get(k, k.replace("_", " ")), "count": v}
         for k, v in sorted(cat_counts.items(), key=lambda kv: (-kv[1], kv[0]))
     ]
 
@@ -177,7 +232,7 @@ def query_bioicons(
         if not toks:
             matched.append((0.0, it))
             continue
-        hay = f"{it['name']} {it['category']} {it['author']}".lower()
+        hay = f"{it['name']} {it['category']} {_CAT_ZH.get(it['category'], '')} {it['author']}".lower()
         nl = it["name"].lower()
         sc = 0.0
         for tok in toks:
@@ -192,6 +247,8 @@ def query_bioicons(
 
     if toks:
         matched.sort(key=lambda pair: (-pair[0], len(pair[1]["name"]), pair[1]["name"]))
+    else:
+        matched.sort(key=lambda pair: _default_icon_rank(pair[1]))
 
     ps = max(12, min(120, int(page_size or 48)))
     total_filtered = len(matched)

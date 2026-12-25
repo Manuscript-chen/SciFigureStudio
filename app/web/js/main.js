@@ -8,6 +8,7 @@ import {
   toggleAiChatWide, toggleAiDrawer,
 } from "/js/ai-copilot.js";
 import { applyAiConfigSnapshot, fetchAiConfig, initAiConfigUi } from "/js/ai-config-ui.js";
+import { closeAiInlineBar, isAiInlineBarOpen } from "/js/ai-inline-bar.js";
 import { initAiRefSearch } from "/js/ai-ref-search.js";
 import { cropSelectionToAiRef, searchSimilarForSelection } from "/js/ai-region-tools.js";
 import { CONNECTOR_STYLES } from "/js/catalogs.js";
@@ -50,9 +51,10 @@ import {
   activateFormatPainter, alignDistributeSelected, deleteSelected,
   exitFormatPainter, groupSelected, setTool,
 } from "/js/wps-commands.js";
+import { closeConfirmModal, closeTrashModal, isConfirmModalOpen, isTrashModalOpen, refreshTrashCount } from "/js/trash-modal.js";
 import {
   bindCanvasFileDrop, closeSettingsModal, initWpsChrome, isSettingsModalOpen, registerWpsChromeCallbacks,
-  renderLeftSlidePane, renderWpsDocTabs, runDeleteFigure, runImportLocalFiles, runRenameFigure,
+  renderLeftSlidePane, renderWpsDocTabs, runDeleteFigure, runDuplicateFigure, runImportLocalFiles, runRenameFigure, updateBuildInfoDisplay,
 } from "/js/wps-ribbon.js";
 
 let _mobFigDrop = null;
@@ -121,6 +123,7 @@ async function createBlankFigure(name = "新建科研画布", width = 900, heigh
 
 const _figOpsCtx = { switchFigureById, renderCanvas, renderSidebarAll };
 const deleteFigureById = (fid) => runDeleteFigure(fid, _figOpsCtx);
+const duplicateFigureById = (fid) => runDuplicateFigure(fid, _figOpsCtx);
 const renameFigureById = (fid, nm) => runRenameFigure(fid, nm, _figOpsCtx);
 const importLocalFiles = (files, mode = "figure") => runImportLocalFiles(files, mode, _figOpsCtx);
 
@@ -138,6 +141,7 @@ registerWpsChromeCallbacks({
   onFitViewport: fitViewport,
   onCreateBlankFig: () => createBlankFigure(),
   onDeleteFig: deleteFigureById,
+  onDuplicateFig: duplicateFigureById,
   onRenameFig: renameFigureById,
   onImportFiles: importLocalFiles,
 });
@@ -242,10 +246,15 @@ async function bootApp() {
   if (data.aiConfig) applyAiConfigSnapshot(data.aiConfig);
   setAiBusyUi(Boolean(data.aiRunning));
 
-  const projName = (data.projectDir || "").split(/[\\/]/).filter(Boolean).pop() || "工程";
+  const rawFolder = (data.projectDir || "").split(/[\\/]/).filter(Boolean).pop() || "";
+  const isDefaultWs = !rawFolder || rawFolder.toLowerCase() === "workspace";
   const projLbl = document.getElementById("projNameLabel");
-  if (projLbl) projLbl.textContent = projName.slice(0, 12);
+  if (projLbl) projLbl.textContent = isDefaultWs ? "项目：默认工作区" : `项目：${rawFolder.slice(0, 10)}`;
+  const pickBtn = document.getElementById("btnPickProject");
+  if (pickBtn) pickBtn.dataset.tip = data.projectDir || "";
+  updateBuildInfoDisplay();
   updateMobilePairBanner();
+  refreshTrashCount();
 
   const figs = APP.payload.figures || [];
   APP.figId = (urlFig && figs.some((f) => f.id === urlFig)) ? urlFig : (data.activeFigId || (figs[0]?.id || ""));
@@ -259,6 +268,7 @@ async function bootApp() {
     ready: true, figId: APP.figId, serializeCleanSvg,
     getGeometry: () => ({ bboxMap: APP.bboxMap, overlapPairs: APP.overlapPairs, width: getCurFig()?.width, height: getCurFig()?.height }),
   };
+  if (document.activeElement?.closest?.(".topbar, .canvas-hud")) document.activeElement.blur();
   requestAnimationFrame(fitViewport);
 }
 
@@ -275,7 +285,18 @@ registerMobileUiCallbacks({
 });
 
 function initUI() {
-  initMotionScale(); initWpsChrome(); initQuickDropdowns(); initCollabUi();
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Tab") document.documentElement.classList.add("kbd-nav"); }, true);
+  document.addEventListener("pointerdown", () => document.documentElement.classList.remove("kbd-nav"), true);
+  initMotionScale();
+  initWpsChrome({
+    onRestoreFigure: async (res) => {
+      if (Array.isArray(res.figures)) APP.payload.figures = res.figures;
+      if (res.activeFigId && res.scene) APP.scenes[res.activeFigId] = res.scene;
+      if (res.activeFigId) await switchFigureById(res.activeFigId);
+      else renderSidebarAll();
+    },
+  });
+  initQuickDropdowns(); initCollabUi();
   renderShapePicker(); renderTextboxDropdown();
   initIconStudio(); initTemplateStudio(); initMathModal(); initChartModal(); initPanelComposer();
   initColorStudio(); initAiConfigUi(); initAiRefSearch();
@@ -367,7 +388,12 @@ function initUI() {
   document.querySelectorAll("[data-tool]").forEach((b) => b.onclick = () => {
     closeAllPopovers();
     const target = b.dataset.tool;
-    setTool(target === "pan" && APP.tool === "pan" ? "select" : target);
+    const next = (target === "pan" || target === "ai_region") && APP.tool === target ? "select" : target;
+    setTool(next);
+    if (next === "ai_region") showToast("在画布上拖框圈选区域，松手即可就地向 AI 提问");
+  });
+  document.getElementById("btnZoomHint")?.addEventListener("click", () => {
+    showToast("滚轮缩放 · 空格拖动画布 · Shift/Alt + 滚轮平移", { ms: 3200 });
   });
 
   const fpBtn = document.getElementById("btnFormatPainter");
@@ -476,11 +502,15 @@ function initUI() {
 
   registerShortcutCallbacks({
     isAnyModalOpen: () => Boolean(
-      isInlineEditorOpen() || isColorStudioOpen() || isIconModalOpen() || isLayoutModalOpen() || isTemplateModalOpen()
+      isInlineEditorOpen() || isAiInlineBarOpen() || isConfirmModalOpen() || isTrashModalOpen()
+      || isColorStudioOpen() || isIconModalOpen() || isLayoutModalOpen() || isTemplateModalOpen()
       || isSettingsModalOpen() || isMathModalOpen() || isChartModalOpen() || isPairModalOpen() || isReviewModalOpen()
     ),
     closeTopModalOrOverlay: () => {
       if (isInlineEditorOpen()) { closeInlineTextEditor(false); return true; }
+      if (isConfirmModalOpen()) { closeConfirmModal(false); return true; }
+      if (isTrashModalOpen()) { closeTrashModal(); return true; }
+      if (isAiInlineBarOpen()) { closeAiInlineBar({ discardRegion: true }); return true; }
       if (isCustomDropdownOpen()) { closeCustomDropdowns(); return true; }
       if (isQuickDropOpen()) { closeQuickDropdown(); return true; }
       if (isColorStudioOpen()) { closeColorStudio(); return true; }

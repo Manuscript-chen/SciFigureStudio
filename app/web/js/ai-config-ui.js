@@ -1,21 +1,25 @@
-/* Antigravity 1-Click Flat Model/Effort Selector & Live Bound Session ID Sync (Composer Popover + Settings Modal) */
+/* Unified Tier-Free AI Model Family Selector & Effort Sync (Composer Popover + Settings Modal share one identical list) */
 
 import { APP, apiGet, apiPost, escAttr, humanError, isLatestSeq, nextSeq, showToast } from "/js/state.js";
 import { mountCustomDropdown } from "/js/ui-dropdown.js";
 
-const DEFAULT_MODELS = [{ id: "", label: "跟随 Antigravity 默认" }];
+const DEFAULT_MODELS = [{ id: "", label: "跟随默认" }];
 const DEFAULT_EFFORTS = [
   { value: "", label: "自动（随模型默认）" },
-  { value: "low", label: "低 · 快速响应 (low)" },
-  { value: "medium", label: "中 · 均衡推理 (medium)" },
-  { value: "high", label: "高 · 深度规划 (high)" },
-  { value: "xhigh", label: "极高 · 复杂重构 (xhigh)" },
-  { value: "max", label: "最高 · 极限思考 (max)" },
-  { value: "none", label: "关闭思考 (none)" },
+  { value: "low", label: "低 · 快速响应" },
+  { value: "medium", label: "中 · 均衡推理" },
+  { value: "high", label: "高 · 深度规划" },
+  { value: "xhigh", label: "极高 · 复杂重构" },
+  { value: "max", label: "最高 · 极限思考" },
+  { value: "none", label: "关闭思考" },
 ];
 const SHORT_EFFORT_TAG = { low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高", none: "关" };
-const PROFILE_LABEL_MAP = { auto: "自动风格", mcm: "美赛 MCM", cumcm: "国赛 CUMCM", nsfc: "基金/大创", nature_science: "Nature·Science" };
+const PROFILE_LABEL_MAP = { auto: "自动风格", mcm: "美赛", cumcm: "国赛", nsfc: "基金/大创", nature_science: "Nature·Science" };
 const PROFILE_STORE_KEY = "sfs_ai_style_profile_v1";
+
+let _setModelDrop = null;
+let _setEffortDrop = null;
+let _refreshing = false;
 
 export function getActiveStyleProfile() {
   const v = String(APP.aiStyleProfile || localStorage.getItem(PROFILE_STORE_KEY) || "auto").trim();
@@ -37,11 +41,28 @@ function syncProfileUi(val) {
   });
 }
 
-let _setModelDrop = null;
-let _setEffortDrop = null;
-let _refreshing = false;
-let _showAllModels = false;
-let _modelSearch = "";
+function normalizeFamilyId(id) {
+  return String(id || "").trim().replace(/-(low|medium|high|xhigh|max)$/i, "");
+}
+
+function cleanFamilyLabel(label, id = "") {
+  if (!id) return "跟随默认";
+  return String(label || id).replace(/\s*\((High|Medium|Low|XHigh|Max)\)\s*$/i, "").trim() || id;
+}
+
+export function getUnifiedModelFamilies(models) {
+  const raw = Array.isArray(models) && models.length ? models : DEFAULT_MODELS;
+  const out = [];
+  const seen = new Set();
+  for (const m of raw) {
+    const famId = normalizeFamilyId(m.id ?? "");
+    if (seen.has(famId)) continue;
+    seen.add(famId);
+    out.push({ id: famId, label: cleanFamilyLabel(m.label, famId) });
+  }
+  if (!seen.has("")) out.unshift({ id: "", label: "跟随默认" });
+  return out;
+}
 
 function shortCid(cid) {
   const s = String(cid || "").trim();
@@ -50,90 +71,38 @@ function shortCid(cid) {
 }
 
 function modelLabelFor(modelId, models) {
-  if (!modelId) return "默认模型";
-  const found = (models || []).find((m) => m.id === modelId);
-  return found ? found.label : modelId;
+  const famId = normalizeFamilyId(modelId);
+  if (!famId) return "跟随默认";
+  const found = getUnifiedModelFamilies(models).find((m) => m.id === famId);
+  return found ? found.label : cleanFamilyLabel(famId, famId);
 }
 
 function toModelOptions(models) {
-  const list = Array.isArray(models) && models.length ? models : DEFAULT_MODELS;
-  return list.map((m) => ({ value: m.id ?? "", label: m.label || m.id || "跟随 Antigravity 默认" }));
+  return getUnifiedModelFamilies(models).map((m) => ({ value: m.id, label: m.label }));
 }
 
 function toEffortOptions(efforts) {
   const list = Array.isArray(efforts) && efforts.length ? efforts : DEFAULT_EFFORTS;
-  return list.map((e) => ({ value: e.value ?? "", label: e.label || e.value || "自动" }));
-}
-
-function buildQuickModelList(models, activeId) {
-  const list = Array.isArray(models) && models.length ? models : DEFAULT_MODELS;
-  // Deduplicate into clean 1-click family choices (preferring -high or base variant; effort row controls depth!)
-  const seenFam = new Set();
-  const quick = [];
-  const familyKey = (m) => {
-    const id = String(m.id || "");
-    if (!id) return "__default__";
-    return id.replace(/-(low|medium|high|xhigh|max)$/i, "");
-  };
-  const cleanName = (m) => {
-    if (!m.id) return "跟随默认";
-    return String(m.label || m.id).replace(/\s*\((High|Medium|Low|XHigh|Max)\)\s*$/i, "").trim();
-  };
-  const scoreVariant = (id) => {
-    if (!id) return 100;
-    if (id.endsWith("-high")) return 90;
-    if (id.endsWith("-medium")) return 70;
-    if (!/-(low|xhigh|max)$/.test(id)) return 80;
-    return 40;
-  };
-
-  const bestByFam = new Map();
-  for (const m of list) {
-    const fk = familyKey(m);
-    const prev = bestByFam.get(fk);
-    if (!prev || m.id === activeId || scoreVariant(m.id) > scoreVariant(prev.id)) {
-      bestByFam.set(fk, m);
-    }
-  }
-  for (const m of list) {
-    const fk = familyKey(m);
-    if (seenFam.has(fk)) continue;
-    seenFam.add(fk);
-    const picked = bestByFam.get(fk) || m;
-    quick.push({ id: picked.id, label: cleanName(picked), famKey: fk });
-    if (quick.length >= 7) break;
-  }
-  if (activeId && !quick.some((q) => q.id === activeId)) {
-    const activeObj = list.find((m) => m.id === activeId);
-    if (activeObj) quick.push({ id: activeObj.id, label: activeObj.label || activeObj.id, famKey: familyKey(activeObj) });
-  }
-  return quick;
+  return list.map((e) => ({ value: e.value ?? "", label: String(e.label || e.value || "自动").replace(/\s*\((low|medium|high|xhigh|max|none)\)\s*$/i, "") }));
 }
 
 function renderFlatModelPicker() {
   const host = document.getElementById("aiModelDropHost");
   if (!host) return;
   const cfg = APP.aiConfig || {};
-  const allModels = Array.isArray(cfg.models) && cfg.models.length ? cfg.models : DEFAULT_MODELS;
-  const curVal = String(cfg.model || "");
-  const q = _modelSearch.trim().toLowerCase();
-  const rows = (_showAllModels || q)
-    ? allModels.filter((m) => !q || `${m.label || ""} ${m.id || ""}`.toLowerCase().includes(q))
-    : buildQuickModelList(allModels, curVal);
+  const rows = getUnifiedModelFamilies(cfg.models);
+  const curVal = normalizeFamilyId(cfg.model || "");
 
   const checkSvg = `<svg class="ai-m-chk" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5"/></svg>`;
-  host.innerHTML = `
-    ${_showAllModels ? `<input type="search" class="in-text ai-model-filter" id="aiModelFilterInp" value="${escAttr(_modelSearch)}" placeholder="筛选模型名称..." />` : ""}
-    <div class="ai-model-list" role="listbox" aria-label="选择模型">
+  host.innerHTML = `<div class="ai-model-list" role="listbox" aria-label="选择模型">
       ${rows.map((m) => {
         const isAct = m.id === curVal;
         return `<button type="button" class="ai-model-opt ${isAct ? "active" : ""}" data-pick-model="${escAttr(m.id)}" role="option" aria-selected="${isAct}">
-          <span class="ai-m-name">${escAttr(m.label || m.id || "跟随默认")}</span>
+          <span class="ai-m-name">${escAttr(m.label)}</span>
           ${isAct ? checkSvg : ""}
         </button>`;
-      }).join("") || `<div class="sec-sub" style="padding:6px;">无匹配模型</div>`}
-    </div>
-    ${allModels.length > 7 ? `<button type="button" class="ai-model-more-btn" id="btnToggleAllModels">${_showAllModels ? "收起精简列表" : `查看全部 ${allModels.length} 个模型`}</button>` : ""}`;
+      }).join("")}
+    </div>`;
 
   host.querySelectorAll("[data-pick-model]").forEach((btn) => {
     btn.onclick = (e) => {
@@ -143,22 +112,6 @@ function renderFlatModelPicker() {
       saveAiConfigPatch({ model: val }, `已切换模型：${lbl}`);
     };
   });
-  document.getElementById("btnToggleAllModels")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    _showAllModels = !_showAllModels;
-    if (!_showAllModels) _modelSearch = "";
-    renderFlatModelPicker();
-  });
-  const finp = document.getElementById("aiModelFilterInp");
-  if (finp) {
-    finp.addEventListener("click", (e) => e.stopPropagation());
-    finp.addEventListener("input", () => {
-      _modelSearch = finp.value;
-      renderFlatModelPicker();
-      const nextInp = document.getElementById("aiModelFilterInp");
-      if (nextInp) { nextInp.focus(); nextInp.selectionStart = nextInp.selectionEnd = nextInp.value.length; }
-    });
-  }
 }
 
 function renderSessionDisplays() {
@@ -168,10 +121,9 @@ function renderSessionDisplays() {
 
   const triggerLbl = document.getElementById("aiModelBtnLabel");
   if (triggerLbl) {
-    let base = modelLabelFor(cfg.model || "", cfg.models);
+    const base = modelLabelFor(cfg.model || "", cfg.models);
     const effTag = SHORT_EFFORT_TAG[cfg.effort || ""];
-    if (effTag) base = base.replace(/\s*\((High|Medium|Low|XHigh|Max)\)\s*$/i, "").trim();
-    triggerLbl.textContent = effTag ? `${base} (${effTag})` : base;
+    triggerLbl.textContent = effTag ? `${base} · ${effTag}` : base;
   }
 
   document.querySelectorAll("#aiEffortSeg [data-ai-effort]").forEach((b) => {
@@ -183,9 +135,6 @@ function renderSessionDisplays() {
   const badge = document.getElementById("aiAgySessionBadge");
   if (badge) {
     badge.textContent = cid ? shortId : "未绑定（首轮自动创建）";
-    badge.title = cid
-      ? `完整会话 ID：${cid}（可在 Antigravity 会话列表中按此 ID 查找）`
-      : "发送首条 AI 指令后自动生成并绑定当前图稿的 Antigravity 会话 ID";
     badge.classList.toggle("is-bound", Boolean(cid));
   }
   document.getElementById("aiCidActions")?.classList.toggle("is-hidden", !cid);
@@ -193,8 +142,8 @@ function renderSessionDisplays() {
   const setText = document.getElementById("setAiSessionText");
   if (setText) {
     setText.textContent = cid
-      ? `已绑定：${cid}（可在 Antigravity 中按此 ID 查看记录）`
-      : "未绑定（发送首条指令后自动关联，可在 Antigravity 会话列表查看）";
+      ? `已绑定：${cid}`
+      : "未绑定（发送首条指令后自动关联）";
   }
   document.getElementById("btnSetCopyCid")?.classList.toggle("is-hidden", !cid);
   document.getElementById("btnSetResetCid")?.classList.toggle("is-hidden", !cid);
@@ -203,19 +152,18 @@ function renderSessionDisplays() {
 export function applyAiConfigSnapshot(cfg) {
   if (!cfg || typeof cfg !== "object") return;
   const prev = APP.aiConfig || {};
+  const unifiedModels = getUnifiedModelFamilies(Array.isArray(cfg.models) && cfg.models.length ? cfg.models : (prev.models || DEFAULT_MODELS));
   APP.aiConfig = {
     ...prev,
     ...cfg,
-    models: Array.isArray(cfg.models) && cfg.models.length ? cfg.models : (prev.models || DEFAULT_MODELS),
+    model: normalizeFamilyId(cfg.model ?? prev.model ?? ""),
+    models: unifiedModels,
     efforts: Array.isArray(cfg.efforts) && cfg.efforts.length ? cfg.efforts : (prev.efforts || DEFAULT_EFFORTS),
   };
   const mOpts = toModelOptions(APP.aiConfig.models);
   const eOpts = toEffortOptions(APP.aiConfig.efforts);
-  const mVal = String(APP.aiConfig.model || "");
-  const eVal = String(APP.aiConfig.effort || "");
-
-  _setModelDrop?.setOptions(mOpts, mVal);
-  _setEffortDrop?.setOptions(eOpts, eVal);
+  _setModelDrop?.setOptions(mOpts, APP.aiConfig.model);
+  _setEffortDrop?.setOptions(eOpts, String(APP.aiConfig.effort || ""));
   renderSessionDisplays();
 }
 
@@ -273,23 +221,23 @@ export async function fetchAiConfig({ figId = APP.figId, refresh = false } = {})
 
 function copyBoundSessionId() {
   const cid = String(APP.aiConfig?.sessionId || "").trim();
-  if (!cid) { showToast("当前图稿尚未绑定 Antigravity 会话"); return; }
+  if (!cid) { showToast("当前图稿尚未绑定会话"); return; }
   navigator.clipboard?.writeText(cid)
-    .then(() => showToast("已复制 Antigravity 会话 ID，可在 Antigravity 会话列表中检索"))
+    .then(() => showToast("已复制会话 ID"))
     .catch((err) => { void err; showToast(`会话 ID：${cid}`); });
 }
 
 async function resetBoundSessionId() {
   await saveAiConfigPatch(
     { resetSessionFigId: APP.figId },
-    "已解绑旧会话，下一条指令将在 Antigravity 开启全新会话",
+    "已解绑旧会话，下一条指令将开启全新会话",
   );
 }
 
 export function initAiConfigUi() {
   const mOpts = toModelOptions(APP.aiConfig?.models);
   const eOpts = toEffortOptions(APP.aiConfig?.efforts);
-  const mVal = String(APP.aiConfig?.model || "");
+  const mVal = normalizeFamilyId(APP.aiConfig?.model || "");
   const eVal = String(APP.aiConfig?.effort || "");
 
   const onModelChange = (val) => {

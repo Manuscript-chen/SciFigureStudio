@@ -1,5 +1,6 @@
 /* Canvas Region / Selection Visual Crop to AI Reference & 1-Click Similar Published Figure Search */
 
+import { openAiInlineBar } from "/js/ai-inline-bar.js";
 import { toggleAiDrawer } from "/js/ai-copilot.js";
 import { renderRefBadge, triggerAcademicSearch } from "/js/ai-ref-search.js";
 import { APP, apiPost, findItem, getCurFig, getScene, humanError, showToast } from "/js/state.js";
@@ -90,7 +91,7 @@ function renderCroppedSvgToPngDataUrl(cropBox) {
   });
 }
 
-export async function cropSelectionToAiRef({ openDrawer = true, focusPrompt = true, presetPrompt = "" } = {}) {
+export async function cropSelectionToAiRef({ openDrawer = true, focusPrompt = true, presetPrompt = "", silentToast = false } = {}) {
   const fig = getCurFig();
   if (!fig) return false;
   const box = computeSelectionCropBox(fig);
@@ -119,7 +120,7 @@ export async function cropSelectionToAiRef({ openDrawer = true, focusPrompt = tr
     if (presetPrompt && !inp.value.trim()) inp.value = presetPrompt;
     if (focusPrompt) inp.focus();
   }
-  showToast(`已截取“${box.label}”并关联到 AI 输入框`);
+  if (!silentToast) showToast(`已截取“${box.label}”并关联到 AI 输入框`);
   return true;
 }
 
@@ -170,6 +171,7 @@ export async function searchSimilarForSelection() {
   await triggerAcademicSearch(q);
 }
 
-export function onAiRegionCreated() {
-  cropSelectionToAiRef({ openDrawer: true, focusPrompt: true });
+export function onAiRegionCreated(regionId = "") {
+  const rid = regionId || (APP.selectedIds.length === 1 ? APP.selectedIds[0] : "");
+  openAiInlineBar({ tempRegionId: rid });
 }

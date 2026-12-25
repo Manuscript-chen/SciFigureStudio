@@ -14,7 +14,10 @@ from bioicons_catalog import (
     resolve_preview_asset_file,
     save_asset_to_project,
 )
-from figure_manager import delete_figure_impl, import_figure_impl, rename_figure_impl
+from figure_manager import (
+    delete_figure_impl, duplicate_figure_impl, import_figure_impl,
+    list_trash_figures_impl, rename_figure_impl, restore_figure_impl,
+)
 from storage_guard import validate_safe_path
 
 LOGGER = logging.getLogger("scifigure.routes_extra")
@@ -95,6 +98,28 @@ def handle_studio_asset_file(rt: Any, qs: Dict[str, Any]) -> Tuple[Optional[path
 def handle_figure_delete(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     fid = str(body.get("figId") or "").strip()
     res = delete_figure_impl(rt.store, fid)
+    if res.get("ok"):
+        rt.active_fig_id = res["activeFigId"]
+        rt.hub.broadcast("project_changed", {"projectDir": str(rt.store.project_dir), "activeFigId": rt.active_fig_id})
+        return 200, res
+    return (404 if res.get("code") == "ERR_NOT_FOUND" else 400), res
+
+
+def handle_figure_duplicate(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    res = duplicate_figure_impl(rt.store, str(body.get("figId") or ""))
+    if res.get("ok"):
+        rt.active_fig_id = res["activeFigId"]
+        rt.hub.broadcast("project_changed", {"projectDir": str(rt.store.project_dir), "activeFigId": rt.active_fig_id})
+        return 200, res
+    return (404 if res.get("code") == "ERR_NOT_FOUND" else 400), res
+
+
+def handle_figure_trash_list(rt: Any) -> Tuple[int, Dict[str, Any]]:
+    return 200, list_trash_figures_impl(rt.store)
+
+
+def handle_figure_restore(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    res = restore_figure_impl(rt.store, str(body.get("trashId") or ""))
     if res.get("ok"):
         rt.active_fig_id = res["activeFigId"]
         rt.hub.broadcast("project_changed", {"projectDir": str(rt.store.project_dir), "activeFigId": rt.active_fig_id})

@@ -489,6 +489,7 @@ export function connectLiveEvents() {
       const d = JSON.parse(ev.data);
       if (d.sessionId) updateBoundSessionId(d.figId, d.sessionId);
       if (d.figId && d.figId !== APP.figId) return;
+      window.dispatchEvent(new CustomEvent("sfs:ai-status", { detail: d }));
       setAiBusyUi(Boolean(d.running), d.stage || "");
       if (d.running) {
         _streamState = {
@@ -528,6 +529,7 @@ export function connectLiveEvents() {
         setAiBusyUi(false);
       }
       const reply = (d.reply || "").trim() || (d.ok ? "已完成画布修改。" : "本次修改未完成。");
+      window.dispatchEvent(new CustomEvent("sfs:ai-done", { detail: { ...d, reply } }));
       appendChatMsg("ai", reply, {
         title: d.cancelled ? "已停止" : (d.ok ? "AI 回复" : "执行遇到问题"),
         modelLabel: d.modelLabel || "",

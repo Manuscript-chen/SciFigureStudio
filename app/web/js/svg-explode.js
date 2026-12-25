@@ -321,6 +321,7 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
         italic: (ch.getAttribute("font-style") || cs.fontStyle || "") === "italic",
         underline: false, textAlign: "middle", colorHex: tCol === "none" ? "#0f172a" : tCol, whiteHalo: false,
         boxFill: "", boxStroke: "", rx: 4, rotate: 0, zOffset: baseZ + 2,
+        explodedFrom: String(it.label || "原组件").slice(0, 18),
         explodedPaletteId: sc.paletteId || "original", locked: false,
       });
       createdIds.push(nid);
@@ -371,6 +372,7 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
       x: Math.round(rx * 10) / 10, y: Math.round(ry * 10) / 10,
       w: Math.max(4, Math.round(rw * 10) / 10), h: Math.max(4, Math.round(rh * 10) / 10),
       scale: 1, rotate: 0, opacity: null, colorHex: "", fillHex: "", strokeHex: "", fillOpacity: null,
+      explodedFrom: String(it.label || "原组件").slice(0, 18),
       explodedPaletteId: sc.paletteId || "original", zOffset: baseZ, locked: false,
     });
     createdIds.push(nid);

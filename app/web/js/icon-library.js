@@ -1,9 +1,14 @@
-/* Designer-Grade Scientific Specimen, CC0 Real-Photo, Bioicons & Lucide Vector Library */
+/* Curated Scientific Icon & Asset Studio (Item 11):
+ * - Default landing: "常用科研图标" (7 clear functional groups, uniform crisp thin-stroke vectors)
+ * - 5 simplified mode tabs: 常用 | 全部素材库 (Bioicons / 线性图标 / 标本) | 实景图片 | 已用与收藏 | 在线检索
+ * - Full Chinese category names & priority-ranked Bioicons default view
+ */
 
 import {
   getBioFullTotal, renderBioiconsFullTab, renderUsedAndFavoritesTab,
   resetBioFullQuery, saveOnlineAssetToProject,
 } from "/js/asset-library-bio.js";
+import { FEATURED_SCI_SECTIONS } from "/js/bioicons-zh.js";
 import { findOpenCanvasSlot } from "/js/canvas-placement.js";
 import { insertPhotoOntoCanvas, keyWhiteFeathered } from "/js/specimen-tools.js";
 import { APP, apiGet, apiPost, commitChange, escAttr, findItem, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
@@ -11,16 +16,16 @@ import { APP, apiGet, apiPost, commitChange, escAttr, findItem, getCurFig, getSc
 const SWATCH_TINTS = ["#1c2026", "#1f3c63", "#2d7268", "#b85d3b", "#4a6f94", "#57606f", "#a87c3e", "#8c4a46"];
 
 export const SPECIMEN_CATEGORIES = [
-  { id: "all", name: "全部实物与微件" },
-  { id: "climate_sci", name: "气候生态与学科徽标" },
+  { id: "all", name: "全部实物微件" },
+  { id: "climate_sci", name: "气候生态与徽标" },
   { id: "hardware", name: "端侧硬件设备" },
   { id: "energy_city", name: "能源交通与低空" },
-  { id: "ai_algo", name: "AI算法微图元" },
-  { id: "spatial_air", name: "空气感空间构件" },
+  { id: "ai_algo", name: "算法微图元" },
+  { id: "spatial_air", name: "空间构件" },
 ];
 
 export const PHOTO_CATEGORIES = [
-  { id: "all", name: "全部开源实景" },
+  { id: "all", name: "全部实景图片" },
   { id: "home_daily", name: "居家与桌面" },
   { id: "lab_hw", name: "实验与硬件" },
   { id: "urban_uav", name: "城市与低空" },
@@ -29,25 +34,24 @@ export const PHOTO_CATEGORIES = [
 
 export const LUCIDE_CATEGORIES = [
   { id: "featured", name: "常用精选" },
-  { id: "ai", name: "AI 与算法" },
+  { id: "ai", name: "计算与 AI" },
   { id: "hardware", name: "硬件与传感" },
-  { id: "data", name: "数据与分析" },
+  { id: "data", name: "数据与图表" },
   { id: "science", name: "实验与医学" },
-  { id: "network", name: "云网与安全" },
+  { id: "network", name: "网络与安全" },
   { id: "flow", name: "流程与箭头" },
   { id: "people", name: "人物与文档" },
 ];
 
 export const BIO_CATEGORIES = [
-  { id: "all", name: "全部生医插图" },
-  { id: "ai", name: "AI 与神经网络" },
+  { id: "all", name: "全部精选插图" },
+  { id: "ai", name: "神经网络" },
   { id: "hardware", name: "计算与硬件" },
-  { id: "plots", name: "科研曲线微图" },
-  { id: "lab", name: "实验仪器装置" },
+  { id: "plots", name: "科研曲线" },
+  { id: "lab", name: "实验仪器" },
   { id: "bio", name: "生物与医学" },
 ];
 
-/* Live runtime stores populated from offline bundled JSON packs */
 export let SPECIMEN_CATALOG = [];
 export let PHOTO_CATALOG = [];
 export let ICON_CATALOG = [];
@@ -93,17 +97,19 @@ export function buildBioiconInnerGroup(bio, uid, w = 130, h = 110) {
   return `<g transform="translate(${ox.toFixed(2)},${oy.toFixed(2)}) scale(${sc.toFixed(5)})">${scopedBody}</g>`;
 }
 
-let _mode = "specimen"; // "specimen" | "sci_vector" | "photo" | "bio" | "lucide" | "used" | "online"
+// 5 clean top modes: "featured" | "all_lib" | "photo" | "used" | "online"
+let _mode = "featured";
+let _libSub = "sci_vector"; // "sci_vector" (Bioicons 2829) | "lucide" | "specimen" | "bio"
+let _featuredSec = "all";
 let _curSpecCat = "all";
 let _curPhotoCat = "all";
-let _curCat = "hardware";
+let _curCat = "ai";
 let _curBioCat = "all";
-let _onlineKind = "icon"; // "icon" | "photo" | "svg"
+let _onlineKind = "icon";
 let _onlineItems = [];
 let _onlineBusy = false;
 let _onlineQuery = "";
 let _curTint = "#1c2026";
-let _favOnly = false;
 let _swapTargetId = null;
 let _favorites = new Set();
 let _onAiGenIcon = () => {};
@@ -126,11 +132,16 @@ export function closeIconModal() {
 
 export async function openIconStudio(opts = {}) {
   _swapTargetId = opts.swapTargetId || null;
-  if (["specimen", "sci_vector", "photo", "bio", "lucide", "used", "online"].includes(opts.mode)) _mode = opts.mode;
-  else if (!SPECIMEN_CATALOG.length && _mode === "specimen") _mode = "bio";
+  if (opts.mode === "featured" || opts.mode === "all_lib" || opts.mode === "photo" || opts.mode === "used" || opts.mode === "online") {
+    _mode = opts.mode;
+  } else if (["sci_vector", "specimen", "bio", "lucide"].includes(opts.mode)) {
+    _mode = "all_lib";
+    _libSub = opts.mode;
+  } else {
+    _mode = "featured";
+  }
   if (opts.category && LUCIDE_CATEGORIES.some((c) => c.id === opts.category)) _curCat = opts.category;
   if (opts.tint) _curTint = opts.tint;
-  _favOnly = false;
   const m = document.getElementById("iconModal");
   if (!m) return;
   const search = document.getElementById("iconSearchInp");
@@ -138,7 +149,6 @@ export async function openIconStudio(opts = {}) {
   m.classList.add("open");
   m.setAttribute("aria-hidden", "false");
   await ensureIconPacksLoaded();
-  if (_mode === "specimen" && !SPECIMEN_CATALOG.length) _mode = "bio";
   renderIconStudioBody();
   try {
     const res = await apiGet("/api/templates");
@@ -149,33 +159,65 @@ export async function openIconStudio(opts = {}) {
   } catch (err) { void err; }
 }
 
+function _renderTintBar() {
+  const tintHost = document.getElementById("iconTintBar");
+  if (!tintHost) return;
+  tintHost.innerHTML = SWATCH_TINTS.map((hx) => `<button type="button" class="ic-tint-dot ${_curTint === hx ? "active" : ""}" style="background:${hx}" data-ictint="${hx}" aria-label="图标配色 ${hx}"></button>`).join("");
+  tintHost.querySelectorAll("[data-ictint]").forEach((b) => { b.onclick = () => { _curTint = b.dataset.ictint; renderIconStudioBody(); }; });
+}
+
+function _lucideTileHtml(ic) {
+  const isFav = _favorites.has(ic.id);
+  return `<div class="ic-tile-wrap"><button type="button" class="ic-tile" data-pick-ic="${ic.id}">
+    <svg viewBox="0 0 24 24" style="color:${_curTint}" fill="none" stroke="${_curTint}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${ic.p}</svg>
+    <span>${escAttr(ic.n)}</span></button>
+    <button type="button" class="ic-fav-btn ${isFav ? "active" : ""}" data-fav-any="${ic.id}" aria-label="收藏 ${escAttr(ic.n)}"><svg viewBox="0 0 16 16"><polygon points="8,2 9.9,6 14.2,6.5 11,9.5 11.8,13.8 8,11.7 4.2,13.8 5,9.5 1.8,6.5 6.1,6"/></svg></button></div>`;
+}
+
 function renderIconStudioBody() {
   const titleEl = document.getElementById("iconModalTitle");
   const modeHost = document.getElementById("iconModeSeg");
+  const subHost = document.getElementById("iconSubSeg");
   const tintWrap = document.getElementById("iconTintWrap");
   const tabsHost = document.getElementById("iconCatTabs");
-  const tintHost = document.getElementById("iconTintBar");
   const gridHost = document.getElementById("iconGridHost");
   if (!tabsHost || !gridHost) return;
 
-  if (titleEl) {
-    titleEl.textContent = _swapTargetId ? "同类型素材互换" : "科研素材与矢量库";
-  }
+  if (titleEl) titleEl.textContent = _swapTargetId ? "同类型素材互换" : "常用科研图标与素材库";
+
   if (modeHost) {
     modeHost.innerHTML = `
-      <button type="button" class="ic-mode-btn ${_mode === "specimen" ? "active" : ""}" data-icmode="specimen">标本 <span class="ic-cnt">${SPECIMEN_CATALOG.length}</span></button>
-      <button type="button" class="ic-mode-btn ${_mode === "sci_vector" ? "active" : ""}" data-icmode="sci_vector">Bioicons <span class="ic-cnt">${getBioFullTotal()}</span></button>
-      <button type="button" class="ic-mode-btn ${_mode === "bio" ? "active" : ""}" data-icmode="bio">精选插图 <span class="ic-cnt">${BIOICON_CATALOG.length}</span></button>
-      <button type="button" class="ic-mode-btn ${_mode === "lucide" ? "active" : ""}" data-icmode="lucide">线性图标 <span class="ic-cnt">${ICON_CATALOG.length}</span></button>
-      <button type="button" class="ic-mode-btn ${_mode === "photo" ? "active" : ""}" data-icmode="photo">实景 <span class="ic-cnt">${PHOTO_CATALOG.length}</span></button>
+      <button type="button" class="ic-mode-btn ${_mode === "featured" ? "active" : ""}" data-icmode="featured">常用</button>
+      <button type="button" class="ic-mode-btn ${_mode === "all_lib" ? "active" : ""}" data-icmode="all_lib">全部素材库</button>
+      <button type="button" class="ic-mode-btn ${_mode === "photo" ? "active" : ""}" data-icmode="photo">实景图片</button>
       <button type="button" class="ic-mode-btn ${_mode === "used" ? "active" : ""}" data-icmode="used">已用与收藏${_favorites.size ? ` <span class="ic-cnt">${_favorites.size}</span>` : ""}</button>
       <button type="button" class="ic-mode-btn ${_mode === "online" ? "active" : ""}" data-icmode="online">在线检索</button>`;
     modeHost.querySelectorAll("[data-icmode]").forEach((b) => {
-      b.onclick = () => { _mode = b.dataset.icmode; _favOnly = false; renderIconStudioBody(); };
+      b.onclick = () => { _mode = b.dataset.icmode; renderIconStudioBody(); };
     });
   }
-  if (tintWrap) tintWrap.classList.toggle("is-hidden", _mode !== "lucide" && !(_mode === "online" && _onlineKind === "icon"));
-  gridHost.classList.toggle("is-bio", _mode !== "lucide");
+
+  if (subHost) {
+    if (_mode === "all_lib") {
+      subHost.classList.remove("is-hidden");
+      subHost.innerHTML = `
+        <button type="button" class="ic-mode-btn ${_libSub === "sci_vector" ? "active" : ""}" data-icsub="sci_vector">生物医学矢量 (${getBioFullTotal()})</button>
+        <button type="button" class="ic-mode-btn ${_libSub === "lucide" ? "active" : ""}" data-icsub="lucide">线性图标 (${ICON_CATALOG.length})</button>
+        <button type="button" class="ic-mode-btn ${_libSub === "specimen" ? "active" : ""}" data-icsub="specimen">实物标本 (${SPECIMEN_CATALOG.length})</button>
+        <button type="button" class="ic-mode-btn ${_libSub === "bio" ? "active" : ""}" data-icsub="bio">彩色插图 (${BIOICON_CATALOG.length})</button>`;
+      subHost.querySelectorAll("[data-icsub]").forEach((b) => {
+        b.onclick = () => { _libSub = b.dataset.icsub; renderIconStudioBody(); };
+      });
+    } else {
+      subHost.classList.add("is-hidden");
+      subHost.innerHTML = "";
+    }
+  }
+
+  const showTint = _mode === "featured" || (_mode === "all_lib" && _libSub === "lucide") || (_mode === "online" && _onlineKind === "icon");
+  if (tintWrap) tintWrap.classList.toggle("is-hidden", !showTint);
+  if (showTint) _renderTintBar();
+  gridHost.classList.toggle("is-bio", !(_mode === "featured" || (_mode === "all_lib" && _libSub === "lucide")));
 
   const q = (document.getElementById("iconSearchInp")?.value || "").trim().toLowerCase();
   const toggleFav = async (id) => {
@@ -183,16 +225,119 @@ function renderIconStudioBody() {
     renderIconStudioBody();
     await apiPost("/api/icons/favorite", { iconId: id });
   };
-
-  if (_mode === "sci_vector") {
-    renderBioiconsFullTab({
-      tabsHost, gridHost, query: q, favorites: _favorites,
-      onToggleFav: toggleFav, onInserted: closeIconModal, swapTargetId: _swapTargetId,
-      isStillActive: () => _mode === "sci_vector",
+  const bindFavs = () => {
+    gridHost.querySelectorAll("[data-fav-any]").forEach((b) => {
+      b.onclick = (e) => { e.stopPropagation(); toggleFav(b.dataset.favAny); };
     });
+  };
+
+  // Mode 1 (Default): Curated Common Scientific Icons grouped into 7 practical sections
+  if (_mode === "featured") {
+    tabsHost.innerHTML = `<button type="button" class="ic-tab ${_featuredSec === "all" ? "active" : ""}" data-fsec="all">全部常用</button>`
+      + FEATURED_SCI_SECTIONS.map((s) => `<button type="button" class="ic-tab ${_featuredSec === s.id ? "active" : ""}" data-fsec="${s.id}">${s.name}</button>`).join("");
+    tabsHost.querySelectorAll("[data-fsec]").forEach((b) => {
+      b.onclick = () => { _featuredSec = b.dataset.fsec; renderIconStudioBody(); };
+    });
+
+    const byId = new Map(ICON_CATALOG.map((ic) => [ic.id, ic]));
+    let html = "";
+    if (q) {
+      const hits = ICON_CATALOG.filter((ic) => `${ic.n} ${ic.k || ""} ${ic.id}`.toLowerCase().includes(q));
+      html = hits.map(_lucideTileHtml).join("");
+    } else {
+      const secs = _featuredSec === "all" ? FEATURED_SCI_SECTIONS : FEATURED_SCI_SECTIONS.filter((s) => s.id === _featuredSec);
+      for (const sec of secs) {
+        const items = sec.ids.map((id) => byId.get(id)).filter(Boolean);
+        if (!items.length) continue;
+        html += `<div class="ic-sec-hd" style="grid-column:1/-1;">${escAttr(sec.name)}</div>`;
+        html += items.map(_lucideTileHtml).join("");
+      }
+    }
+    gridHost.innerHTML = html || `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">未找到匹配的常用图标，可切换到“全部素材库”搜索更多</div>`;
+    gridHost.querySelectorAll("[data-pick-ic]").forEach((b) => { b.onclick = () => applyPickedIcon(b.dataset.pickIc); });
+    bindFavs();
     return;
   }
 
+  // Mode 2: Full Asset Library (Bioicons 2829 / Lucide / Specimens / Color Bio)
+  if (_mode === "all_lib") {
+    if (_libSub === "sci_vector") {
+      renderBioiconsFullTab({
+        tabsHost, gridHost, query: q, favorites: _favorites,
+        onToggleFav: toggleFav, onInserted: closeIconModal, swapTargetId: _swapTargetId,
+        isStillActive: () => _mode === "all_lib" && _libSub === "sci_vector",
+      });
+      return;
+    }
+    if (_libSub === "lucide") {
+      tabsHost.innerHTML = LUCIDE_CATEGORIES.map((c) => `<button type="button" class="ic-tab ${_curCat === c.id ? "active" : ""}" data-iccat="${c.id}">${c.name}</button>`).join("");
+      tabsHost.querySelectorAll("[data-iccat]").forEach((b) => { b.onclick = () => { _curCat = b.dataset.iccat; renderIconStudioBody(); }; });
+      const list = ICON_CATALOG.filter((ic) => (q ? `${ic.n} ${ic.k || ""}`.toLowerCase().includes(q) : ic.c === _curCat));
+      gridHost.innerHTML = list.length ? list.map(_lucideTileHtml).join("") : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">未找到匹配线性图标</div>`;
+      gridHost.querySelectorAll("[data-pick-ic]").forEach((b) => { b.onclick = () => applyPickedIcon(b.dataset.pickIc); });
+      bindFavs();
+      return;
+    }
+    if (_libSub === "specimen") {
+      tabsHost.innerHTML = SPECIMEN_CATEGORIES.map((c) => `<button type="button" class="ic-tab ${_curSpecCat === c.id ? "active" : ""}" data-speccat="${c.id}">${c.name}</button>`).join("");
+      tabsHost.querySelectorAll("[data-speccat]").forEach((b) => { b.onclick = () => { _curSpecCat = b.dataset.speccat; renderIconStudioBody(); }; });
+      const list = SPECIMEN_CATALOG.filter((s) => (_curSpecCat === "all" || s.c === _curSpecCat) && (!q || `${s.n} ${s.k || ""}`.toLowerCase().includes(q)));
+      gridHost.innerHTML = list.length
+        ? list.map((b) => {
+          const previewBody = String(b.b || "").replace(/__P__/g, `sp_${b.id}_`);
+          const isFav = _favorites.has(b.id);
+          return `<div class="ic-tile-wrap"><button type="button" class="ic-tile bio-tile" data-pick-spec="${escAttr(b.id)}">
+            <div class="bio-stage"><svg viewBox="${escAttr(b.vb)}" aria-hidden="true">${previewBody}</svg></div>
+            <span>${escAttr(b.n)}</span><span class="bio-meta">矢量标本</span></button>
+            <button type="button" class="ic-fav-btn ${isFav ? "active" : ""}" data-fav-any="${escAttr(b.id)}" aria-label="收藏 ${escAttr(b.n)}"><svg viewBox="0 0 16 16"><polygon points="8,2 9.9,6 14.2,6.5 11,9.5 11.8,13.8 8,11.7 4.2,13.8 5,9.5 1.8,6.5 6.1,6"/></svg></button></div>`;
+        }).join("")
+        : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">未找到匹配的实物微件</div>`;
+      gridHost.querySelectorAll("[data-pick-spec]").forEach((btn) => { btn.onclick = () => applyPickedVectorAsset(SPECIMEN_CATALOG.find((x) => x.id === btn.dataset.pickSpec), "sp"); });
+      bindFavs();
+      return;
+    }
+    tabsHost.innerHTML = BIO_CATEGORIES.map((c) => `<button type="button" class="ic-tab ${_curBioCat === c.id ? "active" : ""}" data-biocat="${c.id}">${c.name}</button>`).join("");
+    tabsHost.querySelectorAll("[data-biocat]").forEach((b) => { b.onclick = () => { _curBioCat = b.dataset.biocat; renderIconStudioBody(); }; });
+    const list = BIOICON_CATALOG.filter((b) => (_curBioCat === "all" || b.c === _curBioCat) && (!q || `${b.n} ${b.k || ""}`.toLowerCase().includes(q)));
+    gridHost.innerHTML = list.length
+      ? list.map((b) => {
+        const previewBody = String(b.b || "").replace(/__P__/g, `pv_${b.id}_`);
+        const isFav = _favorites.has(b.id);
+        return `<div class="ic-tile-wrap"><button type="button" class="ic-tile bio-tile" data-pick-bio="${escAttr(b.id)}">
+          <div class="bio-stage"><svg viewBox="${escAttr(b.vb)}" aria-hidden="true">${previewBody}</svg></div>
+          <span>${escAttr(b.n)}</span><span class="bio-meta">彩色矢量</span></button>
+          <button type="button" class="ic-fav-btn ${isFav ? "active" : ""}" data-fav-any="${escAttr(b.id)}" aria-label="收藏 ${escAttr(b.n)}"><svg viewBox="0 0 16 16"><polygon points="8,2 9.9,6 14.2,6.5 11,9.5 11.8,13.8 8,11.7 4.2,13.8 5,9.5 1.8,6.5 6.1,6"/></svg></button></div>`;
+      }).join("")
+      : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">未找到匹配的彩色科研插图</div>`;
+    gridHost.querySelectorAll("[data-pick-bio]").forEach((btn) => { btn.onclick = () => applyPickedVectorAsset(BIOICON_CATALOG.find((x) => x.id === btn.dataset.pickBio), "bi"); });
+    bindFavs();
+    return;
+  }
+
+  // Mode 3: Real Photos
+  if (_mode === "photo") {
+    tabsHost.innerHTML = PHOTO_CATEGORIES.map((c) => `<button type="button" class="ic-tab ${_curPhotoCat === c.id ? "active" : ""}" data-phcat="${c.id}">${c.name}</button>`).join("")
+      + `<button type="button" class="ic-tab" id="btnUploadCutoutPhoto" style="margin-left:auto;border-color:var(--sel-blue);color:var(--sel-blue);">+ 上传本地实拍</button>`;
+    tabsHost.querySelectorAll("[data-phcat]").forEach((b) => { b.onclick = () => { _curPhotoCat = b.dataset.phcat; renderIconStudioBody(); }; });
+    document.getElementById("btnUploadCutoutPhoto")?.addEventListener("click", triggerLocalPhotoUpload);
+    const list = PHOTO_CATALOG.filter((p) => (_curPhotoCat === "all" || p.c === _curPhotoCat) && (!q || `${p.n} ${p.k || ""}`.toLowerCase().includes(q)));
+    gridHost.innerHTML = list.length
+      ? list.map((p) => {
+        const isFav = _favorites.has(p.id);
+        return `<div class="ic-tile-wrap"><button type="button" class="ic-tile bio-tile" data-pick-photo="${escAttr(p.id)}">
+        <div class="bio-stage" style="height:66px;width:100%;overflow:hidden;border-radius:5px;"><img src="${escAttr(p.dataUri)}" alt="${escAttr(p.n)}" style="width:100%;height:100%;object-fit:cover;display:block;"/></div>
+        <span>${escAttr(p.n)}</span><span class="bio-meta">${escAttr(p.lic || "开源实景")}</span></button>
+        <button type="button" class="ic-fav-btn ${isFav ? "active" : ""}" data-fav-any="${escAttr(p.id)}" aria-label="收藏 ${escAttr(p.n)}"><svg viewBox="0 0 16 16"><polygon points="8,2 9.9,6 14.2,6.5 11,9.5 11.8,13.8 8,11.7 4.2,13.8 5,9.5 1.8,6.5 6.1,6"/></svg></button></div>`;
+      }).join("")
+      : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">暂无匹配实景图片，可点右侧上传本地图片</div>`;
+    gridHost.querySelectorAll("[data-pick-photo]").forEach((btn) => {
+      btn.onclick = () => { const ph = PHOTO_CATALOG.find((x) => x.id === btn.dataset.pickPhoto); if (ph) { closeIconModal(); insertPhotoOntoCanvas(ph); } };
+    });
+    bindFavs();
+    return;
+  }
+
+  // Mode 4: Used & Favorites
   if (_mode === "used") {
     renderUsedAndFavoritesTab({
       tabsHost, gridHost, query: q, favorites: _favorites,
@@ -207,154 +352,30 @@ function renderIconStudioBody() {
     return;
   }
 
-  // Mode 5: Online Open-Source Iconify (200k+ SVGs) & Openverse/Wikimedia Photos/Maps
-  if (_mode === "online") {
-    tabsHost.innerHTML = `
-      <button type="button" class="ic-tab ${_onlineKind === "icon" ? "active" : ""}" data-olkind="icon">开源矢量图标 (Iconify 20万+)</button>
-      <button type="button" class="ic-tab ${_onlineKind === "photo" ? "active" : ""}" data-olkind="photo">公开实景/生态图 (Openverse)</button>
-      <button type="button" class="ic-tab ${_onlineKind === "svg" ? "active" : ""}" data-olkind="svg">开放矢量地图/插图 (Wikimedia)</button>
-      <button type="button" class="ic-tab" id="btnOnlineGo" style="margin-left:auto;border-color:var(--sel-blue);color:var(--sel-blue);">${_onlineBusy ? "检索中..." : "立即在线搜索"}</button>`;
-    if (tintHost && _onlineKind === "icon") {
-      tintHost.innerHTML = SWATCH_TINTS.map((hx) => `<button type="button" class="ic-tint-dot ${_curTint === hx ? "active" : ""}" style="background:${hx}" data-ictint="${hx}" aria-label="图标配色 ${hx}"></button>`).join("");
-      tintHost.querySelectorAll("[data-ictint]").forEach((b) => { b.onclick = () => { _curTint = b.dataset.ictint; renderIconStudioBody(); }; });
-    }
-    tabsHost.querySelectorAll("[data-olkind]").forEach((b) => {
-      b.onclick = () => { _onlineKind = b.dataset.olkind; renderIconStudioBody(); };
-    });
-    document.getElementById("btnOnlineGo")?.addEventListener("click", () => runOnlineAssetSearch());
-    gridHost.innerHTML = _onlineBusy
-      ? `<div class="wps-empty-hint" style="grid-column:1/-1;padding:28px;">正在从 Bioicons / Iconify / Openverse / Wikimedia 在线检索“${escAttr(_onlineQuery)}”...</div>`
-      : (_onlineItems.length
-        ? _onlineItems.map((it, idx) => {
-          const prevSrc = it.localPath ? `/api/assets/preview?path=${encodeURIComponent(it.localPath)}` : "";
-          return `<div class="ic-tile-wrap"><button type="button" class="ic-tile bio-tile" data-pick-ol="${idx}">
-            <div class="bio-stage" style="height:64px;width:100%;overflow:hidden;border-radius:5px;display:flex;align-items:center;justify-content:center;">
-              ${prevSrc ? `<img src="${escAttr(prevSrc)}" alt="${escAttr(it.title)}" style="max-width:100%;max-height:100%;object-fit:${it.kind === "photo" ? "cover" : "contain"};display:block;"/>` : `<span class="bio-meta">无预览</span>`}
-            </div>
-            <span>${escAttr(String(it.title || "").slice(0, 22))}</span>
-            <span class="bio-meta">${escAttr(it.license || it.source || "Open")}</span></button>
-            <button type="button" class="ol-save-btn" data-save-ol="${idx}">存项目</button></div>`;
-        }).join("")
-        : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">在上方搜索框输入英文关键词（如 microscope、earth、rocket、iceberg、world map、factory），按回车或点“立即在线搜索”即可直接点选插入画布，点“存项目”可永久保存在项目目录内。</div>`);
-    gridHost.querySelectorAll("[data-pick-ol]").forEach((btn) => {
-      btn.onclick = () => applyPickedOnlineAsset(_onlineItems[Number(btn.dataset.pickOl)]);
-    });
-    gridHost.querySelectorAll("[data-save-ol]").forEach((btn) => {
-      btn.onclick = (e) => { e.stopPropagation(); saveOnlineAssetToProject(_onlineItems[Number(btn.dataset.saveOl)]); };
-    });
-    return;
-  }
-
-  // Mode 1: NSFC / Top-Paper Colored Engineering Specimens & Atmospheric Primitives
-  if (_mode === "specimen") {
-    tabsHost.innerHTML = SPECIMEN_CATEGORIES.map((c) => `<button type="button" class="ic-tab ${_curSpecCat === c.id ? "active" : ""}" data-speccat="${c.id}">${c.name}</button>`).join("");
-    tabsHost.querySelectorAll("[data-speccat]").forEach((b) => {
-      b.onclick = () => { _curSpecCat = b.dataset.speccat; renderIconStudioBody(); };
-    });
-    const list = SPECIMEN_CATALOG.filter((s) => (_curSpecCat === "all" || s.c === _curSpecCat) && (!q || (s.n + " " + (s.k || "")).toLowerCase().includes(q)));
-    gridHost.innerHTML = list.length
-      ? list.map((b) => {
-        const previewBody = String(b.b || "").replace(/__P__/g, `sp_${b.id}_`);
-        const isFav = _favorites.has(b.id);
-        return `<div class="ic-tile-wrap"><button type="button" class="ic-tile bio-tile" data-pick-spec="${escAttr(b.id)}">
-          <div class="bio-stage"><svg viewBox="${escAttr(b.vb)}" aria-hidden="true">${previewBody}</svg></div>
-          <span>${escAttr(b.n)}</span><span class="bio-meta">无接缝矢量</span></button>
-          <button type="button" class="ic-fav-btn ${isFav ? "active" : ""}" data-fav-any="${escAttr(b.id)}" aria-label="收藏 ${escAttr(b.n)}"><svg viewBox="0 0 16 16"><polygon points="8,2 9.9,6 14.2,6.5 11,9.5 11.8,13.8 8,11.7 4.2,13.8 5,9.5 1.8,6.5 6.1,6"/></svg></button></div>`;
+  // Mode 5: Online Search
+  tabsHost.innerHTML = `
+    <button type="button" class="ic-tab ${_onlineKind === "icon" ? "active" : ""}" data-olkind="icon">开源矢量图标</button>
+    <button type="button" class="ic-tab ${_onlineKind === "photo" ? "active" : ""}" data-olkind="photo">公开实景图片</button>
+    <button type="button" class="ic-tab ${_onlineKind === "svg" ? "active" : ""}" data-olkind="svg">开放矢量插图与地图</button>
+    <button type="button" class="ic-tab" id="btnOnlineGo" style="margin-left:auto;border-color:var(--sel-blue);color:var(--sel-blue);">${_onlineBusy ? "检索中..." : "立即搜索"}</button>`;
+  tabsHost.querySelectorAll("[data-olkind]").forEach((b) => { b.onclick = () => { _onlineKind = b.dataset.olkind; renderIconStudioBody(); }; });
+  document.getElementById("btnOnlineGo")?.addEventListener("click", () => runOnlineAssetSearch());
+  gridHost.innerHTML = _onlineBusy
+    ? `<div class="wps-empty-hint" style="grid-column:1/-1;padding:28px;">正在在线检索“${escAttr(_onlineQuery)}”...</div>`
+    : (_onlineItems.length
+      ? _onlineItems.map((it, idx) => {
+        const prevSrc = it.localPath ? `/api/assets/preview?path=${encodeURIComponent(it.localPath)}` : "";
+        return `<div class="ic-tile-wrap"><button type="button" class="ic-tile bio-tile" data-pick-ol="${idx}">
+          <div class="bio-stage" style="height:64px;width:100%;overflow:hidden;border-radius:5px;display:flex;align-items:center;justify-content:center;">
+            ${prevSrc ? `<img src="${escAttr(prevSrc)}" alt="${escAttr(it.title)}" style="max-width:100%;max-height:100%;object-fit:${it.kind === "photo" ? "cover" : "contain"};display:block;"/>` : `<span class="bio-meta">无预览</span>`}
+          </div>
+          <span>${escAttr(String(it.title || "").slice(0, 22))}</span>
+          <span class="bio-meta">${escAttr(it.license || it.source || "开源")}</span></button>
+          <button type="button" class="ol-save-btn" data-save-ol="${idx}">存项目</button></div>`;
       }).join("")
-      : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">未找到匹配的实物微件</div>`;
-    gridHost.querySelectorAll("[data-pick-spec]").forEach((btn) => {
-      btn.onclick = () => applyPickedVectorAsset(SPECIMEN_CATALOG.find((x) => x.id === btn.dataset.pickSpec), "sp");
-    });
-    gridHost.querySelectorAll("[data-fav-any]").forEach((b) => { b.onclick = (e) => { e.stopPropagation(); toggleFav(b.dataset.favAny); }; });
-    return;
-  }
-
-  // Mode 2: Real Open-License CC0/CC-BY Photographs + Local Photo Auto-Cutout Upload
-  if (_mode === "photo") {
-    tabsHost.innerHTML = PHOTO_CATEGORIES.map((c) => `<button type="button" class="ic-tab ${_curPhotoCat === c.id ? "active" : ""}" data-phcat="${c.id}">${c.name}</button>`).join("")
-      + `<button type="button" class="ic-tab" id="btnUploadCutoutPhoto" style="margin-left:auto;border-color:var(--sel-blue);color:var(--sel-blue);">+ 上传本地实拍（支持一键抠白底）</button>`;
-    tabsHost.querySelectorAll("[data-phcat]").forEach((b) => {
-      b.onclick = () => { _curPhotoCat = b.dataset.phcat; renderIconStudioBody(); };
-    });
-    document.getElementById("btnUploadCutoutPhoto")?.addEventListener("click", triggerLocalPhotoUpload);
-    const list = PHOTO_CATALOG.filter((p) => (_curPhotoCat === "all" || p.c === _curPhotoCat) && (!q || (p.n + " " + (p.k || "")).toLowerCase().includes(q)));
-    gridHost.innerHTML = list.length
-      ? list.map((p) => {
-        const isFav = _favorites.has(p.id);
-        return `<div class="ic-tile-wrap"><button type="button" class="ic-tile bio-tile" data-pick-photo="${escAttr(p.id)}">
-        <div class="bio-stage" style="height:66px;width:100%;overflow:hidden;border-radius:5px;"><img src="${escAttr(p.dataUri)}" alt="${escAttr(p.n)}" style="width:100%;height:100%;object-fit:cover;display:block;"/></div>
-        <span>${escAttr(p.n)}</span><span class="bio-meta">${escAttr(p.lic || "CC0")}</span></button>
-        <button type="button" class="ic-fav-btn ${isFav ? "active" : ""}" data-fav-any="${escAttr(p.id)}" aria-label="收藏 ${escAttr(p.n)}"><svg viewBox="0 0 16 16"><polygon points="8,2 9.9,6 14.2,6.5 11,9.5 11.8,13.8 8,11.7 4.2,13.8 5,9.5 1.8,6.5 6.1,6"/></svg></button></div>`;
-      }).join("")
-      : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">暂无匹配实景照片，可点右侧上传本地照片</div>`;
-    gridHost.querySelectorAll("[data-pick-photo]").forEach((btn) => {
-      btn.onclick = () => {
-        const ph = PHOTO_CATALOG.find((x) => x.id === btn.dataset.pickPhoto);
-        if (ph) { closeIconModal(); insertPhotoOntoCanvas(ph); }
-      };
-    });
-    gridHost.querySelectorAll("[data-fav-any]").forEach((b) => { b.onclick = (e) => { e.stopPropagation(); toggleFav(b.dataset.favAny); }; });
-    return;
-  }
-
-  // Mode 3: Bioicons Colored Scientific Illustrations
-  if (_mode === "bio") {
-    tabsHost.innerHTML = BIO_CATEGORIES.map((c) => `<button type="button" class="ic-tab ${_curBioCat === c.id ? "active" : ""}" data-biocat="${c.id}">${c.name}</button>`).join("");
-    tabsHost.querySelectorAll("[data-biocat]").forEach((b) => {
-      b.onclick = () => { _curBioCat = b.dataset.biocat; renderIconStudioBody(); };
-    });
-    const list = BIOICON_CATALOG.filter((b) => (_curBioCat === "all" || b.c === _curBioCat) && (!q || (b.n + " " + b.k).toLowerCase().includes(q)));
-    gridHost.innerHTML = list.length
-      ? list.map((b) => {
-        const previewBody = String(b.b || "").replace(/__P__/g, `pv_${b.id}_`);
-        const isFav = _favorites.has(b.id);
-        return `<div class="ic-tile-wrap"><button type="button" class="ic-tile bio-tile" data-pick-bio="${escAttr(b.id)}">
-          <div class="bio-stage"><svg viewBox="${escAttr(b.vb)}" aria-hidden="true">${previewBody}</svg></div>
-          <span>${escAttr(b.n)}</span><span class="bio-meta">${escAttr((b.lic || "CC0").toUpperCase())}</span></button>
-          <button type="button" class="ic-fav-btn ${isFav ? "active" : ""}" data-fav-any="${escAttr(b.id)}" aria-label="收藏 ${escAttr(b.n)}"><svg viewBox="0 0 16 16"><polygon points="8,2 9.9,6 14.2,6.5 11,9.5 11.8,13.8 8,11.7 4.2,13.8 5,9.5 1.8,6.5 6.1,6"/></svg></button></div>`;
-      }).join("")
-      : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">未找到匹配的彩色科研插图</div>`;
-    gridHost.querySelectorAll("[data-pick-bio]").forEach((btn) => {
-      btn.onclick = () => applyPickedVectorAsset(BIOICON_CATALOG.find((x) => x.id === btn.dataset.pickBio), "bi");
-    });
-    gridHost.querySelectorAll("[data-fav-any]").forEach((b) => { b.onclick = (e) => { e.stopPropagation(); toggleFav(b.dataset.favAny); }; });
-    return;
-  }
-
-  // Mode 4: Lucide Linear Icons
-  tabsHost.innerHTML = `<button type="button" class="ic-tab ${_favOnly ? "active" : ""}" data-iccat="__fav">收藏 (${_favorites.size})</button>`
-    + LUCIDE_CATEGORIES.map((c) => `<button type="button" class="ic-tab ${!_favOnly && _curCat === c.id ? "active" : ""}" data-iccat="${c.id}">${c.name}</button>`).join("");
-  tabsHost.querySelectorAll("[data-iccat]").forEach((b) => {
-    b.onclick = () => { if (b.dataset.iccat === "__fav") _favOnly = true; else { _favOnly = false; _curCat = b.dataset.iccat; } renderIconStudioBody(); };
-  });
-  if (tintHost) {
-    tintHost.innerHTML = SWATCH_TINTS.map((hx) => `<button type="button" class="ic-tint-dot ${_curTint === hx ? "active" : ""}" style="background:${hx}" data-ictint="${hx}" aria-label="图标配色 ${hx}"></button>`).join("");
-    tintHost.querySelectorAll("[data-ictint]").forEach((b) => { b.onclick = () => { _curTint = b.dataset.ictint; renderIconStudioBody(); }; });
-  }
-  const list = ICON_CATALOG.filter((ic) => {
-    if (_favOnly && !_favorites.has(ic.id)) return false;
-    if (q) return (ic.n + " " + (ic.k || "")).toLowerCase().includes(q);
-    return _favOnly ? true : ic.c === _curCat;
-  });
-  gridHost.innerHTML = list.length
-    ? list.map((ic) => {
-      const isFav = _favorites.has(ic.id);
-      return `<div class="ic-tile-wrap"><button type="button" class="ic-tile" data-pick-ic="${ic.id}">
-        <svg viewBox="0 0 24 24" style="color:${_curTint}" fill="none" stroke="${_curTint}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${ic.p}</svg>
-        <span>${escAttr(ic.n)}</span></button>
-        <button type="button" class="ic-fav-btn ${isFav ? "active" : ""}" data-fav-ic="${ic.id}" aria-label="收藏 ${escAttr(ic.n)}"><svg viewBox="0 0 16 16"><polygon points="8,2 9.9,6 14.2,6.5 11,9.5 11.8,13.8 8,11.7 4.2,13.8 5,9.5 1.8,6.5 6.1,6"/></svg></button></div>`;
-    }).join("")
-    : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">未找到匹配图标</div>`;
-  gridHost.querySelectorAll("[data-pick-ic]").forEach((b) => { b.onclick = () => applyPickedIcon(b.dataset.pickIc); });
-  gridHost.querySelectorAll("[data-fav-ic]").forEach((b) => {
-    b.onclick = async (e) => {
-      e.stopPropagation();
-      const id = b.dataset.favIc;
-      if (_favorites.has(id)) _favorites.delete(id); else _favorites.add(id);
-      renderIconStudioBody();
-      await apiPost("/api/icons/favorite", { iconId: id });
-    };
-  });
+      : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">在上方搜索框输入关键词（如 显微镜、细胞、earth、microscope），按回车或点“立即搜索”，点“存项目”可永久保存在当前项目中。</div>`);
+  gridHost.querySelectorAll("[data-pick-ol]").forEach((btn) => { btn.onclick = () => applyPickedOnlineAsset(_onlineItems[Number(btn.dataset.pickOl)]); });
+  gridHost.querySelectorAll("[data-save-ol]").forEach((btn) => { btn.onclick = (e) => { e.stopPropagation(); saveOnlineAssetToProject(_onlineItems[Number(btn.dataset.saveOl)]); }; });
 }
 
 function triggerLocalPhotoUpload() {
@@ -372,7 +393,7 @@ function triggerLocalPhotoUpload() {
         const cutUri = await keyWhiteFeathered(rawUri);
         closeIconModal();
         const item = insertPhotoOntoCanvas({ n: f.name.replace(/\.[^.]+$/, ""), w: img.naturalWidth, h: img.naturalHeight, dataUri: rawUri, lic: "本地上传" }, { cutoutActive: false, groundedShadow: false });
-        if (item) { item.cutoutUri = cutUri; showToast("已插入本地实拍（右侧可一键羽化去白底或生成 ROI 放大镜）"); }
+        if (item) { item.cutoutUri = cutUri; showToast("已插入本地图片（右侧可一键去白底或局部放大）"); }
       };
       img.src = rawUri;
     };
@@ -391,7 +412,7 @@ function applyPickedIcon(iconId) {
     const it = findItem(_swapTargetId, fig);
     if (it && it.isAdded) {
       it.addType = "shape"; it.shapeType = iconId; it.label = ic.n; it.strokeHex = _curTint; it.fillHex = _curTint;
-      closeIconModal(); commitChange(); showToast(`已互换为同类型图标“${ic.n}”`); return;
+      closeIconModal(); commitChange(); showToast(`已互换为图标“${ic.n}”`); return;
     }
   }
   const slot = findOpenCanvasSlot(48, 48, fig);
@@ -420,39 +441,37 @@ function applyPickedVectorAsset(asset, prefix = "bi") {
   const bh = Math.max(24, Math.round(vh * fit));
   const scopedBody = String(asset.b || "").replace(/__P__/g, `${uid}_`);
   const slot = findOpenCanvasSlot(bw, bh, fig);
-  const gx = slot.x, gy = slot.y;
   pushHistory();
   if (_swapTargetId) {
     const it = findItem(_swapTargetId, fig);
     if (it && it.isAdded && it.addType === "raw_svg") {
-      it.rawViewBox = asset.vb || "0 0 100 100";
-      it.svgMarkup = scopedBody;
+      it.rawViewBox = asset.vb || "0 0 100 100"; it.svgMarkup = scopedBody;
       it.bioId = asset.id; it.bioCat = asset.c; it.label = asset.n;
-      closeIconModal(); commitChange(); showToast(`已互换为科研插图“${asset.n}”`); return;
+      closeIconModal(); commitChange(); showToast(`已互换为“${asset.n}”`); return;
     }
   }
   const item = {
     id: `add_${uid}`, isAdded: true, addType: "raw_svg", kind: isSpatial ? "plate" : "asset",
     bioId: asset.id, bioCat: asset.c, label: asset.n,
     rawViewBox: asset.vb || "0 0 100 100", svgMarkup: scopedBody,
-    origX: gx, origY: gy, origW: bw, origH: bh, x: gx, y: gy, w: bw, h: bh,
+    origX: slot.x, origY: slot.y, origW: bw, origH: bh, x: slot.x, y: slot.y, w: bw, h: bh,
     scale: 1, rotate: 0, zOffset: isSpatial ? -8 : 12, locked: false,
   };
   sc.addedItems.push(item);
   APP.selectedIds = [item.id];
-  closeIconModal(); commitChange(); showToast(`已插入“${asset.n}”（纯矢量 600 DPI 清晰，可任意拉伸与旋转）`);
+  closeIconModal(); commitChange(); showToast(`已插入“${asset.n}”（纯矢量可改色与旋转）`);
 }
 
 async function runOnlineAssetSearch() {
   const q = (document.getElementById("iconSearchInp")?.value || "").trim();
-  if (!q) { showToast("请先输入搜索关键词（建议英文词，如 globe、microscope）"); return; }
+  if (!q) { showToast("请先输入搜索关键词"); return; }
   _onlineQuery = q;
   _onlineBusy = true;
   renderIconStudioBody();
   try {
     const res = await apiPost("/api/ai/search", { mode: "asset", kind: _onlineKind, query: q, maxResults: 10, download: true });
     _onlineItems = res.ok && Array.isArray(res.results) ? res.results : [];
-    if (!_onlineItems.length) showToast("未检索到匹配的开放素材，请换英文关键词重试");
+    if (!_onlineItems.length) showToast("未检索到匹配素材，请换关键词重试");
   } catch (err) {
     showToast("在线素材检索失败，请检查网络");
   } finally {
@@ -463,21 +482,21 @@ async function runOnlineAssetSearch() {
 
 async function applyPickedOnlineAsset(asset) {
   const fig = getCurFig();
-  if (!fig || !asset || !asset.localPath) { showToast("该素材未成功缓存到本地，请重试"); return; }
+  if (!fig || !asset || !asset.localPath) { showToast("该素材尚未就绪，请重试"); return; }
   const isSvg = String(asset.localPath).toLowerCase().endsWith(".svg");
   const aw = isSvg ? 72 : 240, ah = isSvg ? 72 : 180;
   const slot = findOpenCanvasSlot(aw, ah, fig);
   const op = isSvg
     ? { op: "add_raw_svg", label: String(asset.title || "开源图标").slice(0, 24), svg_file: asset.localPath, color: _onlineKind === "icon" ? _curTint : "", x: slot.x, y: slot.y, w: aw, h: ah }
     : { op: "add_image", label: String(asset.title || "开放实景").slice(0, 24), path: asset.localPath, x: slot.x, y: slot.y, w: aw, h: ah, clip_shape: "roundrect", rx: 8, frame_border: false };
-  const res = await apiPost("/api/ops", { figId: fig.id, actor: "human", note: `插入在线开源素材 ${asset.title}`, ops: [op] });
+  const res = await apiPost("/api/ops", { figId: fig.id, actor: "human", note: `插入在线素材 ${asset.title}`, ops: [op] });
   if (res.ok && res.scene) {
     APP.scenes[fig.id] = res.scene;
     const lastId = res.results?.[0]?.id;
     if (lastId) APP.selectedIds = [lastId];
     closeIconModal();
     commitChange();
-    showToast(`已插入“${asset.title}”（可直接在右侧裁剪/换色/调尺寸）`);
+    showToast(`已插入“${asset.title}”`);
   } else {
     showToast(res.error || "插入在线素材失败");
   }
@@ -489,13 +508,13 @@ export function initIconStudio() {
   document.getElementById("iconModal")?.addEventListener("click", (e) => { if (e.target.id === "iconModal") closeIconModal(); });
   const inp = document.getElementById("iconSearchInp");
   inp?.addEventListener("input", () => {
-    if (_mode === "sci_vector") { resetBioFullQuery(); renderIconStudioBody(); }
+    if (_mode === "all_lib" && _libSub === "sci_vector") { resetBioFullQuery(); renderIconStudioBody(); }
     else if (_mode !== "online") renderIconStudioBody();
   });
   inp?.addEventListener("keydown", (e) => { if (e.key === "Enter" && _mode === "online") { e.preventDefault(); runOnlineAssetSearch(); } });
   document.getElementById("btnAiGenIcon")?.addEventListener("click", () => {
     const q = (document.getElementById("iconSearchInp")?.value || "").trim();
     closeIconModal();
-    _onAiGenIcon(q ? `请为画布设计并插入一枚风格克制统一、无硬黑框的纯矢量科研实物微件：${q}` : "请根据当前科研图主题，设计并插入一枚无硬黑框的纯矢量科研实物微件");
+    _onAiGenIcon(q ? `请为画布设计并插入一枚风格统一的纯矢量科研图标：${q}` : "请根据当前科研图主题，设计并插入一枚风格统一的纯矢量科研图标");
   });
 }

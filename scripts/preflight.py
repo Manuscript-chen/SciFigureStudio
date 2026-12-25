@@ -274,7 +274,7 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
     if not is_loopback_address("127.0.0.1") or is_loopback_address("192.168.1.50"):
         errs.append("is_loopback_address returned wrong decision")
 
-    with tempfile.TemporaryDirectory(prefix="sfs_preflight_") as td:
+    with tempfile.TemporaryDirectory(prefix="sfs_preflight_", ignore_cleanup_errors=True) as td:
         tmp_root = pathlib.Path(td)
         iso_mem = tmp_root / "iso_memory"
         iso_mem.mkdir()
@@ -349,8 +349,8 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
             st_cfg_bad, _ = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "effort": "invalid_level"})
             if st_cfg_bad != 400:
                 errs.append(f"POST /api/ai/config accepted invalid effort: {st_cfg_bad}")
-            st_cfg1, cfg1 = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "model": "claude-opus-5-5-high", "effort": "high"})
-            if st_cfg1 != 200 or cfg1.get("model") != "claude-opus-5-5-high" or cfg1.get("effort") != "high":
+            st_cfg1, cfg1 = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "model": "claude-opus-5-5", "effort": "high"})
+            if st_cfg1 != 200 or cfg1.get("model") != "claude-opus-5-5" or cfg1.get("effort") != "high":
                 errs.append(f"POST /api/ai/config did not persist model/effort: {cfg1}")
             st_cfg_rst, cfg_rst = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "model": "", "effort": "", "resetSessionFigId": fig_id})
             if st_cfg_rst != 200 or cfg_rst.get("model") != "" or cfg_rst.get("effort") != "" or cfg_rst.get("sessionId") != "":

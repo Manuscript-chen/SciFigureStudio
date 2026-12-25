@@ -81,6 +81,57 @@ export function getSingleItemOrientedFrame(id, fig) {
   return { lx: cx - lw / 2, ly: cy - lh / 2, lw, lh, cx, cy, rot };
 }
 
+/**
+ * Multi-select / group oriented frame:
+ * When every selected rotatable item shares the same rotation angle (within 0.5°),
+ * returns a tight rotated bounding box around all members so the box, 8 handles,
+ * and lollipop rotation knob rotate cleanly together with the group.
+ * Returns null when angles differ (caller falls back to axis-aligned frame).
+ */
+export function getMultiItemOrientedFrame(ids, fig) {
+  if (!Array.isArray(ids) || ids.length < 2) return null;
+  const frames = [];
+  for (const id of ids) {
+    const fr = getSingleItemOrientedFrame(id, fig);
+    if (!fr) return null;
+    frames.push(fr);
+  }
+  const normMod = (a) => ((a % 360) + 360) % 360;
+  const baseAng = normMod(frames[0].rot);
+  for (let i = 1; i < frames.length; i++) {
+    const diff = Math.abs(normMod(frames[i].rot) - baseAng);
+    if (Math.min(diff, 360 - diff) > 0.5) return null;
+  }
+  const rot = frames[0].rot;
+  const rad = (rot * Math.PI) / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  let minU = Infinity, minV = Infinity, maxU = -Infinity, maxV = -Infinity;
+  for (const f of frames) {
+    const corners = [
+      [f.lx - f.cx, f.ly - f.cy],
+      [f.lx + f.lw - f.cx, f.ly - f.cy],
+      [f.lx - f.cx, f.ly + f.lh - f.cy],
+      [f.lx + f.lw - f.cx, f.ly + f.lh - f.cy],
+    ];
+    for (const [dx, dy] of corners) {
+      const wx = f.cx + dx * cos - dy * sin;
+      const wy = f.cy + dx * sin + dy * cos;
+      const u = wx * cos + wy * sin;
+      const v = -wx * sin + wy * cos;
+      minU = Math.min(minU, u); maxU = Math.max(maxU, u);
+      minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+    }
+  }
+  if (!Number.isFinite(minU)) return null;
+  const lw = Math.max(maxU - minU, 12);
+  const lh = Math.max(maxV - minV, 12);
+  const uMid = (minU + maxU) / 2;
+  const vMid = (minV + maxV) / 2;
+  const cx = uMid * cos - vMid * sin;
+  const cy = uMid * sin + vMid * cos;
+  return { lx: cx - lw / 2, ly: cy - lh / 2, lw, lh, cx, cy, rot };
+}
+
 export function startFreeResize(e, ids, handle) {
   e.stopPropagation();
   const fig = getCurFig();
@@ -266,13 +317,11 @@ export function startRotateDrag(e, ids) {
   if (!activeIds.length) return;
 
   let cx = 0, cy = 0;
-  if (activeIds.length === 1) {
-    const fr = getSingleItemOrientedFrame(activeIds[0], fig);
-    if (fr) { cx = fr.cx; cy = fr.cy; }
-    else {
-      const rb = APP.rawBboxMap[activeIds[0]] || APP.bboxMap[activeIds[0]];
-      cx = rb.x + rb.width / 2; cy = rb.y + rb.height / 2;
-    }
+  const sharedFrame = activeIds.length === 1
+    ? getSingleItemOrientedFrame(activeIds[0], fig)
+    : getMultiItemOrientedFrame(activeIds, fig);
+  if (sharedFrame) {
+    cx = sharedFrame.cx; cy = sharedFrame.cy;
   } else {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const id of activeIds) {
@@ -349,7 +398,9 @@ export function startRotateDrag(e, ids) {
       }
     }
     if (tag) {
-      tag.textContent = `${displayDeg}°${ev.shiftKey ? " · 15°" : (snapped ? " · 吸附" : "")}`;
+      const prefix = snap.length > 1 ? "整体 " : "";
+      const sign = snap.length > 1 && displayDeg > 0 ? "+" : "";
+      tag.textContent = `${prefix}${sign}${displayDeg}°${ev.shiftKey ? " · 15°" : (snapped ? " · 吸附" : "")}`;
       tag.style.left = `${ev.clientX + 14}px`;
       tag.style.top = `${ev.clientY - 26}px`;
       tag.style.display = "block";

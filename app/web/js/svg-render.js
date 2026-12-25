@@ -1,6 +1,6 @@
 /* Live SVG Canvas Renderer (Formula + Exploded Raw Parts + True Stack Order + Overlap Highlighter) */
 
-import { getSingleItemOrientedFrame, renderTransformHandles } from "/js/canvas-transform-ops.js";
+import { getMultiItemOrientedFrame, getSingleItemOrientedFrame, renderTransformHandles } from "/js/canvas-transform-ops.js";
 import { renderConnectorOverlay, syncBoundConnectors } from "/js/connector-edit.js";
 import { renderEditablePathHandles } from "/js/optics-primitives.js";
 import { buildCaptionLayerMarkup, computeCaptionHeight, getCaptionAreaSpec } from "/js/panel-layout-ops.js";
@@ -473,15 +473,17 @@ export function renderSelectionOverlay(ovHost, fig) {
 
   const pad = 3;
   let rx = 0, ry = 0, rw = 12, rh = 12, rotDeg = 0, rcx = 0, rcy = 0;
-  const singleFrame = ids.length === 1 ? getSingleItemOrientedFrame(ids[0], fig) : null;
-  if (singleFrame) {
-    rx = singleFrame.lx - pad;
-    ry = singleFrame.ly - pad;
-    rw = Math.max(singleFrame.lw + pad * 2, 12);
-    rh = Math.max(singleFrame.lh + pad * 2, 12);
-    rotDeg = singleFrame.rot;
-    rcx = singleFrame.cx;
-    rcy = singleFrame.cy;
+  const orientedFrame = ids.length === 1
+    ? getSingleItemOrientedFrame(ids[0], fig)
+    : getMultiItemOrientedFrame(ids, fig);
+  if (orientedFrame) {
+    rx = orientedFrame.lx - pad;
+    ry = orientedFrame.ly - pad;
+    rw = Math.max(orientedFrame.lw + pad * 2, 12);
+    rh = Math.max(orientedFrame.lh + pad * 2, 12);
+    rotDeg = orientedFrame.rot;
+    rcx = orientedFrame.cx;
+    rcy = orientedFrame.cy;
   } else {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const id of ids) {

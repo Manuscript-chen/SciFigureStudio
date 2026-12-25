@@ -1,6 +1,7 @@
 /* Pure SVG Geometry Generators for 32 Scientific Shapes, Arrow Markers, Semantic Slot Matcher & White-Key */
 
 import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
+import { isSpecialConnector, renderSpecialConnectorMarkup } from "/js/connector-special.js";
 import { renderCatalogIconMarkup } from "/js/icon-library.js";
 import { isOpticsPrimitive, renderOpticsPrimitive } from "/js/optics-primitives.js";
 import { FULL_SHAPE_SECTIONS, renderExtendedShape } from "/js/shapes-extended.js";
@@ -39,7 +40,7 @@ export function buildConnectorItem(id, x1, y1, x2, y2) {
     midRatio: 0.5, curveOffset: 34, colorHex: "#1e3a5f", strokeWidth: Number(cfg.sw || preset.sw || 1.8),
     strokeDash: cfg.dash || preset.dash || (cStyle === "dashed_arrow" ? "6,4" : "none"),
     startMarker: cfg.startM || (cStyle === "bi_arrow" ? "arrow" : "none"),
-    endMarker: cfg.endM ?? "arrow", zOffset: 10, locked: false,
+    endMarker: cfg.endM ?? "arrow", zOffset: cStyle === "bridge_jump" ? 16 : 10, locked: false,
   };
 }
 
@@ -321,6 +322,9 @@ export function renderConnectorMarkup(svgRoot, item) {
   const mE = ensureMarker(svgRoot, effEnd, col, false, mkSz);
   const msAttr = mS ? `marker-start="${mS}"` : "";
   const meAttr = mE ? `marker-end="${mE}"` : "";
+  if (isSpecialConnector(connStyle)) {
+    return renderSpecialConnectorMarkup(item, col, sw, effDash, dash, msAttr, meAttr);
+  }
 
   if (Array.isArray(item.waypoints) && item.waypoints.length >= 2 && !(connStyle === "curved" && item.waypoints.length <= 2)) {
     const pts = item.waypoints.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]);

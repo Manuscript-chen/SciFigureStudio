@@ -319,7 +319,7 @@ export function initStageEvents() {
   }, { passive: false });
 
   stage.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".ai-drawer") || e.target.closest(".float-bar") || e.target.closest(".canvas-hud") || e.target.closest(".canvas-zoom-hud") || e.target.closest(".floating-dock")) return;
+    if (e.target.closest(".ai-drawer") || e.target.closest(".float-bar") || e.target.closest(".ai-inline-bar") || e.target.closest(".canvas-hud") || e.target.closest(".canvas-zoom-hud") || e.target.closest(".floating-dock")) return;
     if (isMultiTouchActive() || (e.pointerType === "touch" && !e.isPrimary)) return;
     if (e.button === 2 && e.pointerType === "mouse") {
       suppressNextCtx = false;
@@ -498,7 +498,7 @@ export function initStageEvents() {
           rect: { x: Math.round(Math.min(startPt.x, curPt.x)), y: Math.round(Math.min(startPt.y, curPt.y)), w: Math.round(Math.abs(curPt.x - startPt.x)), h: Math.round(Math.abs(curPt.y - startPt.y)) },
         });
         setTool("select"); APP.selectedIds = [nid]; commitChange();
-        setTimeout(() => onAiRegionCreated(), 40);
+        setTimeout(() => onAiRegionCreated(nid), 40);
       }
     };
     window.addEventListener("pointermove", om); window.addEventListener("pointerup", ou);

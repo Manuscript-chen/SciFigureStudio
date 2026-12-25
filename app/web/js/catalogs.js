@@ -154,6 +154,9 @@ export const CONNECTOR_STYLES = [
   { id: "dashed_feedback", name: "虚线回传箭", conn: "elbow", dash: "5,3", sw: 1.3, icon: `<svg viewBox="0 0 44 24"><path d="M6,18 H22 V6 H35" fill="none" stroke="#475569" stroke-width="1.4" stroke-dasharray="4 2.5"/><polygon points="33,3.5 39,6 33,8.5" fill="#475569"/></svg>` },
   { id: "block_arrow", name: "镂空块状箭", icon: `<svg viewBox="0 0 44 24"><polygon points="5,9 29,9 29,5 39,12 29,19 29,15 5,15" fill="#e6edf5" stroke="#24496e" stroke-width="1.4"/></svg>` },
   { id: "double_chevron", name: "双折跨层箭", icon: `<svg viewBox="0 0 44 24"><path d="M8,6l10,6-10,6h6l10-6-10-6z M22,6l10,6-10,6h6l10-6-10-6z" fill="#24496e"/></svg>` },
+  { id: "ribbon_flow", name: "丝带流线", sw: 2.2, icon: `<svg viewBox="0 0 44 24"><path d="M5,16 Q14,4 22,12 Q14,9 5,20 Z" fill="#6b93c2" stroke="#1e3a5f" stroke-width="0.9"/><path d="M22,12 Q30,20 35,10 L35,7 Q29,14 22,12 Z" fill="#1e3a5f" stroke="#142944" stroke-width="0.9"/><polygon points="39,8 33,6 35,13" fill="#1e3a5f"/></svg>` },
+  { id: "bridge_jump", name: "跨线桥接", sw: 2.0, icon: `<svg viewBox="0 0 44 24"><line x1="22" y1="3" x2="22" y2="21" stroke="#94a3b8" stroke-width="1.6"/><line x1="15" y1="12" x2="29" y2="12" stroke="#ffffff" stroke-width="7"/><line x1="5" y1="12" x2="35" y2="12" stroke="#24496e" stroke-width="2"/><polygon points="33,9 39,12 33,15" fill="#24496e"/></svg>` },
+  { id: "cycle_loop", name: "循环回路", sw: 2.2, icon: `<svg viewBox="0 0 44 24"><path d="M8,12 C8,5 18,5 22,12 C26,19 36,19 36,12" fill="none" stroke="#1e3a5f" stroke-width="3.2" stroke-linecap="round"/><path d="M36,12 C36,5 26,5 22,12 C18,19 8,19 8,12" fill="none" stroke="#ffffff" stroke-width="6"/><path d="M36,12 C36,5 26,5 22,12 C18,19 8,19 8,12" fill="none" stroke="#5b88be" stroke-width="3.2" stroke-linecap="round"/><polygon points="38,10 34,7 34,13" fill="#1e3a5f"/></svg>` },
 ];
 
 export const MARKER_OPTIONS = [

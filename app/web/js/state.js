@@ -194,11 +194,25 @@ export function hexRgba(hex, a) {
 export function showToast(msg, opts = {}) {
   const t = document.getElementById("toast");
   if (!t) return;
-  t.textContent = msg;
+  if (opts.actionLabel && typeof opts.onAction === "function") {
+    t.innerHTML = `<span class="toast-txt">${escAttr(msg)}</span><button type="button" class="toast-act-btn" id="toastActBtn">${escAttr(opts.actionLabel)}</button>`;
+    const btn = t.querySelector("#toastActBtn");
+    if (btn) {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        t.classList.remove("show");
+        clearTimeout(_toastTimer);
+        opts.onAction();
+      };
+    }
+  } else {
+    t.textContent = msg;
+  }
   t.classList.add("show");
   clearTimeout(_toastTimer);
   // Sticky toasts (long exports) stay until the next toast replaces them, so progress text never outlives the job silently
-  if (!opts.sticky) _toastTimer = setTimeout(() => t.classList.remove("show"), opts.ms || 2200);
+  const defaultMs = opts.actionLabel ? 5500 : 2200;
+  if (!opts.sticky) _toastTimer = setTimeout(() => t.classList.remove("show"), opts.ms || defaultMs);
 }
 
 const _LEGACY_PAL_ALIAS = {

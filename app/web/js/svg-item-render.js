@@ -205,12 +205,19 @@ export function buildAddedItemMarkup(svg, item) {
   if (item.addType === "formula") {
     const ow = Math.max(item.origW || item.w || 100, 1);
     const oh = Math.max(item.origH || item.h || 30, 1);
-    const sx = (item.w || ow) / ow, sy = (item.h || oh) / oh;
+    const cw = item.w || ow, ch = item.h || oh;
+    const sx = cw / ow, sy = ch / oh;
     const inner = (item.svgMarkup || "").replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
-    const bg = item.whiteBg !== false
-      ? `<rect x="${(item.x - 4).toFixed(1)}" y="${(item.y - 3).toFixed(1)}" width="${(item.w + 8).toFixed(1)}" height="${(item.h + 6).toFixed(1)}" rx="4" fill="rgba(255,255,255,0.92)" stroke="none"/>`
-      : `<rect data-hit-pad="1" x="${(item.x - 3).toFixed(1)}" y="${(item.y - 2).toFixed(1)}" width="${(item.w + 6).toFixed(1)}" height="${(item.h + 4).toFixed(1)}" fill="transparent"/>`;
-    return `${bg}<g transform="translate(${item.x.toFixed(1)},${item.y.toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})">${inner}</g>`;
+    const eqTag = String(item.eqNumber || "").trim();
+    const numW = eqTag ? Math.max(28, eqTag.length * 8 + 14) : 0;
+    const totalW = cw + numW;
+    const bg = item.whiteBg === true
+      ? `<rect x="${(item.x - 4).toFixed(1)}" y="${(item.y - 3).toFixed(1)}" width="${(totalW + 8).toFixed(1)}" height="${(ch + 6).toFixed(1)}" rx="4" fill="rgba(255,255,255,0.92)" stroke="none"/>`
+      : `<rect data-hit-pad="1" x="${(item.x - 3).toFixed(1)}" y="${(item.y - 2).toFixed(1)}" width="${(totalW + 6).toFixed(1)}" height="${(ch + 4).toFixed(1)}" fill="transparent"/>`;
+    const eqMarkup = eqTag
+      ? `<text x="${(item.x + cw + 12).toFixed(1)}" y="${(item.y + ch * 0.68).toFixed(1)}" font-family="Times New Roman, Noto Serif SC, serif" font-size="${Math.max(10, Math.round((item.fontSize || 15) * 0.85))}" fill="${item.colorHex || "#0F172A"}">${eqTag.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</text>`
+      : "";
+    return `${bg}<g transform="translate(${item.x.toFixed(1)},${item.y.toFixed(1)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})">${inner}</g>${eqMarkup}`;
   }
   if (item.addType === "chart") {
     const ow = Math.max(item.origW || item.w || 280, 1);

@@ -31,6 +31,7 @@ BUNDLE_ROOT = APP_DIR.parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
+from build_info import get_build_info  # noqa: E402
 from storage_guard import APP_VERSION  # noqa: E402
 
 CREATE_NO_WINDOW = 0x08000000
@@ -267,14 +268,17 @@ def main() -> int:
         return 3
 
     local_url = f"http://127.0.0.1:{args.port}"
+    binfo = get_build_info()
+    local_commit = str(binfo.get("commit") or "")
     existing = _probe_health(args.port)
     if existing and existing.get("ok"):
-        if str(existing.get("version")) == APP_VERSION and bool(existing.get("lanMode")) == bool(args.lan):
-            _append_log(log_file, f"Existing healthy v{APP_VERSION} on port {args.port}; focusing window.")
+        same_commit = (not local_commit) or (str(existing.get("buildCommit") or "") == local_commit)
+        if str(existing.get("version")) == APP_VERSION and bool(existing.get("lanMode")) == bool(args.lan) and same_commit:
+            _append_log(log_file, f"Existing healthy v{APP_VERSION} ({local_commit}) on port {args.port}; focusing window.")
             if not args.no_window:
                 _launch_browser_window(local_url, profile_dir)
             return 0
-        _append_log(log_file, f"Replacing stale/mismatched instance on port {args.port}...")
+        _append_log(log_file, f"Replacing stale/mismatched instance ({existing.get('buildCommit')} -> {local_commit}) on port {args.port}...")
         _request_shutdown(args.port)
         for _ in range(30):
             if _probe_health(args.port) is None:

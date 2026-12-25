@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
+from build_info import get_build_info
 from storage_guard import APP_VERSION, validate_safe_path
 from workspace_defaults import resolve_profile_dir
 
@@ -86,12 +87,14 @@ def replace_stale_server(port: int, lan_mode: bool, no_window: bool, app_root: p
         return False
     old_ver = str(existing.get("version") or "unknown")
     old_lan = bool(existing.get("lanMode"))
-    if old_ver == APP_VERSION and old_lan == lan_mode:
-        print(f"SciFigureStudio v{APP_VERSION} already running at http://127.0.0.1:{port}", flush=True)
+    local_commit = str(get_build_info().get("commit") or "")
+    old_commit = str(existing.get("buildCommit") or "")
+    if old_ver == APP_VERSION and old_lan == lan_mode and (not local_commit or old_commit == local_commit):
+        print(f"SciFigureStudio v{APP_VERSION} ({local_commit}) already running at http://127.0.0.1:{port}", flush=True)
         if not no_window:
             launch_desktop_window(f"http://127.0.0.1:{port}", app_root)
         return True
-    print(f"Replacing stale SciFigureStudio v{old_ver} (pid {existing.get('pid')}) on port {port} with v{APP_VERSION}...", flush=True)
+    print(f"Replacing stale SciFigureStudio v{old_ver}/{old_commit} (pid {existing.get('pid')}) on port {port} with v{APP_VERSION}/{local_commit}...", flush=True)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
     try:

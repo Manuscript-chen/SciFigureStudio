@@ -352,13 +352,26 @@ def write_portable_entry_scripts(bundle_dir: pathlib.Path, version: str) -> None
 
 
 def copy_app_sources(dst_app: pathlib.Path, ico_path: pathlib.Path) -> None:
+    import datetime
+    import json
     copy_filtered_tree(
         REPO_ROOT / "app",
         dst_app,
         {"__pycache__", "ui-sandbox", ".pytest_cache", ".app_profile"},
     )
     shutil.copy2(ico_path, dst_app / "SciFigureStudio.ico")
-    print(f"  Copied clean app/ tree (incl. latest templates/charts/specimens + new brand icon) to {dst_app}")
+    commit = "release"
+    try:
+        r = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=3)
+        if r.returncode == 0 and r.stdout.strip():
+            commit = r.stdout.strip()[:16]
+    except OSError:
+        commit = "release"
+    (dst_app / "build_info.json").write_text(
+        json.dumps({"commit": commit, "buildTime": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "source": "installed"}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(f"  Copied clean app/ tree (commit={commit}) to {dst_app}")
 
 
 def zip_directory(folder: pathlib.Path, out_zip: pathlib.Path) -> None:

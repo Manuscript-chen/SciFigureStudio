@@ -53,7 +53,10 @@
     user-select: text;
   }
 
-  :focus-visible {
+  :focus {
+    outline: none;
+  }
+  html.kbd-nav :focus-visible {
     outline: 2px solid var(--sel-blue);
     outline-offset: 1px;
   }

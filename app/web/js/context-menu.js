@@ -1,6 +1,7 @@
 /* Canvas Right-Click Context Menu: Overlap Layer Picker (with live hover ring), Z-Order, Explode & Group */
 
-import { cropSelectionToAiRef, searchSimilarForSelection } from "/js/ai-region-tools.js";
+import { isAiInlineBarOpen, openAiInlineBar, positionAiInlineBar } from "/js/ai-inline-bar.js";
+import { searchSimilarForSelection } from "/js/ai-region-tools.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { openMathModal } from "/js/math-modal.js";
 import { APP, commitChange, escAttr, expandWithGroups, findGroupOf, findItem, getBc, getCurFig, isLocked, pushHistory } from "/js/state.js";
@@ -32,8 +33,10 @@ export function registerContextMenuCallbacks(cbs) {
 export function updateFloatBar() {
   const fb = document.getElementById("floatBar");
   const fig = getCurFig();
-  if (!fb || !fig || APP.compareOrig || !APP.selectedIds.length || window.innerWidth <= 820 || APP.dragMode) {
-    fb?.classList.remove("show"); return;
+  if (!fb || !fig || APP.compareOrig || !APP.selectedIds.length || window.innerWidth <= 820 || APP.dragMode || isAiInlineBarOpen()) {
+    fb?.classList.remove("show");
+    if (isAiInlineBarOpen()) positionAiInlineBar();
+    return;
   }
   const stR = document.getElementById("canvasStage").getBoundingClientRect();
   const selNodes = APP.selectedIds.map((sid) => document.querySelector(`.svg-atom[data-bid="${sid}"]`)).filter(Boolean);
@@ -120,7 +123,7 @@ export function updateFloatBar() {
         if (APP.aiDrawerOpen) _toggleAiDrawer(false);
         _renderSidebar();
       }
-      else if (a === "crop_ai") cropSelectionToAiRef({ openDrawer: true, focusPrompt: true });
+      else if (a === "crop_ai") openAiInlineBar({ tempRegionId: it?.isAiRegion ? it.id : "" });
       else if (a === "search_sim") searchSimilarForSelection();
       else if (a === "ask_ai") { _toggleAiDrawer(true); document.getElementById("aiPromptInput")?.focus(); }
     };

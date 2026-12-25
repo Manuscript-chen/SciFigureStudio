@@ -1,5 +1,6 @@
 /* Full Bioicons (2,829 Scientific SVGs) Paginated Browser, Used/Favorites Hub & Project Asset Persistence */
 
+import { translateBioCategory, translateBioiconName } from "/js/bioicons-zh.js";
 import { findOpenCanvasSlot } from "/js/canvas-placement.js";
 import { insertPhotoOntoCanvas } from "/js/specimen-tools.js";
 import { APP, apiGet, apiPost, commitChange, escAttr, findItem, getCurFig, getScene, isLatestSeq, nextSeq, pushHistory, showToast } from "/js/state.js";
@@ -86,7 +87,7 @@ export async function renderBioiconsFullTab({
 
   const cats = _bioState.categories.length ? _bioState.categories : [{ id: "all", name: "全部分类", count: _bioState.total }];
   const shownCats = _bioState.showAllCats ? cats : cats.slice(0, 10);
-  tabsHost.innerHTML = shownCats.map((c) => `<button type="button" class="ic-tab ${_bioState.cat === c.id ? "active" : ""}" data-bfcat="${escAttr(c.id)}">${escAttr(c.name)} (${c.count})</button>`).join("")
+  tabsHost.innerHTML = shownCats.map((c) => `<button type="button" class="ic-tab ${_bioState.cat === c.id ? "active" : ""}" data-bfcat="${escAttr(c.id)}">${escAttr(translateBioCategory(c.id, c.name))} (${c.count})</button>`).join("")
     + (cats.length > 10 ? `<button type="button" class="ic-tab" id="btnToggleBfCats">${_bioState.showAllCats ? "收起分类" : `展开全部 ${cats.length} 类`}</button>` : "");
 
   tabsHost.querySelectorAll("[data-bfcat]").forEach((b) => {
@@ -110,12 +111,13 @@ export async function renderBioiconsFullTab({
   const BLANK_PX = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   const cardsHtml = _bioState.items.map((it) => {
     const isFav = favorites.has(it.id);
-    const label = String(it.name || "").replace(/[-_]+/g, " ");
+    const label = translateBioiconName(it.name, it.category);
+    const catZh = translateBioCategory(it.category);
     return `<div class="ic-tile-wrap">
       <button type="button" class="ic-tile bio-tile" data-pick-bf="${escAttr(it.id)}">
         <div class="bio-stage"><img src="${BLANK_PX}" data-bf-src="${escAttr(it.previewUrl)}" alt="${escAttr(label)}" style="opacity:0;transition:opacity 0.14s ease;"/></div>
-        <span>${escAttr(label.slice(0, 22))}</span>
-        <span class="bio-meta">${escAttr(it.category.replace(/_/g, " ").slice(0, 16))} · ${escAttr((it.license || "CC0").toUpperCase())}</span>
+        <span>${escAttr(label.slice(0, 20))}</span>
+        <span class="bio-meta">${escAttr(catZh.slice(0, 12))}</span>
       </button>
       <button type="button" class="ic-fav-btn ${isFav ? "active" : ""}" data-fav-bf="${escAttr(it.id)}" aria-label="收藏 ${escAttr(label)}"><svg viewBox="0 0 16 16"><polygon points="8,2 9.9,6 14.2,6.5 11,9.5 11.8,13.8 8,11.7 4.2,13.8 5,9.5 1.8,6.5 6.1,6"/></svg></button>
     </div>`;

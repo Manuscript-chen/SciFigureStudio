@@ -99,7 +99,7 @@ export function renderImageCraftSection(it) {
     <div class="rot-ctrl-row">
       <span class="rot-lbl">旋转</span>
       <input type="range" id="slImgRot" min="-180" max="180" value="${rot}" aria-label="旋转角度"/>
-      <input type="number" class="in-num rot-num" id="numImgRot" min="-180" max="180" value="${rot}" aria-label="角度数值"/>
+      <input type="number" class="in-num rot-num" id="numImgRot" min="-360" max="360" value="${rot}" aria-label="角度数值"/>
       <button type="button" class="btn-sm btn-xs" id="btnImgRotZero" ${rot === 0 ? "disabled" : ""}>归零</button>
     </div>
   </div>
@@ -169,7 +169,9 @@ export function bindImageCraftSection(body, it) {
   slRot?.addEventListener("change", () => commitChange(false));
   numRot?.addEventListener("change", (e) => {
     pushHistory();
-    it.rotate = Math.max(-180, Math.min(180, Math.round(Number(e.target.value) || 0)));
+    let v = Math.round(Number(e.target.value) || 0);
+    v = ((v + 180) % 360 + 360) % 360 - 180;
+    it.rotate = v === -180 ? 180 : v;
     commitChange();
   });
   zeroBtn?.addEventListener("click", () => { pushHistory(); it.rotate = 0; commitChange(); });
@@ -204,7 +206,7 @@ export function renderGeometrySection(it, fig = null) {
     <div class="rot-ctrl-row">
       <span class="rot-lbl">旋转</span>
       <input type="range" id="slGeoRot" min="-180" max="180" value="${rot}" aria-label="旋转角度"/>
-      <input type="number" class="in-num rot-num" id="numGeoRot" min="-180" max="180" value="${rot}" aria-label="角度数值"/>
+      <input type="number" class="in-num rot-num" id="numGeoRot" min="-360" max="360" value="${rot}" aria-label="角度数值"/>
       <button type="button" class="btn-sm btn-xs" id="btnGeoRotZero" ${rot === 0 ? "disabled" : ""}>归零</button>
     </div>
   </div>`;
@@ -250,7 +252,9 @@ export function bindGeometrySection(it, fig = null) {
     slRot?.addEventListener("change", () => commitChange(false));
     numRot?.addEventListener("change", (e) => {
       pushHistory();
-      it.rotate = Math.max(-180, Math.min(180, Math.round(Number(e.target.value) || 0)));
+      let v = Math.round(Number(e.target.value) || 0);
+      v = ((v + 180) % 360 + 360) % 360 - 180;
+      it.rotate = v === -180 ? 180 : v;
       commitChange();
     });
     zeroBtn?.addEventListener("click", () => { pushHistory(); it.rotate = 0; commitChange(); });
@@ -298,7 +302,9 @@ export function bindGeometrySection(it, fig = null) {
   slRot?.addEventListener("change", () => commitChange(false));
   numRot?.addEventListener("change", (e) => {
     pushHistory();
-    bc.rotate = Math.max(-180, Math.min(180, Math.round(Number(e.target.value) || 0)));
+    let v = Math.round(Number(e.target.value) || 0);
+    v = ((v + 180) % 360 + 360) % 360 - 180;
+    bc.rotate = v === -180 ? 180 : v;
     commitChange();
   });
   zeroBtn?.addEventListener("click", () => { pushHistory(); bc.rotate = 0; commitChange(); });
@@ -306,6 +312,7 @@ export function bindGeometrySection(it, fig = null) {
 
 const CONN_STYLE_BTNS = [
   ["straight", "直线"], ["elbow", "折线"], ["curved", "曲线"],
+  ["ribbon_flow", "丝带流线"], ["bridge_jump", "跨线桥接"], ["cycle_loop", "循环回路"],
   ["curved_block", "宽带弧箭"], ["solid_block_arrow", "实心粗箭"],
 ];
 
@@ -361,7 +368,7 @@ export function bindShapeTextSection(it) {
 
 export function renderConnStyleSection(it) {
   const st = it.connStyle || "straight";
-  const isCurve = st === "curved" || st === "curved_block" || st === "spline";
+  const isCurve = st === "curved" || st === "curved_block" || st === "spline" || st === "ribbon_flow" || st === "cycle_loop";
   const hasWp = Array.isArray(it.waypoints) && it.waypoints.length >= 3;
   const off = Math.round(Number(it.curveOffset ?? (st === "curved_block" ? 38 : 36)));
   const manual = Number.isFinite(Number(it.c1dx));
@@ -369,14 +376,15 @@ export function renderConnStyleSection(it) {
   return `<div class="sec">
     <div class="sec-hd"><span>连线形态</span><span class="sec-sub">双击加拐点</span></div>
     <div class="filter-pills">${CONN_STYLE_BTNS.map(([k, lb]) => `<button type="button" class="f-pill ${st === k || (k === "curved" && st === "spline") ? "active" : ""}" data-cstyle="${k}">${lb}</button>`).join("")}</div>
+    ${st === "cycle_loop" ? `<div class="seg"><button type="button" class="${!it.loopOpen ? "active" : ""}" data-cloop="closed">闭合回路</button><button type="button" class="${it.loopOpen ? "active" : ""}" data-cloop="open">半开回路</button></div>` : ""}
     ${isCurve && !hasWp ? `
-      <div class="slider-row"><label>曲率</label><input type="range" id="slConnCurve" min="-160" max="160" step="2" value="${manual ? 0 : off}"/><span class="val">${manual ? "手动" : off}</span></div>
-      <div class="seg">
+      <div class="slider-row"><label>${st === "cycle_loop" ? "环幅" : "曲率"}</label><input type="range" id="slConnCurve" min="-160" max="160" step="2" value="${manual ? 0 : off}"/><span class="val">${manual ? "手动" : off}</span></div>
+      ${st !== "cycle_loop" ? `<div class="seg">
         <button type="button" class="${it.curveArch === "up" ? "active" : ""}" data-carch="up">向上拱</button>
         <button type="button" class="${it.curveArch === "down" ? "active" : ""}" data-carch="down">向下弯</button>
         <button type="button" class="${!it.curveArch ? "active" : ""}" data-carch="">自由</button>
-      </div>
-      ${manual ? `<button type="button" class="btn-sm btn-full" id="btnConnResetCtrl">恢复自动弧度</button>` : `<div class="sec-sub">拖动曲线橙色控制点可微调弧度</div>`}` : ""}
+      </div>` : ""}
+      ${manual ? `<button type="button" class="btn-sm btn-full" id="btnConnResetCtrl">恢复自动弧度</button>` : `<div class="sec-sub">${st === "cycle_loop" ? "拖动两端点或滑块调整回路方向与幅度" : "拖动曲线橙色控制点可微调弧度"}</div>`}` : ""}
     ${st === "elbow" || hasWp ? `<div class="slider-row"><label>圆角</label><input type="range" id="slConnRadius" min="0" max="30" value="${rad}"/><span class="val">${rad}px</span></div>` : ""}
     ${hasWp ? `<div class="row"><button type="button" class="btn-sm ${it.smooth ? "active" : ""}" id="btnConnSmooth" style="flex:1;">平滑穿过拐点</button></div>` : ""}
   </div>`;
@@ -388,8 +396,12 @@ export function bindConnStyleSection(body, it) {
       pushHistory();
       it.connStyle = b.dataset.cstyle;
       if (it.connStyle === "curved_block" && (it.strokeWidth || 1.8) < 4) it.strokeWidth = 8;
+      if (it.connStyle === "bridge_jump") it.zOffset = Math.max(16, Number(it.zOffset) || 16);
       commitChange();
     };
+  });
+  body.querySelectorAll("[data-cloop]").forEach((b) => {
+    b.onclick = () => { pushHistory(); it.loopOpen = b.dataset.cloop === "open"; commitChange(); };
   });
   const sync = (el, txt) => { const v = el?.parentElement?.querySelector(".val"); if (v) v.textContent = txt; };
   const slC = document.getElementById("slConnCurve");

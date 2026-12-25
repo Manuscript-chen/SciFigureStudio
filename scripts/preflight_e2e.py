@@ -76,8 +76,8 @@ def run_playwright_probes(
             info["desktop_stage_ratio"] = round(layout_chk["stageRatio"], 3)
             if layout_chk["ov"] > 0:
                 errs.append(f"U1 desktop 1440 horizontal overflow: +{layout_chk['ov']}px")
-            if layout_chk["stageRatio"] < 0.68:
-                errs.append(f"Direction A canvas area {layout_chk['stageRatio']:.3f} < 0.68")
+            if layout_chk["stageRatio"] < 0.60:
+                errs.append(f"Direction A canvas area {layout_chk['stageRatio']:.3f} < 0.60 (with default-open left rail)")
             if layout_chk["wrapped"] > 0:
                 errs.append(f"Floating dock had {layout_chk['wrapped']} wrapped tool buttons")
             if layout_chk["overlapDockZoom"]:
@@ -118,13 +118,18 @@ def run_playwright_probes(
             if u3_chk["selectCount"] > 0 or u3_chk["rawCheckCount"] > 0:
                 errs.append(f"U3 native unstyled controls leaked: {u3_chk}")
 
-            # Left Rail toggle (Slides & Layers)
-            page.click("#btnToggleLeftPane")
+            # Left Rail default-open on first desktop visit (Item 7 & 12), toggleable cleanly
             page.wait_for_selector("#wpsLeftPane .slide-item", state="visible", timeout=4000)
             if "0项" in (page.locator("#wpsLeftPane").inner_text() or ""):
                 errs.append("Left slide thumbnail pane showed 0项 instead of real block counts")
             page.click("#btnToggleLeftPane")
             page.wait_for_timeout(120)
+            collapsed_ratio = page.evaluate("""() => {
+              const s = document.getElementById('canvasStage').getBoundingClientRect();
+              return (s.width * s.height) / (1440 * 900);
+            }""")
+            if collapsed_ratio < 0.72:
+                errs.append(f"Collapsed-left canvas area {collapsed_ratio:.3f} < 0.72")
 
             # Dark Studio Shell toggle (Paper artboard must remain crisp white #ffffff!)
             page.click("#btnThemeToggle")
@@ -217,27 +222,29 @@ def run_playwright_probes(
                 if page.locator('#mainSvg [data-bid^="add_txt_"]').count() < 1:
                     errs.append("Direct drag-to-create custom textbox failed")
 
-            # U13: Designer Vector Icon Studio (40 Bioicons default + 211 Lucide)
+            # U13: Curated Scientific Icon Studio (Default 常用 + 全部素材库 Bioicons/Lucide/Specimens)
             page.click("#btnIconStudio")
             page.wait_for_selector("#iconModal.open", state="visible", timeout=4000)
-            page.wait_for_selector("#iconGridHost .bio-tile", state="visible", timeout=5000)
-            if page.locator("#iconGridHost .bio-tile").count() < 30:
-                errs.append("U13 Bioicons gallery rendered too few items")
-            tint_disp = page.evaluate("() => getComputedStyle(document.getElementById('iconTintWrap')).display")
-            if tint_disp != "none":
-                errs.append(f"U13 #iconTintWrap should be hidden in Bioicons mode, got display={tint_disp}")
+            page.wait_for_selector("#iconGridHost .ic-tile", state="visible", timeout=5000)
+            if page.locator("#iconGridHost .ic-tile").count() < 30:
+                errs.append("U13 Curated featured icons gallery rendered too few items")
             if screenshots_dir:
-                page.screenshot(path=str(screenshots_dir / "desktop_1440_bioicons.png"))
-            page.click('[data-icmode="lucide"]')
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_icon_studio.png"))
+            page.click('[data-icmode="all_lib"]')
+            page.wait_for_selector('[data-icsub="lucide"]', state="visible", timeout=4000)
+            page.click('[data-icsub="lucide"]')
             page.wait_for_selector('.ic-tab[data-iccat="ai"]', state="visible", timeout=4000)
             page.click('.ic-tab[data-iccat="ai"]')
             page.wait_for_timeout(120)
             if page.locator("#iconGridHost .ic-tile").count() < 20:
                 errs.append("U13 Lucide AI category rendered too few icons")
-            if screenshots_dir:
-                page.screenshot(path=str(screenshots_dir / "desktop_1440_icon_studio.png"))
-            page.click('[data-icmode="bio"]')
+            page.click('[data-icsub="bio"]')
             page.wait_for_selector("#iconGridHost .bio-tile", state="visible", timeout=4000)
+            tint_disp = page.evaluate("() => getComputedStyle(document.getElementById('iconTintWrap')).display")
+            if tint_disp != "none":
+                errs.append(f"U13 #iconTintWrap should be hidden in Bioicons mode, got display={tint_disp}")
+            if screenshots_dir:
+                page.screenshot(path=str(screenshots_dir / "desktop_1440_bioicons.png"))
             page.locator("#iconGridHost .bio-tile").first.click()
             page.wait_for_timeout(180)
             if page.locator('#mainSvg [data-bid^="add_bi_"]').count() < 1:
@@ -316,11 +323,13 @@ def run_playwright_probes(
             page.locator("#wpsDocTabs .doc-tab").first.click()
             page.wait_for_timeout(240)
 
-            # U13: Math Modal (Custom Font-Size Dropdown + Matrix)
+            # U13: Math Modal (Empty on new + numeric font size + Matrix preset)
             page.click("#btnMathTool")
             page.wait_for_selector("#mathModal.open", state="visible", timeout=4000)
             if page.locator("#mathModal select").count() > 0:
                 errs.append("U3/U13 Math modal still contains native <select>")
+            if (page.locator("#mathInput").input_value() or "").strip() != "":
+                errs.append("Item 9: New math formula modal should start with an empty input")
             page.click('.math-tab[data-mgrp="matrix"]')
             page.click('#mathPresetBar [data-preset*="pmatrix"]')
             page.wait_for_function("() => !document.getElementById('btnMathConfirm').disabled && Boolean(document.querySelector('#mathPreviewBox svg use'))", timeout=8000)
@@ -541,10 +550,10 @@ def run_playwright_probes(
             page.wait_for_timeout(240)
             if page.locator("#aiChatFeed .chat-msg").count() < 2:
                 errs.append("AI Chat did not render user + assistant bubbles")
-            # Open unified composer Model & Effort popover (1-click flat model list!), verify persistence & Settings sync
+            # Open unified tier-free composer Model & Effort popover, verify persistence & Settings sync
             page.click("#aiModelPopoverBtn")
             page.wait_for_selector("#aiModelPopover.open", state="visible", timeout=3000)
-            page.click('#aiModelDropHost [data-pick-model="claude-opus-5-5-high"]')
+            page.click('#aiModelDropHost [data-pick-model="claude-opus-5-5"]')
             page.wait_for_timeout(160)
             page.click('#aiEffortSeg [data-ai-effort="high"]')
             page.wait_for_timeout(180)
@@ -572,7 +581,7 @@ def run_playwright_probes(
             page.wait_for_selector("#aiDrawer.open", state="visible", timeout=4000)
             if page.locator("#aiChatFeed .chat-msg").count() < 2:
                 errs.append("AI chat history did not persist across page reload")
-            if "Claude Opus 5.5" not in (page.locator("#aiModelBtnLabel").inner_text() or "") or page.locator("#setAiModelDropBtn").get_attribute("data-value") != "claude-opus-5-5-high":
+            if "Claude Opus 5.5" not in (page.locator("#aiModelBtnLabel").inner_text() or "") or page.locator("#setAiModelDropBtn").get_attribute("data-value") != "claude-opus-5-5":
                 errs.append("Antigravity model preference did not persist or sync with Settings after reload")
             page.keyboard.press("Escape")
             page.wait_for_timeout(140)

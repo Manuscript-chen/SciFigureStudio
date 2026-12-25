@@ -68,24 +68,71 @@ def apply_figure_registry_filters(scenes_dir: pathlib.Path, figures: List[Dict[s
     return out
 
 
+def _trash_root(store: Any) -> pathlib.Path:
+    d = store.project_dir / "editable" / ".studio_trash"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def list_trash_figures_impl(store: Any) -> Dict[str, Any]:
+    root = store.project_dir / "editable" / ".studio_trash"
+    if not root.is_dir():
+        return {"ok": True, "count": 0, "items": []}
+    items: List[Dict[str, Any]] = []
+    for sub in sorted(root.iterdir(), key=lambda p: p.name, reverse=True):
+        if not sub.is_dir():
+            continue
+        meta = load_json_checked(sub / "trash_meta.json", None, LOGGER)
+        if not isinstance(meta, dict):
+            cmeta = load_json_checked(sub / "custom_figure_meta.json", None, LOGGER)
+            scenes = list(sub.glob("*_scene.json"))
+            fid = str((cmeta or {}).get("id") or (scenes[0].name[:-11] if scenes else sub.name))
+            meta = {
+                "trashId": sub.name,
+                "figId": fid,
+                "name": str((cmeta or {}).get("name") or fid),
+                "deletedAt": sub.name[:15].replace("_", " "),
+                "isCustom": isinstance(cmeta, dict),
+                "width": int((cmeta or {}).get("width") or 900),
+                "height": int((cmeta or {}).get("height") or 540),
+                "sceneFile": scenes[0].name if scenes else "",
+            }
+        else:
+            meta = {**meta, "trashId": sub.name}
+        items.append(meta)
+    return {"ok": True, "count": len(items), "items": items}
+
+
 def delete_figure_impl(store: Any, fig_id: str) -> Dict[str, Any]:
     fid = str(fig_id or "").strip()
     if not fid:
         return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Missing figId."}
     with store._lock:
         figs = store.payload.get("figures") or []
-        target = next((f for f in figs if f.get("id") == fid), None)
-        if not target:
+        del_idx = next((i for i, f in enumerate(figs) if f.get("id") == fid), -1)
+        if del_idx < 0:
             return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Figure not found: {fid}"}
+        target = figs[del_idx]
 
         # Non-destructive archive backup under editable/.studio_trash/
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        uid = uuid.uuid4().hex[:4]
         safe_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", fid)
-        trash_dir = store.project_dir / "editable" / ".studio_trash" / f"{ts}_{safe_id}"
+        trash_id = f"{ts}_{uid}_{safe_id}"
+        trash_dir = _trash_root(store) / trash_id
         trash_dir.mkdir(parents=True, exist_ok=True)
+
+        # Ensure latest in-memory scene is flushed into trash backup
+        cur_sc = store.scenes.get(fid)
         scene_file = store._scene_path(fid)
+        scene_fname = ""
+        if cur_sc is not None:
+            scene_fname = scene_file.name
+            atomic_write_json(trash_dir / scene_fname, cur_sc)
         if scene_file.is_file():
-            shutil.copy2(scene_file, trash_dir / scene_file.name)
+            if not scene_fname:
+                scene_fname = scene_file.name
+                shutil.copy2(scene_file, trash_dir / scene_fname)
             try:
                 scene_file.unlink()
             except OSError as exc:
@@ -98,27 +145,208 @@ def delete_figure_impl(store: Any, fig_id: str) -> Dict[str, Any]:
             kept = [c for c in custom_figs if not (isinstance(c, dict) and c.get("id") == fid)]
             atomic_write_json(store.scenes_dir / "_custom_figures.json", kept)
         else:
-            # Original project SVG stays untouched on disk; simply hide from active studio list
+            # Original project SVG stays untouched on disk; hide from active studio list
             hidden = load_hidden_figures(store.scenes_dir)
             hidden.add(fid)
             save_hidden_figures(store.scenes_dir, hidden)
 
-        store.payload["figures"] = [f for f in figs if f.get("id") != fid]
+        atomic_write_json(trash_dir / "trash_meta.json", {
+            "trashId": trash_id,
+            "figId": fid,
+            "name": str(target.get("name") or fid),
+            "deletedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "isCustom": is_custom,
+            "width": int(target.get("width") or 900),
+            "height": int(target.get("height") or 540),
+            "sceneFile": scene_fname,
+            "deletedIndex": del_idx,
+        })
+
+        remaining = [f for f in figs if f.get("id") != fid]
+        store.payload["figures"] = remaining
         store.scenes.pop(fid, None)
 
-        if not store.payload["figures"]:
+        if not remaining:
             fresh = store.create_blank_figure(name="新建科研画布", width=900, height=540)
             next_fid = fresh["id"]
         else:
-            next_fid = store.payload["figures"][0]["id"]
+            adj_idx = min(del_idx, len(remaining) - 1)
+            next_fid = remaining[adj_idx]["id"]
 
+        trash_count = len(list_trash_figures_impl(store).get("items") or [])
         return {
             "ok": True,
             "deletedId": fid,
+            "deletedName": str(target.get("name") or fid),
+            "trashId": trash_id,
+            "trashCount": trash_count,
             "archivedTo": str(trash_dir),
             "figures": store.payload["figures"],
             "activeFigId": next_fid,
             "scene": store.get_scene(next_fid),
+        }
+
+
+def duplicate_figure_impl(store: Any, fig_id: str) -> Dict[str, Any]:
+    fid = str(fig_id or "").strip()
+    if not fid:
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Missing figId."}
+    with store._lock:
+        figs = store.payload.get("figures") or []
+        src_idx = next((i for i, f in enumerate(figs) if f.get("id") == fid), -1)
+        if src_idx < 0:
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Figure not found: {fid}"}
+        src_fig = figs[src_idx]
+        src_sc = store.get_scene(fid)
+        base_name = str(src_fig.get("name") or "图稿").strip()[:38]
+        copy_name = f"{base_name} 副本"[:48]
+        uid = uuid.uuid4().hex[:6]
+
+        # Copy original SVG file when figure comes from an editable SVG with blocks
+        src_svg_path = pathlib.Path(str(src_fig.get("svgPath") or "")) if src_fig.get("svgPath") else None
+        new_fig: Optional[Dict[str, Any]] = None
+        if src_svg_path and src_svg_path.is_file():
+            exporters_dir = pathlib.Path(__file__).resolve().parent / "exporters"
+            if str(exporters_dir) not in sys.path:
+                sys.path.insert(0, str(exporters_dir))
+            import build_figure_studio as bfs
+            editable_dir = store.project_dir / "editable"
+            editable_dir.mkdir(parents=True, exist_ok=True)
+            dst_svg = editable_dir / f"{_safe_stem(src_svg_path.stem, 'fig')}_copy_{uid}.svg"
+            shutil.copy2(src_svg_path, dst_svg)
+            parsed = bfs.parse_figure_svg(dst_svg, len(figs) + 1)
+            if parsed:
+                parsed["name"] = copy_name
+                for key in ("defs", "passiveUnder", "passiveOver"):
+                    if parsed.get(key):
+                        parsed[key] = sanitize_loaded_svg_fragment(str(parsed[key]))
+                for blk in parsed.get("blocks") or []:
+                    if isinstance(blk, dict) and blk.get("svg"):
+                        blk["svg"] = sanitize_loaded_svg_fragment(str(blk["svg"]))
+                parsed["sourceSha256"] = hashlib.sha256(dst_svg.read_bytes()).hexdigest()[:16]
+                new_fig = parsed
+
+        if new_fig is None:
+            cw = int(src_fig.get("width") or 900)
+            ch = int(src_fig.get("height") or 540)
+            new_fig = append_custom_figure(store.scenes_dir, name=copy_name, width=cw, height=ch)
+
+        import copy as _copy
+        cloned_sc = _copy.deepcopy(src_sc)
+        cloned_sc["figId"] = new_fig["id"]
+        cloned_sc["version"] = 1
+        cloned_sc["checkpoints"] = []
+        cloned_sc["aiHistory"] = []
+
+        # Map original block IDs when SVG file was duplicated under a new figure index
+        if src_fig.get("blocks") and new_fig.get("blocks") and len(src_fig["blocks"]) == len(new_fig["blocks"]):
+            old_blocks = cloned_sc.get("blocks") or {}
+            remapped: Dict[str, Any] = {}
+            for ob, nb in zip(src_fig["blocks"], new_fig["blocks"]):
+                if ob.get("id") in old_blocks:
+                    remapped[nb["id"]] = old_blocks[ob["id"]]
+            cloned_sc["blocks"] = remapped
+
+        store.payload["figures"].insert(src_idx + 1, new_fig)
+        store.scenes[new_fig["id"]] = cloned_sc
+        saved = store.save_scene(new_fig["id"], cloned_sc, bump_version=False)
+        return {
+            "ok": True,
+            "figure": new_fig,
+            "figures": store.payload["figures"],
+            "activeFigId": new_fig["id"],
+            "scene": saved,
+        }
+
+
+def restore_figure_impl(store: Any, trash_id: str) -> Dict[str, Any]:
+    tid = pathlib.Path(str(trash_id or "").strip()).name
+    if not tid or tid in (".", ".."):
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Missing trashId."}
+    with store._lock:
+        tdir = (store.project_dir / "editable" / ".studio_trash" / tid).resolve()
+        troot = (store.project_dir / "editable" / ".studio_trash").resolve()
+        if tdir.parent != troot or not tdir.is_dir():
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": "回收站中未找到该图稿。"}
+
+        meta = load_json_checked(tdir / "trash_meta.json", {}, LOGGER) or {}
+        cmeta = load_json_checked(tdir / "custom_figure_meta.json", None, LOGGER)
+        fid = str(meta.get("figId") or (cmeta or {}).get("id") or "").strip()
+        is_custom = bool(meta.get("isCustom")) or isinstance(cmeta, dict)
+        scene_fname = str(meta.get("sceneFile") or "")
+        scene_src = (tdir / scene_fname) if scene_fname and (tdir / scene_fname).is_file() else next(iter(tdir.glob("*_scene.json")), None)
+        archived_sc = load_json_checked(scene_src, None, LOGGER) if scene_src else None
+
+        existing_ids = {f.get("id") for f in (store.payload.get("figures") or [])}
+        restored_fig: Optional[Dict[str, Any]] = None
+
+        if is_custom and isinstance(cmeta, dict):
+            if not fid or fid in existing_ids:
+                fid = f"fig_blank_{uuid.uuid4().hex[:6]}"
+                cmeta = {**cmeta, "id": fid}
+            custom_figs = load_custom_figures(store.scenes_dir)
+            if not any(isinstance(c, dict) and c.get("id") == fid for c in custom_figs):
+                custom_figs.append(cmeta)
+                atomic_write_json(store.scenes_dir / "_custom_figures.json", custom_figs)
+            restored_fig = cmeta
+        else:
+            hidden = load_hidden_figures(store.scenes_dir)
+            if fid in hidden:
+                hidden.discard(fid)
+                save_hidden_figures(store.scenes_dir, hidden)
+            # Re-parse project figures to recover the original SVG figure cleanly
+            exporters_dir = pathlib.Path(__file__).resolve().parent / "exporters"
+            if str(exporters_dir) not in sys.path:
+                sys.path.insert(0, str(exporters_dir))
+            import build_figure_studio as bfs
+            fresh_payload = bfs.build_payload(store.project_dir)
+            cand = next((f for f in (fresh_payload.get("figures") or []) if f.get("id") == fid), None)
+            if cand:
+                for key in ("defs", "passiveUnder", "passiveOver"):
+                    if cand.get(key):
+                        cand[key] = sanitize_loaded_svg_fragment(str(cand[key]))
+                for blk in cand.get("blocks") or []:
+                    if isinstance(blk, dict) and blk.get("svg"):
+                        blk["svg"] = sanitize_loaded_svg_fragment(str(blk["svg"]))
+                names = load_name_overrides(store.scenes_dir)
+                if fid in names and names[fid].strip():
+                    cand["name"] = names[fid].strip()[:48]
+                restored_fig = cand
+            elif isinstance(archived_sc, dict):
+                restored_fig = append_custom_figure(
+                    store.scenes_dir,
+                    name=str(meta.get("name") or fid or "恢复图稿"),
+                    width=int(meta.get("width") or 900),
+                    height=int(meta.get("height") or 540),
+                )
+                fid = restored_fig["id"]
+
+        if not restored_fig:
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": "原图稿文件已不存在，无法恢复。"}
+
+        ins_idx = int(meta.get("deletedIndex") or len(store.payload.get("figures") or []))
+        figs = store.payload.setdefault("figures", [])
+        if restored_fig["id"] not in existing_ids:
+            figs.insert(max(0, min(ins_idx, len(figs))), restored_fig)
+
+        if isinstance(archived_sc, dict):
+            archived_sc["figId"] = restored_fig["id"]
+            store.scenes[restored_fig["id"]] = archived_sc
+            saved_sc = store.save_scene(restored_fig["id"], archived_sc, bump_version=False)
+        else:
+            store.scenes[restored_fig["id"]] = store._load_scene(restored_fig["id"])
+            saved_sc = store.get_scene(restored_fig["id"])
+
+        shutil.rmtree(tdir, ignore_errors=True)
+        trash_count = len(list_trash_figures_impl(store).get("items") or [])
+        return {
+            "ok": True,
+            "figId": restored_fig["id"],
+            "figure": restored_fig,
+            "figures": store.payload["figures"],
+            "activeFigId": restored_fig["id"],
+            "scene": saved_sc,
+            "trashCount": trash_count,
         }
 
 

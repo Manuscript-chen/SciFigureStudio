@@ -1,36 +1,26 @@
-/* Publication-Grade WYSIWYG Scientific Templates + Persistent User Custom Templates Studio */
+/* Publication-Grade WYSIWYG Scientific Templates Studio (Two-Tier Taxonomy: Usage x Composition + Benchmark Filter Chip) */
 
 import { APP, apiGet, apiPost, commitChange, escAttr, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
+import { classifyTemplate, LAYOUT_CATS, USAGE_CATS } from "/js/template-taxonomy.js";
 import { buildTemplateSvgString, hydrateTemplateThumbs, invalidateTemplateThumb } from "/js/template-thumbs.js";
-
-const TPL_CATS = [
-  { id: "all", name: "全部视觉模板" },
-  { id: "benchmark", name: "顶刊/数模标杆模板" },
-  { id: "custom", name: "个人自存模板" },
-  { id: "isometric", name: "空间立体与层叠" },
-  { id: "flowchart", name: "算法与求解流程" },
-  { id: "architecture", name: "AI模型与系统架构" },
-  { id: "mcm_cumcm", name: "数模机理与评价" },
-  { id: "roadmap", name: "基金大创技术路线" },
-  { id: "radial", name: "环形与辐射机理" },
-  { id: "pathway", name: "实验装置与通路" },
-  { id: "lens", name: "放大对比与定位" },
-  { id: "diagram", name: "集合层次与因果" },
-];
 
 let _builtinTemplates = [];
 let _customTemplates = [];
 let _loadedBuiltins = false;
-let _curCat = "all";
+let _curUsage = "all";
+let _curLayout = "all";
+let _benchmarkOnly = false;
 let _applyMode = "new_canvas"; // "new_canvas" | "current"
 let _onAiGenTpl = () => {};
+let _onCreateBlankFig = async () => null;
+
 const SEARCH_SYNONYMS = {
   flow: ["流程", "流", "步骤", "pipeline"], flowchart: ["流程"], pipeline: ["流程", "管线"], workflow: ["流程"],
   network: ["网络", "神经"], neural: ["神经", "网络"], arch: ["架构"], architecture: ["架构", "框架"], framework: ["框架"],
   roadmap: ["路线", "技术路线"], route: ["路线"], loop: ["循环", "闭环"], cycle: ["循环"], radial: ["环形", "辐射"],
-  layer: ["层", "分层"], stack: ["层叠", "堆叠"], model: ["模型", "建模"], compare: ["对比"], lens: ["放大"],
-  nsfc: ["国自然", "基金"], mcm: ["美赛"], cumcm: ["国赛", "数模"], nature: ["Nature", "顶刊"], grid: ["电网", "微电网"],
-  microgrid: ["微电网"], uav: ["无人机", "低空"], twin: ["孪生"], medical: ["医学", "医疗"], venn: ["韦恩", "集合"],
+  layer: ["层", "分层"], stack: ["层叠", "堆叠"], model: ["模型", "建模"], compare: ["对比", "消融"], lens: ["放大"],
+  nsfc: ["国自然", "基金", "大创"], mcm: ["美赛"], cumcm: ["国赛", "数模"], nature: ["Nature", "Science", "顶刊"],
+  abstract: ["图形摘要", "摘要"], stat: ["统计", "图表", "实验"], map: ["地图", "地形", "热图"],
 };
 
 function _searchTokens(q) {
@@ -45,7 +35,6 @@ function _searchTokens(q) {
   });
   return [...toks];
 }
-let _onCreateBlankFig = async () => null;
 
 export function registerTemplateStudioCallbacks(cbs) {
   if (cbs.onAiGenTpl) _onAiGenTpl = cbs.onAiGenTpl;
@@ -63,6 +52,12 @@ export function closeTemplateModal() {
   m.setAttribute("aria-hidden", "true");
 }
 
+function _enrichTemplate(t, extra = {}) {
+  const base = { ...t, ...extra };
+  const cls = classifyTemplate(base);
+  return { ...base, usage: cls.usage, layoutCat: cls.layoutCat };
+}
+
 async function ensureBuiltinTemplates() {
   if (_loadedBuiltins && _builtinTemplates.length) return;
   try {
@@ -73,8 +68,8 @@ async function ensureBuiltinTemplates() {
     const benchList = rBench.ok ? await rBench.json() : [];
     const pubList = rPub.ok ? await rPub.json() : [];
     const merged = [
-      ...(Array.isArray(benchList) ? benchList.map((t) => ({ ...t, benchmark: true })) : []),
-      ...(Array.isArray(pubList) ? pubList : []),
+      ...(Array.isArray(benchList) ? benchList.map((t) => _enrichTemplate(t, { benchmark: true })) : []),
+      ...(Array.isArray(pubList) ? pubList.map((t) => _enrichTemplate(t, { benchmark: Boolean(t.benchmark) })) : []),
     ];
     if (merged.length) {
       _builtinTemplates = merged;
@@ -95,7 +90,13 @@ async function _hydrateCustomTemplate(tpl) {
 }
 
 export async function openTemplateStudio(initialCat = "all", opts = {}) {
-  _curCat = initialCat || "all";
+  _curUsage = "all";
+  _curLayout = "all";
+  _benchmarkOnly = false;
+  if (USAGE_CATS.some((u) => u.id === initialCat)) _curUsage = initialCat;
+  else if (LAYOUT_CATS.some((l) => l.id === initialCat)) _curLayout = initialCat;
+  else if (initialCat === "benchmark") _benchmarkOnly = true;
+
   const m = document.getElementById("templateModal");
   if (!m) return;
   const search = document.getElementById("tplSearchInp");
@@ -110,83 +111,121 @@ export async function openTemplateStudio(initialCat = "all", opts = {}) {
   try {
     const res = await apiGet("/api/templates?summary=1");
     if (res.ok && Array.isArray(res.templates)) {
-      _customTemplates = res.templates;
+      _customTemplates = res.templates.map((t) => _enrichTemplate(t, { isCustom: true }));
       renderTemplateStudio();
     }
   } catch (err) { void err; }
 }
 
 function renderTemplateStudio() {
-  const tabsHost = document.getElementById("tplCatTabs");
+  const usageHost = document.getElementById("tplCatTabs");
+  const layoutHost = document.getElementById("tplLayoutTabs");
   const gridHost = document.getElementById("tplGridHost");
   const modeHost = document.getElementById("tplApplyModeSeg");
-  if (!tabsHost || !gridHost) return;
+  if (!usageHost || !gridHost) return;
 
   if (modeHost) {
     modeHost.innerHTML = `
-      <button type="button" class="ic-mode-btn ${_applyMode === "new_canvas" ? "active" : ""}" data-tmode="new_canvas">新建空白画布套用</button>
+      <button type="button" class="ic-mode-btn ${_applyMode === "new_canvas" ? "active" : ""}" data-tmode="new_canvas">新建画布套用</button>
       <button type="button" class="ic-mode-btn ${_applyMode === "current" ? "active" : ""}" data-tmode="current">叠加到当前图</button>`;
     modeHost.querySelectorAll("[data-tmode]").forEach((b) => {
       b.onclick = () => { _applyMode = b.dataset.tmode; renderTemplateStudio(); };
     });
   }
 
+  const allPool = [..._customTemplates, ..._builtinTemplates];
   const titleEl = document.getElementById("tplModalTitle");
   if (titleEl) {
-    titleEl.textContent = `顶刊与数模构图及标杆复现模板库（${_builtinTemplates.length + _customTemplates.length} 套可拆改）`;
+    titleEl.textContent = `科研构图与流程模板库（${allPool.length} 套可编辑）`;
   }
-
-  tabsHost.innerHTML = TPL_CATS.map((c) => {
-    const cnt = c.id === "custom"
-      ? _customTemplates.length
-      : (c.id === "all"
-        ? _builtinTemplates.length + _customTemplates.length
-        : (c.id === "benchmark"
-          ? _builtinTemplates.filter((t) => t.benchmark).length
-          : _builtinTemplates.filter((t) => t.cat === c.id).length));
-    return `<button type="button" class="ic-tab ${_curCat === c.id ? "active" : ""}" data-tcat="${c.id}">${c.name} (${cnt})</button>`;
-  }).join("");
-  tabsHost.querySelectorAll("[data-tcat]").forEach((b) => {
-    b.onclick = () => { _curCat = b.dataset.tcat; renderTemplateStudio(); };
-  });
 
   const q = (document.getElementById("tplSearchInp")?.value || "").trim().toLowerCase();
   const toks = _searchTokens(q);
-  const hit = (t) => {
+  const hitSearch = (t) => {
     if (!toks.length) return true;
-    const hay = `${t.name || ""} ${t.desc || ""} ${t.venue || ""} ${t.cat || ""} ${(t.tags || []).join(" ")}`.toLowerCase();
+    const hay = `${t.name || ""} ${t.desc || ""} ${t.venue || ""} ${t.usage || ""} ${t.layoutCat || ""} ${(t.tags || []).join(" ")}`.toLowerCase();
     return toks.some((k) => hay.includes(k));
   };
-  const builtIns = _curCat === "custom" ? [] : _builtinTemplates.filter((t) => {
-    if (_curCat === "benchmark" && !t.benchmark) return false;
-    if (_curCat !== "all" && _curCat !== "benchmark" && t.cat !== _curCat) return false;
-    return hit(t);
+
+  const baseAfterSearchAndBench = allPool.filter((t) => (!_benchmarkOnly || t.benchmark) && hitSearch(t));
+
+  // Level 1: Usage tabs (hide empty categories except "all")
+  const usageHtml = USAGE_CATS.map((u) => {
+    const cnt = u.id === "all"
+      ? baseAfterSearchAndBench.length
+      : baseAfterSearchAndBench.filter((t) => (u.id === "custom" ? t.isCustom : (!t.isCustom && t.usage === u.id))).length;
+    if (u.id !== "all" && cnt === 0 && _curUsage !== u.id) return "";
+    return `<button type="button" class="ic-tab ${_curUsage === u.id ? "active" : ""}" data-tusage="${u.id}" data-tcat="${u.id}">${u.name} (${cnt})</button>`;
+  }).filter(Boolean).join("");
+
+  const benchCount = allPool.filter((t) => t.benchmark && hitSearch(t)).length;
+  const benchChip = benchCount > 0
+    ? `<button type="button" class="ic-tab tpl-bench-chip ${_benchmarkOnly ? "active" : ""}" id="btnTplBenchOnly">仅看标杆复现 (${benchCount})</button>`
+    : "";
+  usageHost.innerHTML = `<span class="tpl-tier-lbl">用途</span>${usageHtml}${benchChip}`;
+
+  usageHost.querySelectorAll("[data-tusage]").forEach((b) => {
+    b.onclick = () => {
+      _curUsage = b.dataset.tusage;
+      if (_curUsage === "custom") _curLayout = "all";
+      renderTemplateStudio();
+    };
   });
-  const customs = (_curCat === "all" || _curCat === "custom") ? _customTemplates.filter(hit) : [];
+  document.getElementById("btnTplBenchOnly")?.addEventListener("click", () => {
+    _benchmarkOnly = !_benchmarkOnly;
+    if (_benchmarkOnly && _curUsage === "custom") _curUsage = "all";
+    renderTemplateStudio();
+  });
 
-  const cardsHtml = [
-    ...customs.map((t) => `
-      <div class="tpl-card">
-        <button type="button" class="tpl-card-main" data-apply-utpl="${escAttr(t.id)}">
-          <div class="tpl-thumb"><img class="tpl-thumb-img" data-tpl-thumb="${escAttr(t.id)}" alt="${escAttr(t.name)}"/></div>
-          <div class="tpl-card-head"><strong>${escAttr(t.name)}</strong><span class="tpl-venue-tag">${escAttr(t.venue || "复现模板")}</span></div>
-          <span class="tpl-desc">${escAttr(t.desc || `${t.itemCount ?? (t.items || []).length} 个可拆改矢量组件`)}</span>
-        </button>
-        <button type="button" class="tpl-del-btn" data-del-utpl="${escAttr(t.id)}" aria-label="删除模板">删除</button>
-      </div>`),
-    ...builtIns.map((t) => `
-      <div class="tpl-card">
-        <button type="button" class="tpl-card-main" data-apply-btpl="${escAttr(t.id)}">
-          <div class="tpl-thumb"><img class="tpl-thumb-img" data-tpl-thumb="${escAttr(t.id)}" alt="${escAttr(t.name)}"/></div>
-          <div class="tpl-card-head"><strong>${escAttr(t.name)}</strong><span class="tpl-venue-tag">${escAttr(t.venue || "顶刊")}</span></div>
-          <span class="tpl-desc">${escAttr(t.desc)}</span>
-        </button>
-      </div>`),
-  ].join("");
+  // Level 2: Composition / Layout tabs scoped by active Usage (hide empty categories!)
+  const afterUsage = baseAfterSearchAndBench.filter((t) => {
+    if (_curUsage === "all") return true;
+    if (_curUsage === "custom") return Boolean(t.isCustom);
+    return !t.isCustom && t.usage === _curUsage;
+  });
 
-  const emptyMsg = _curCat === "custom" && !q
-    ? "暂无自定义模板，点上方“保存当前图为模板”即可复用你的版式"
-    : (!_loadedBuiltins && !q ? "正在加载模板库..." : `没有找到与“${escAttr(q)}”相关的模板，可以换个词试试，比如 流程、架构、路线、循环、国自然、美赛`);
+  if (layoutHost) {
+    if (_curUsage === "custom") {
+      layoutHost.innerHTML = "";
+      layoutHost.classList.add("is-hidden");
+    } else {
+      layoutHost.classList.remove("is-hidden");
+      const layoutHtml = LAYOUT_CATS.map((l) => {
+        const cnt = l.id === "all" ? afterUsage.length : afterUsage.filter((t) => t.layoutCat === l.id).length;
+        if (l.id !== "all" && cnt === 0 && _curLayout !== l.id) return "";
+        return `<button type="button" class="ic-tab ${_curLayout === l.id ? "active" : ""}" data-tlayout="${l.id}">${l.name} (${cnt})</button>`;
+      }).filter(Boolean).join("");
+      layoutHost.innerHTML = `<span class="tpl-tier-lbl">构图</span>${layoutHtml}`;
+      layoutHost.querySelectorAll("[data-tlayout]").forEach((b) => {
+        b.onclick = () => { _curLayout = b.dataset.tlayout; renderTemplateStudio(); };
+      });
+    }
+  }
+
+  const finalList = afterUsage.filter((t) => _curLayout === "all" || t.layoutCat === _curLayout);
+  const layoutNameOf = (id) => LAYOUT_CATS.find((l) => l.id === id)?.name || "";
+
+  const cardsHtml = finalList.map((t) => {
+    const attrKey = t.isCustom ? `data-apply-utpl="${escAttr(t.id)}"` : `data-apply-btpl="${escAttr(t.id)}"`;
+    const benchTag = t.benchmark ? `<span class="tpl-bench-tag">标杆复现</span>` : "";
+    const lTag = layoutNameOf(t.layoutCat);
+    const vTag = t.isCustom ? "个人自存" : (lTag || t.venue || "通用");
+    return `<div class="tpl-card">
+      <button type="button" class="tpl-card-main" ${attrKey}>
+        <div class="tpl-thumb"><img class="tpl-thumb-img" data-tpl-thumb="${escAttr(t.id)}" alt="${escAttr(t.name)}"/></div>
+        <div class="tpl-card-head">
+          <strong>${escAttr(t.name)}</strong>
+          <span class="tpl-tags-row">${benchTag}<span class="tpl-venue-tag">${escAttr(vTag)}</span></span>
+        </div>
+        <span class="tpl-desc">${escAttr(t.desc || `${t.itemCount ?? (t.items || []).length} 个可编辑矢量组件`)}</span>
+      </button>
+      ${t.isCustom ? `<button type="button" class="tpl-del-btn" data-del-utpl="${escAttr(t.id)}" aria-label="删除模板">删除</button>` : ""}
+    </div>`;
+  }).join("");
+
+  const emptyMsg = _curUsage === "custom" && !q
+    ? "暂无个人自存模板，点上方“保存当前图为模板”即可复用你的版式"
+    : (!_loadedBuiltins && !q ? "正在加载模板库..." : "当前筛选条件下暂无模板，可切换用途/构图或清空搜索词");
   gridHost.innerHTML = cardsHtml || `<div class="wps-empty-hint" style="grid-column:1/-1;padding:28px;">${emptyMsg}</div>`;
   hydrateTemplateThumbs(gridHost, (tid) => _builtinTemplates.find((x) => x.id === tid) || _customTemplates.find((x) => x.id === tid), _hydrateCustomTemplate);
 
@@ -212,7 +251,11 @@ function renderTemplateStudio() {
     b.onclick = async (e) => {
       e.stopPropagation();
       const res = await apiPost("/api/templates/delete", { id: b.dataset.delUtpl });
-      if (res.ok) { _customTemplates = res.templates || []; renderTemplateStudio(); showToast("已删除自定义模板"); }
+      if (res.ok) {
+        _customTemplates = (res.templates || []).map((t) => _enrichTemplate(t, { isCustom: true }));
+        renderTemplateStudio();
+        showToast("已删除自定义模板");
+      }
     };
   });
 }
@@ -254,7 +297,7 @@ async function applyTemplateItems(rawItems, title, tplW = 900, tplH = 540) {
   closeTemplateModal();
   commitChange();
   requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("sfs:fit-viewport")));
-  showToast(`已套用“${title}”，共 ${newIds.length} 个可单独修改的元素，双击文字可直接改`);
+  showToast(`已套用“${title}”，共 ${newIds.length} 个可编辑元素`);
 }
 
 export function initTemplateStudio() {
@@ -271,7 +314,7 @@ export function initTemplateStudio() {
 
   document.getElementById("btnAiMakeTpl")?.addEventListener("click", () => {
     closeTemplateModal();
-    _onAiGenTpl("请参照 Nature 与 IEEE 顶刊克制风格，帮我构建一套结构清晰、无重叠、使用深海蓝、松青与暖陶配色的可拆改科研架构模板。");
+    _onAiGenTpl("请帮我按学术期刊风格构建一套结构清晰、无重叠、可拆改的科研模板。");
   });
 
   document.getElementById("btnConfirmSaveTpl")?.addEventListener("click", async () => {
@@ -298,9 +341,10 @@ export function initTemplateStudio() {
     const res = await apiPost("/api/templates", { name, category: "custom", width: fig.width || 900, height: fig.height || 540, items, thumbSvg: bakedThumb });
     if (res.ok) {
       if (res.template?.id) invalidateTemplateThumb(res.template.id);
-      _customTemplates = res.templates || [];
+      _customTemplates = (res.templates || []).map((t) => _enrichTemplate(t, { isCustom: true }));
       document.getElementById("tplSaveBar")?.classList.add("is-hidden");
-      _curCat = "custom";
+      _curUsage = "custom";
+      _curLayout = "all";
       renderTemplateStudio();
       showToast(`已保存自定义模板“${name}”`);
     } else {
@@ -313,7 +357,7 @@ export function initTemplateStudio() {
     if (tid) invalidateTemplateThumb(tid);
     const res = await apiGet("/api/templates?summary=1");
     if (res.ok && Array.isArray(res.templates)) {
-      _customTemplates = res.templates;
+      _customTemplates = res.templates.map((t) => _enrichTemplate(t, { isCustom: true }));
       if (isTemplateModalOpen()) renderTemplateStudio();
     }
   });

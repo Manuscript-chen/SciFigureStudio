@@ -38,6 +38,7 @@ from ai_runtime import (
     handle_prototypes_request, handle_render_request, handle_search_request, resolve_ref_image_file,
 )
 from browser_pool import shutdown_browser_pool
+from build_info import get_build_info
 from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
@@ -47,7 +48,8 @@ from scene_engine import SceneStore
 from server_helpers import EventHub, launch_desktop_window, open_local_folder, pick_project_directory, replace_stale_server, stream_sse_events
 from server_routes_extra import (
     handle_asset_preview_file, handle_bioicons_fetch, handle_bioicons_index, handle_bioicons_preview,
-    handle_figure_delete, handle_figure_import, handle_figure_rename, handle_project_assets_list,
+    handle_figure_delete, handle_figure_duplicate, handle_figure_import, handle_figure_rename,
+    handle_figure_restore, handle_figure_trash_list, handle_project_assets_list,
     handle_save_asset_to_project, handle_studio_asset_file,
 )
 from storage_guard import APP_VERSION, SAFE_ASSET_NAME_RE, SAFE_CSS_NAME_RE, SAFE_JS_NAME_RE, is_loopback_address, is_valid_host_header, is_valid_origin_header, validate_safe_path
@@ -95,15 +97,12 @@ class AppRuntime:
         return self.bootstrap_data()
 
     def health_data(self) -> Dict[str, Any]:
+        bi = get_build_info()
         return {
-            "ok": True,
-            "app": "SciFigureStudio",
-            "version": APP_VERSION,
-            "pid": os.getpid(),
-            "projectDir": str(self.store.project_dir),
-            "agyAvailable": bool(self.agy_bin),
-            "lanMode": self.lan_mode,
-            "aiRunning": self.ai_running,
+            "ok": True, "app": "SciFigureStudio", "version": APP_VERSION,
+            "buildCommit": bi["commit"], "buildTime": bi["buildTime"], "buildSource": bi["source"], "appDir": bi["appDir"],
+            "pid": os.getpid(), "projectDir": str(self.store.project_dir),
+            "agyAvailable": bool(self.agy_bin), "lanMode": self.lan_mode, "aiRunning": self.ai_running,
         }
 
     @staticmethod
@@ -134,23 +133,15 @@ class AppRuntime:
             if figs:
                 payload_out = {**self.store.payload, "figures": figs}
         return {
-            "ok": True,
-            "version": APP_VERSION,
-            "projectDir": str(self.store.project_dir),
-            "activeFigId": target_fid,
+            "ok": True, "version": APP_VERSION, "buildInfo": get_build_info(),
+            "projectDir": str(self.store.project_dir), "activeFigId": target_fid,
             "serverUrl": f"http://127.0.0.1:{self.port}",
-            "lanMode": self.lan_mode,
-            "lanUrl": self._lan_url() if self.lan_mode else "",
-            "isLoopback": is_loopback,
-            "mobilePaired": is_paired,
+            "lanMode": self.lan_mode, "lanUrl": self._lan_url() if self.lan_mode else "",
+            "isLoopback": is_loopback, "mobilePaired": is_paired,
             "aiAuthorized": is_loopback or (self.lan_mode and is_paired),
-            "pairedCount": self.pairing.paired_count(),
-            "agyAvailable": bool(self.agy_bin),
-            "aiRunning": self.ai_running,
-            "aiConfig": self.agy_cfg.snapshot(self.store.project_dir, target_fid),
-            "payload": payload_out,
-            "scenes": scenes_out,
-            "lazyScenes": len(scenes_out) < len(self.store.scenes),
+            "pairedCount": self.pairing.paired_count(), "agyAvailable": bool(self.agy_bin),
+            "aiRunning": self.ai_running, "aiConfig": self.agy_cfg.snapshot(self.store.project_dir, target_fid),
+            "payload": payload_out, "scenes": scenes_out, "lazyScenes": len(scenes_out) < len(self.store.scenes),
             "memories": self.store.get_relevant_memories(),
         }
 
@@ -482,6 +473,9 @@ def make_handler(rt: AppRuntime):
             if path == "/api/studio-asset":
                 sa_p, sa_ct = handle_studio_asset_file(rt, qs)
                 return self._serve_file(sa_p, sa_ct) if sa_p else self._send_json({"ok": False, "code": "ERR_NOT_FOUND", "error": "Studio asset not found."}, 404)
+            if path == "/api/figures/trash":
+                st_ft, res_ft = handle_figure_trash_list(rt)
+                return self._send_json(res_ft, st_ft)
             if path == "/api/inspect":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 if (qs.get("versionOnly") or [""])[0] == "1":
@@ -652,11 +646,15 @@ def make_handler(rt: AppRuntime):
             if path == "/api/figures/delete":
                 st_fd, res_fd = handle_figure_delete(rt, body)
                 return self._send_json(res_fd, st_fd)
-
+            if path == "/api/figures/duplicate":
+                st_fp, res_fp = handle_figure_duplicate(rt, body)
+                return self._send_json(res_fp, st_fp)
+            if path == "/api/figures/restore":
+                st_fs, res_fs = handle_figure_restore(rt, body)
+                return self._send_json(res_fs, st_fs)
             if path == "/api/figures/rename":
                 st_fr, res_fr = handle_figure_rename(rt, body)
                 return self._send_json(res_fr, st_fr)
-
             if path == "/api/figures/import":
                 st_fi, res_fi = handle_figure_import(rt, body)
                 return self._send_json(res_fi, st_fi)

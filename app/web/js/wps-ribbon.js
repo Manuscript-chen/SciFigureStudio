@@ -1,25 +1,28 @@
-/* Direction A Studio Chrome: Top Doc Tabs, Collapsible Slides (Import / Rename / Safe Delete) & Layers Rail, Theme & Settings */
+/* Direction A Studio Chrome: Top Doc Tabs, Collapsible Slides (True-Parity Thumbnails / Confirm Delete / Duplicate / Trash), Layers Rail, Theme & Settings */
 
 import { renderLayersTab } from "/js/inspector-layers.js";
-import { APP, apiPost, commitChange, escAttr, getCurFig, getScene, hexRgba, humanError, showToast } from "/js/state.js";
-import { serializeCleanSvg } from "/js/svg-render.js";
+import { APP, apiPost, commitChange, escAttr, flushSyncScene, getCurFig, getScene, humanError, showToast } from "/js/state.js";
+import { buildFigureThumbUrl, hydrateMissingFigureScenes, invalidateFigureThumb } from "/js/thumb-renderer.js";
+import {
+  getTrashCount, initTrashAndConfirmModals, openConfirmModal, openFigureActionMenu,
+  openTrashModal, refreshTrashCount, registerTrashCallbacks, restoreTrashById, setTrashCount,
+} from "/js/trash-modal.js";
 
-const _thumbCache = new Map();
 const THEME_KEY = "sfs_studio_theme_v4";
+const LEFT_PANE_KEY = "sfs_left_pane_open_v1";
 
-const PENCIL_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.2 2.4l2.4 2.4L5.2 13.2H2.8v-2.4z"/></svg>`;
-const TRASH_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.4h10.4M6 4.4V3.1a.9.9 0 0 1 .9-.9h2.2a.9.9 0 0 1 .9.9v1.3M4.4 4.4l.6 8.3a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.3"/></svg>`;
+const MORE_SVG = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.2" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.8" cy="8" r="1.3"/></svg>`;
 const IMPORT_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.5V2.8M5 5.6L8 2.6l3 3"/><path d="M2.8 10.5v2.1a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-2.1"/></svg>`;
 const PLUS_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>`;
+const TRASH_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.4h10.4M6 4.4V3.1a.9.9 0 0 1 .9-.9h2.2a.9.9 0 0 1 .9.9v1.3M4.4 4.4l.6 8.3a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.3"/></svg>`;
 
-let _pendingDelFig = "";
-let _pendingDelTimer = null;
 let _renamingFig = "";
 
 let _onSwitchFig = () => {};
 let _onFitViewport = () => {};
 let _onCreateBlankFig = () => {};
 let _onDeleteFig = () => {};
+let _onDuplicateFig = () => {};
 let _onRenameFig = () => {};
 let _onImportFiles = () => {};
 
@@ -28,69 +31,12 @@ export function registerWpsChromeCallbacks(cbs) {
   if (cbs.onFitViewport) _onFitViewport = cbs.onFitViewport;
   if (cbs.onCreateBlankFig) _onCreateBlankFig = cbs.onCreateBlankFig;
   if (cbs.onDeleteFig) _onDeleteFig = cbs.onDeleteFig;
+  if (cbs.onDuplicateFig) _onDuplicateFig = cbs.onDuplicateFig;
   if (cbs.onRenameFig) _onRenameFig = cbs.onRenameFig;
   if (cbs.onImportFiles) _onImportFiles = cbs.onImportFiles;
 }
 
-function _renderAddedItemThumb(it) {
-  if (it.hidden) return "";
-  if (it.addType === "raw_svg") {
-    if (it.rawViewBox) {
-      const p = String(it.rawViewBox).trim().split(/[\s,]+/).map(Number);
-      const vx = p[0] || 0, vy = p[1] || 0, vw = Math.max(p[2] || 100, 1), vh = Math.max(p[3] || 100, 1);
-      const sx = (it.w || vw) / vw, sy = (it.h || vh) / vh;
-      return `<g transform="translate(${it.x || 0},${it.y || 0}) scale(${sx.toFixed(4)},${sy.toFixed(4)}) translate(${-vx},${-vy})">${it.svgMarkup || ""}</g>`;
-    }
-    return it.svgMarkup || "";
-  }
-  if (it.addType === "shape") {
-    const x = Number(it.x) || 0, y = Number(it.y) || 0, w = Number(it.w ?? it.width ?? 60), h = Number(it.h ?? it.height ?? 36);
-    const f = it.fillMode === "none" ? "none" : hexRgba(it.fillHex || "#24496e", it.fillOpacity ?? 0.14);
-    const s = it.strokeMode === "none" ? "none" : (it.strokeHex || "#64748b");
-    const rot = Number(it.rotate || 0) ? ` transform="rotate(${it.rotate} ${(x + w / 2).toFixed(1)} ${(y + h / 2).toFixed(1)})"` : "";
-    return `<rect${rot} x="${x}" y="${y}" width="${w}" height="${h}" rx="${it.rx ?? 5}" fill="${f}" stroke="${s}" stroke-width="${it.strokeWidth ?? 1.2}"/>`;
-  }
-  if (it.addType === "connector") {
-    const col = it.colorHex || "#475569";
-    if (Array.isArray(it.waypoints) && it.waypoints.length >= 2) {
-      const d = it.waypoints.map((p, i) => `${i === 0 ? "M" : "L"}${p[0]},${p[1]}`).join(" ");
-      return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${it.strokeWidth || 1.5}"/>`;
-    }
-    return `<line x1="${it.x || 0}" y1="${it.y || 0}" x2="${it.x2 || 0}" y2="${it.y2 || 0}" stroke="${col}" stroke-width="${it.strokeWidth || 1.5}"/>`;
-  }
-  if (it.addType === "text") {
-    const x = Number(it.x) || 0, y = Number(it.y) || 0, w = Number(it.w ?? 80), h = Number(it.h ?? 22);
-    const box = (it.boxFill || it.boxStroke) ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${it.rx ?? 4}" fill="${it.boxFill || "none"}" stroke="${it.boxStroke || "none"}" stroke-width="${it.borderWidth ?? 1}"/>` : "";
-    const tx = escAttr(String(it.text || "").split("\n")[0].slice(0, 24));
-    return `${box}<text x="${x + 4}" y="${y + Math.min(h * 0.72, 16)}" font-size="${Math.max(9, Number(it.fontSize) || 12)}" fill="${it.colorHex || "#1c2026"}">${tx}</text>`;
-  }
-  if (it.addType === "image" && (it.dataUri || it.previewUrl)) {
-    const src = it.cutoutActive && it.cutoutUri ? it.cutoutUri : (it.dataUri || it.previewUrl);
-    return `<image href="${escAttr(src)}" x="${it.x || 0}" y="${it.y || 0}" width="${it.w || 160}" height="${it.h || 100}" preserveAspectRatio="xMidYMid meet"/>`;
-  }
-  if (it.addType === "chart" || it.addType === "formula") {
-    return `<rect x="${it.x || 0}" y="${it.y || 0}" width="${it.w || 120}" height="${it.h || 70}" rx="4" fill="#f4f6f9" stroke="#cbd2dc"/>`;
-  }
-  return "";
-}
-
-export function buildFigureThumbUrl(fig, isActive) {
-  let svgStr = "";
-  const sc = getScene(fig.id);
-  if (isActive && document.getElementById("mainSvg")?.querySelector("#atomsLayer")) {
-    svgStr = serializeCleanSvg();
-  } else {
-    const vb = fig.viewBox || `0 0 ${fig.width || 900} ${fig.height || 540}`;
-    const body = (fig.blocks || []).map((blk) => blk.svg || "").join("");
-    const added = (sc.addedItems || []).map(_renderAddedItemThumb).join("");
-    svgStr = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="${vb}"><defs>${fig.defs || ""}</defs><rect width="100%" height="100%" fill="#ffffff"/>${fig.passiveUnder || ""}${body}${fig.passiveOver || ""}${added}</svg>`;
-  }
-  const prev = _thumbCache.get(fig.id);
-  if (prev) setTimeout(() => URL.revokeObjectURL(prev), 3000);
-  const url = URL.createObjectURL(new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" }));
-  _thumbCache.set(fig.id, url);
-  return url;
-}
+export { buildFigureThumbUrl };
 
 export function applyStudioTheme(theme, persist = true) {
   const mode = theme === "dark" ? "dark" : "light";
@@ -109,6 +55,26 @@ export function applyStudioTheme(theme, persist = true) {
   });
 }
 
+function _startRenameFigure(fid) {
+  _renamingFig = fid;
+  if (!APP.leftPaneOpen) setLeftPaneVisible(true);
+  APP.leftNavMode = "slides";
+  renderLeftSlidePane();
+}
+
+export async function confirmAndDeleteFigure(figId) {
+  const fig = (APP.payload?.figures || []).find((f) => f.id === figId);
+  if (!fig) return;
+  const ok = await openConfirmModal({
+    title: "删除图稿",
+    message: `删除《${fig.name || figId}》？删除后可撤销，也可在回收站恢复。`,
+    confirmText: "删除",
+    cancelText: "取消",
+    danger: true,
+  });
+  if (ok) _onDeleteFig(figId);
+}
+
 export function renderWpsDocTabs() {
   const host = document.getElementById("wpsDocTabs");
   if (!host) return;
@@ -120,7 +86,23 @@ export function renderWpsDocTabs() {
     </button>`;
   }).join("");
   host.querySelectorAll("[data-doctab]").forEach((b) => {
-    b.onclick = () => { if (b.dataset.doctab !== APP.figId) _onSwitchFig(b.dataset.doctab); };
+    const fid = b.dataset.doctab;
+    b.onclick = () => { if (fid !== APP.figId) _onSwitchFig(fid); };
+    b.onauxclick = (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        confirmAndDeleteFigure(fid);
+      }
+    };
+    b.oncontextmenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openFigureActionMenu(e.clientX, e.clientY, fid, {
+        onRename: _startRenameFigure,
+        onDuplicate: (id) => _onDuplicateFig(id),
+        onDelete: (id) => confirmAndDeleteFigure(id),
+      });
+    };
   });
 }
 
@@ -137,14 +119,33 @@ export function triggerImportFigurePicker(mode = "figure") {
 }
 
 export async function runDeleteFigure(figId, { switchFigureById, renderSidebarAll }) {
+  if (APP.dirtySync && figId === APP.figId) await flushSyncScene(false);
   const res = await apiPost("/api/figures/delete", { figId });
-  if (!res.ok) { showToast(humanError(res, "移出图稿失败")); return; }
+  if (!res.ok) { showToast(humanError(res, "删除图稿失败")); return; }
   APP.payload.figures = res.figures || [];
   delete APP.scenes[figId];
+  invalidateFigureThumb(figId);
+  if (res.trashCount != null) setTrashCount(res.trashCount);
   if (res.activeFigId && res.scene) APP.scenes[res.activeFigId] = res.scene;
   if (res.activeFigId) await switchFigureById(res.activeFigId);
   else renderSidebarAll();
-  showToast("已移出图稿（原文件与场景备份已保留）");
+  const delName = res.deletedName || "图稿";
+  const trashId = res.trashId || "";
+  showToast(`已删除《${delName}》`, trashId ? {
+    actionLabel: "撤销",
+    ms: 6000,
+    onAction: () => restoreTrashById(trashId),
+  } : {});
+}
+
+export async function runDuplicateFigure(figId, { switchFigureById }) {
+  if (APP.dirtySync && figId === APP.figId) await flushSyncScene(false);
+  const res = await apiPost("/api/figures/duplicate", { figId });
+  if (!res.ok || !res.figure) { showToast(humanError(res, "复制图稿失败")); return; }
+  APP.payload.figures = res.figures || [...(APP.payload.figures || []), res.figure];
+  if (res.scene) APP.scenes[res.figure.id] = res.scene;
+  await switchFigureById(res.figure.id);
+  showToast(`已复制图稿《${res.figure.name}》`);
 }
 
 export async function runRenameFigure(figId, name, { renderSidebarAll }) {
@@ -231,6 +232,10 @@ export function renderLeftSlidePane() {
     return;
   }
 
+  hydrateMissingFigureScenes(() => {
+    if ((APP.leftNavMode || "slides") === "slides") renderLeftSlidePane();
+  });
+
   const figs = APP.payload?.figures || [];
   const actionsBar = `<div class="left-actions-bar">
     <button type="button" class="btn-sm btn-xs" id="btnNewBlankFig">${PLUS_SVG}<span>新建画布</span></button>
@@ -241,63 +246,78 @@ export function renderLeftSlidePane() {
     const act = f.id === fig.id;
     const w = Math.round(f.width || 900);
     const h = Math.round(f.height || 540);
-    const count = (f.blocks || []).length;
     const sc = getScene(f.id);
+    const visibleBlocks = (f.blocks || []).filter((b) => !(sc.blocks?.[b.id]?.hidden)).length;
     const addedCnt = (sc.addedItems || []).filter((x) => !x.hidden).length;
+    const totalCnt = visibleBlocks + addedCnt;
     const thumbBg = sc.canvasTransparent ? "#ffffff" : (sc.canvasBgHex || "#ffffff");
     const thumbUrl = buildFigureThumbUrl(f, act);
-    const armed = _pendingDelFig === f.id;
     const isRen = _renamingFig === f.id;
-    const metaText = addedCnt ? `${w}×${h} · ${addedCnt}项` : `${w}×${h}${count ? ` · ${count}项` : ""}`;
-    return `<div class="slide-item ${act ? "active" : ""} ${armed ? "is-armed" : ""}" data-slide-id="${escAttr(f.id)}" role="button" tabindex="0">
+    const metaText = `${w}×${h}${totalCnt ? ` · ${totalCnt}项` : ""}`;
+    return `<div class="slide-item ${act ? "active" : ""}" data-slide-id="${escAttr(f.id)}" role="button" tabindex="0">
       <span class="slide-num">${i + 1}</span>
       <div class="slide-card">
         <div class="slide-thumb" style="background:${escAttr(thumbBg)}">
           <img class="slide-img" src="${thumbUrl}" alt="" />
-          <div class="slide-acts">
-            <button type="button" class="slide-act-btn" data-slide-ren="${escAttr(f.id)}" aria-label="重命名图稿">${PENCIL_SVG}</button>
-            <button type="button" class="slide-act-btn danger ${armed ? "armed" : ""}" data-slide-del="${escAttr(f.id)}" aria-label="${armed ? "再点确认移出" : "移出图稿"}">${armed ? "移出?" : TRASH_SVG}</button>
-          </div>
         </div>
-        <div class="slide-meta">
-          ${isRen
-            ? `<input type="text" class="slide-rename-inp" id="slideRenameInp" value="${escAttr(f.name)}" maxlength="48" aria-label="图稿名称"/>`
-            : `<span class="slide-name" data-slide-lbl="${escAttr(f.id)}">${escAttr(f.name)}</span>`}
-          <span class="slide-dim">${metaText}</span>
+        <div class="slide-meta-row">
+          <div class="slide-meta">
+            ${isRen
+              ? `<input type="text" class="slide-rename-inp" id="slideRenameInp" value="${escAttr(f.name)}" maxlength="48" aria-label="图稿名称"/>`
+              : `<span class="slide-name" data-slide-lbl="${escAttr(f.id)}">${escAttr(f.name)}</span>`}
+            <span class="slide-dim">${metaText}</span>
+          </div>
+          <button type="button" class="slide-more-btn" data-slide-more="${escAttr(f.id)}" aria-label="更多操作">${MORE_SVG}</button>
         </div>
       </div>
     </div>`;
   }).join("");
 
-  const footerHint = `<button type="button" class="left-drop-hint" id="btnImportToCanvas">${IMPORT_SVG}<span>导入图片 / SVG 到当前画布</span></button>`;
+  const tc = getTrashCount();
+  const footerBar = `<div class="left-foot-stack">
+    <button type="button" class="left-drop-hint" id="btnImportToCanvas">${IMPORT_SVG}<span>导入图片 / SVG 到画布</span></button>
+    <button type="button" class="left-trash-btn" id="btnOpenTrash">${TRASH_SVG}<span>回收站</span><span class="trash-cnt ${tc > 0 ? "" : "is-hidden"}" id="trashCountBadge">${tc}</span></button>
+  </div>`;
 
-  host.innerHTML = actionsBar + `<div class="slide-list">${listHtml}</div>` + footerHint;
+  host.innerHTML = actionsBar + `<div class="slide-list">${listHtml}</div>` + footerBar;
 
   host.querySelectorAll("[data-slide-id]").forEach((row) => {
+    const fid = row.dataset.slideId;
     row.onclick = (e) => {
       if (e.target.closest("button") || e.target.closest("input")) return;
-      if (row.dataset.slideId !== APP.figId) _onSwitchFig(row.dataset.slideId);
+      if (fid !== APP.figId) _onSwitchFig(fid);
     };
     row.onkeydown = (e) => {
       if ((e.key === "Enter" || e.key === " ") && !e.target.closest("input") && !e.target.closest("button")) {
         e.preventDefault();
-        if (row.dataset.slideId !== APP.figId) _onSwitchFig(row.dataset.slideId);
+        if (fid !== APP.figId) _onSwitchFig(fid);
       }
     };
+    row.oncontextmenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openFigureActionMenu(e.clientX, e.clientY, fid, {
+        onRename: _startRenameFigure,
+        onDuplicate: (id) => _onDuplicateFig(id),
+        onDelete: (id) => confirmAndDeleteFigure(id),
+      });
+    };
   });
-  host.querySelectorAll("[data-slide-ren]").forEach((b) => {
+  host.querySelectorAll("[data-slide-more]").forEach((b) => {
     b.onclick = (e) => {
       e.stopPropagation();
-      _pendingDelFig = "";
-      _renamingFig = b.dataset.slideRen;
-      renderLeftSlidePane();
+      const r = b.getBoundingClientRect();
+      openFigureActionMenu(r.left, r.bottom + 4, b.dataset.slideMore, {
+        onRename: _startRenameFigure,
+        onDuplicate: (id) => _onDuplicateFig(id),
+        onDelete: (id) => confirmAndDeleteFigure(id),
+      });
     };
   });
   host.querySelectorAll("[data-slide-lbl]").forEach((sp) => {
     sp.ondblclick = (e) => {
       e.stopPropagation();
-      _renamingFig = sp.dataset.slideLbl;
-      renderLeftSlidePane();
+      _startRenameFigure(sp.dataset.slideLbl);
     };
   });
   const renInp = document.getElementById("slideRenameInp");
@@ -320,30 +340,15 @@ export function renderLeftSlidePane() {
     };
     renInp.onblur = () => finish(true);
   }
-  host.querySelectorAll("[data-slide-del]").forEach((b) => {
-    b.onclick = (e) => {
-      e.stopPropagation();
-      const fid = b.dataset.slideDel;
-      if (_pendingDelFig !== fid) {
-        _pendingDelFig = fid;
-        clearTimeout(_pendingDelTimer);
-        _pendingDelTimer = setTimeout(() => { _pendingDelFig = ""; renderLeftSlidePane(); }, 3000);
-        renderLeftSlidePane();
-        return;
-      }
-      _pendingDelFig = "";
-      clearTimeout(_pendingDelTimer);
-      _onDeleteFig(fid);
-    };
-  });
   document.getElementById("btnNewBlankFig")?.addEventListener("click", () => _onCreateBlankFig());
   document.getElementById("btnImportFig")?.addEventListener("click", () => triggerImportFigurePicker("figure"));
   document.getElementById("btnImportToCanvas")?.addEventListener("click", () => triggerImportFigurePicker("canvas"));
+  document.getElementById("btnOpenTrash")?.addEventListener("click", () => openTrashModal());
 }
 
 export function syncRibbonFormatBar() {}
 
-export function setLeftPaneVisible(vis) {
+export function setLeftPaneVisible(vis, persist = true) {
   APP.leftPaneOpen = Boolean(vis);
   document.getElementById("workspaceGrid")?.classList.toggle("hide-left", !APP.leftPaneOpen);
   const chk = document.getElementById("chkSetLeftPane");
@@ -351,6 +356,9 @@ export function setLeftPaneVisible(vis) {
   const topBtn = document.getElementById("btnToggleLeftPane");
   topBtn?.classList.toggle("active", APP.leftPaneOpen);
   topBtn?.setAttribute("aria-pressed", String(APP.leftPaneOpen));
+  if (persist) {
+    try { localStorage.setItem(LEFT_PANE_KEY, APP.leftPaneOpen ? "1" : "0"); } catch (err) { void err; }
+  }
   requestAnimationFrame(_onFitViewport);
 }
 
@@ -383,6 +391,14 @@ export function closeSettingsModal() {
   m.setAttribute("aria-hidden", "true");
 }
 
+export function updateBuildInfoDisplay() {
+  const bi = APP.boot?.buildInfo;
+  const el = document.getElementById("settingsBuildInfo");
+  if (!el || !bi) return;
+  const srcLbl = bi.source === "installed" ? "桌面安装版" : "源码开发版";
+  el.textContent = `v${bi.version || APP.boot?.version || "4.0.0"} · 提交 ${bi.commit || "unknown"} · 构建 ${bi.buildTime || ""}（${srcLbl}）`;
+}
+
 export function openSettingsModal(initialTab = "canvas") {
   const m = document.getElementById("settingsModal");
   if (!m) return;
@@ -393,15 +409,23 @@ export function openSettingsModal(initialTab = "canvas") {
   if (rulChk) rulChk.checked = Boolean(APP.rulersVisible);
   const lpChk = document.getElementById("chkSetLeftPane");
   if (lpChk) lpChk.checked = Boolean(APP.leftPaneOpen);
+  updateBuildInfoDisplay();
   switchSettingsTab(initialTab);
   m.classList.add("open");
   m.setAttribute("aria-hidden", "false");
 }
 
-export function initWpsChrome() {
+export function initWpsChrome({ onRestoreFigure } = {}) {
   APP.leftNavMode = "slides";
-  APP.leftPaneOpen = false;
   APP.rulersVisible = false;
+  initTrashAndConfirmModals();
+  if (onRestoreFigure) registerTrashCallbacks({ onRestore: onRestoreFigure });
+
+  // Item 7 & 12: Default open on first desktop visit, then remember user's preference
+  let savedLeft = null;
+  try { savedLeft = localStorage.getItem(LEFT_PANE_KEY); } catch (err) { void err; }
+  const initialLeftOpen = savedLeft === null ? window.innerWidth > 820 : savedLeft === "1";
+  setLeftPaneVisible(initialLeftOpen, false);
 
   let savedTheme = "light";
   try { savedTheme = localStorage.getItem(THEME_KEY) || "light"; } catch (err) { void err; }
@@ -413,7 +437,7 @@ export function initWpsChrome() {
   document.querySelectorAll("[data-set-theme]").forEach((b) => {
     b.onclick = () => applyStudioTheme(b.dataset.setTheme, true);
   });
-  document.getElementById("btnToggleLeftPane")?.addEventListener("click", () => setLeftPaneVisible(!APP.leftPaneOpen));
+  document.getElementById("btnToggleLeftPane")?.addEventListener("click", () => setLeftPaneVisible(!APP.leftPaneOpen, true));
   document.getElementById("btnTopNewFig")?.addEventListener("click", () => _onCreateBlankFig());
   document.querySelectorAll("[data-lnav]").forEach((b) => {
     b.onclick = () => { APP.leftNavMode = b.dataset.lnav; renderLeftSlidePane(); };
@@ -428,5 +452,6 @@ export function initWpsChrome() {
   });
   document.getElementById("chkSetSnap")?.addEventListener("change", (e) => { APP.snapEnabled = e.target.checked; commitChange(true); });
   document.getElementById("chkSetRulers")?.addEventListener("change", (e) => setRulersVisible(e.target.checked));
-  document.getElementById("chkSetLeftPane")?.addEventListener("change", (e) => setLeftPaneVisible(e.target.checked));
+  document.getElementById("chkSetLeftPane")?.addEventListener("change", (e) => setLeftPaneVisible(e.target.checked, true));
+  refreshTrashCount();
 }

@@ -119,7 +119,7 @@
 
   /* Collapsible Left Rail (Slides & Layers) */
   .left-pane {
-    width: 222px;
+    width: 210px;
     flex-shrink: 0;
     background: var(--panel);
     border-right: 1px solid var(--line);
@@ -278,9 +278,36 @@
     font-weight: 600;
     outline: none;
   }
-  .left-drop-hint {
+  .slide-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
+  }
+  .slide-more-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    display: inline-grid;
+    place-items: center;
+    color: var(--ink-3);
+    flex-shrink: 0;
+    transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  }
+  .slide-more-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+  .left-foot-stack {
     margin-top: auto;
-    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 4px;
+  }
+  .left-drop-hint {
+    padding: 7px 10px;
     border-radius: var(--r-sm);
     border: 1px dashed var(--line-strong);
     background: var(--chrome);
@@ -292,6 +319,38 @@
     justify-content: center;
     gap: 5px;
     transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+  }
+  .left-trash-btn {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--chrome);
+    color: var(--ink-2);
+    font-size: 11.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .left-trash-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+  .trash-cnt {
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 99px;
+    background: var(--inset);
+    color: var(--ink);
+    font-size: 10.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-variant-numeric: tabular-nums;
   }
   .canvas-stage.is-file-drag::after {
     content: "松开导入 SVG / 图片到当前画布";
@@ -317,6 +376,8 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
+    min-width: 0;
+    flex: 1;
   }
   .slide-name {
     font-size: 11.5px;
@@ -588,7 +649,7 @@
 
   /* Right Unified Inspector (Format Props + Same-Type Swap) */
   .right-inspector {
-    width: 282px;
+    width: 268px;
     flex-shrink: 0;
     background: var(--chrome);
     border-left: 1px solid var(--line-strong);
@@ -685,10 +746,41 @@
     .slide-act-btn:hover:not(.armed) {
       background: var(--hover);
     }
-    .left-drop-hint:hover {
+    .left-drop-hint:hover,
+    .left-trash-btn:hover {
       border-color: var(--sel-blue);
       color: var(--sel-blue);
       background: var(--sel-soft);
+    }
+    .slide-more-btn:hover {
+      background: var(--hover);
+      color: var(--ink);
+    }
+    [data-tip]:not([data-tip=""]) {
+      position: relative;
+    }
+    [data-tip]:not([data-tip=""]):hover::after {
+      content: attr(data-tip);
+      position: absolute;
+      top: calc(100% + 7px);
+      right: 0;
+      z-index: var(--z-toast);
+      padding: 5px 9px;
+      border-radius: var(--r-sm);
+      background: var(--ink);
+      color: var(--chrome);
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+      pointer-events: none;
+      box-shadow: var(--sh-pop);
+    }
+    #btnPickProject[data-tip]:not([data-tip=""]):hover::after {
+      right: auto;
+      left: 0;
+      max-width: 420px;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
   }
 }
