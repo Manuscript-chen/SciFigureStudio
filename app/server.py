@@ -49,7 +49,7 @@ from server_helpers import EventHub, launch_desktop_window, open_local_folder, p
 from server_routes_extra import (
     handle_asset_preview_file, handle_bioicons_fetch, handle_bioicons_index, handle_bioicons_preview,
     handle_figure_delete, handle_figure_duplicate, handle_figure_import, handle_figure_rename,
-    handle_figure_restore, handle_figure_trash_list, handle_project_assets_list,
+    handle_figure_restore, handle_figure_trash_list, handle_import_shortlist, handle_project_assets_list,
     handle_save_asset_to_project, handle_studio_asset_file,
 )
 from storage_guard import APP_VERSION, SAFE_ASSET_NAME_RE, SAFE_CSS_NAME_RE, SAFE_JS_NAME_RE, is_loopback_address, is_valid_host_header, is_valid_origin_header, validate_safe_path
@@ -199,22 +199,24 @@ class AppRuntime:
             ref_image_path = att["refImagePath"]
             self.store.blocked_ref_hashes = self.refs.blocked_hashes()
         eff_ref = ref_image_path or self.refs.get_ref(fig_id)
+        norm_stage = str(stage or "auto").strip().lower()
         with self.ai_lock:
             if fig_id in self._ai_procs:
                 return {"ok": False, "code": "ERR_AI_BUSY", "error": "An AI task is already running on this figure."}
             if len(self._ai_procs) >= 4:
                 return {"ok": False, "code": "ERR_AI_QUEUE_FULL", "error": "Global AI concurrency cap (4/4 active figures) reached; retry once a slot frees."}
-            run_id = self.jobs.start(fig_id, instruction, eff_ref)
+            run_id = self.jobs.start(fig_id, instruction, eff_ref, stage_name=norm_stage)
             self._ai_procs[fig_id] = run_id
             self.ai_running = True
-            if reset_session or str(stage or "").strip().lower() == "review":
+            if reset_session or norm_stage == "review":
                 self.agy_cfg.clear_session(self.store.project_dir, fig_id)
                 self.agy_pool.cancel(fig_id)
 
         self.store.create_turn_checkpoint(fig_id, run_id, f"AI: {instruction[:24]}", pre_state=pre_snap)
         warm_worker, used_model, used_effort, is_followup = self.agy_pool.acquire(self.store.project_dir, fig_id, model_override=model, effort_override=effort)
-        is_indep_review = str(stage or "").strip().lower() == "review"
-        ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref, is_followup=(is_followup and not eff_ref and not blind_create and not is_indep_review), style_profile=style_profile, blind_create=blind_create, stage=stage)
+        is_indep_review = norm_stage == "review"
+        ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref, is_followup=(is_followup and not eff_ref and not blind_create and not is_indep_review), style_profile=style_profile, blind_create=blind_create, stage=norm_stage)
+        eff_stage = str(ctx.get("stage") or norm_stage or "auto").strip().lower()
         pf = ctx.get("preflight") or {}
         if not pf.get("ok", True):
             with self.ai_lock:
@@ -247,24 +249,29 @@ class AppRuntime:
                         self.hub.broadcast("ai_status", {"running": True, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "modelLabel": model_lbl, "stage": stage or f"已连接 {model_lbl}..."})
                     if delta:
                         stream_buf.append(delta)
-                        self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "delta": delta, "fullText": "".join(stream_buf)[-1500:], "modelLabel": model_lbl})
+                        self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "delta": delta, "fullText": "".join(stream_buf)[-12000:], "modelLabel": model_lbl})
                     elif resp:
-                        self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "delta": "", "fullText": resp[-1500:], "modelLabel": model_lbl})
+                        self.hub.broadcast("ai_stream", {"runId": run_id, "figId": fig_id, "delta": "", "fullText": resp[-12000:], "modelLabel": model_lbl})
 
-                ok_t, reply_t, final_cid, rc = warm_worker.run_turn(ctx["prompt"], self.store.project_dir, run_id, on_evt) if warm_worker else (False, "AI 后台不可用", cur_cid, -1)
+                ok_t, reply_t, final_cid, rc = warm_worker.run_turn(ctx["prompt"], self.store.project_dir, run_id, on_evt, timeout_sec=1500.0) if warm_worker else (False, "AI 后台不可用", cur_cid, -1)
                 if final_cid:
                     cur_cid = final_cid
                     self.agy_cfg.set_session(self.store.project_dir, fig_id, final_cid)
                 dur = round(time.monotonic() - t0, 1)
                 was_cancelled = self.jobs.is_cancelled(run_id)
                 sc_after = self.store.get_scene(fig_id)
-                empty_blind = bool(blind_create and ok_t and not was_cancelled and len(sc_after.get("addedItems") or []) == 0)
-                if empty_blind:
-                    ok_t = False
-                    reply_t = "AI 输出了文字规划但未调用 apply 写入画布（元素数为 0），请重试。"
+                applied_n = self.jobs.get_applied_ops(run_id)
+                timed_out = bool(not was_cancelled and (rc == -124 or (dur >= 1500.0 and applied_n == 0)))
+                empty_blind = bool(blind_create and eff_stage not in ("plan", "retrieve", "review") and ok_t and not was_cancelled and len(sc_after.get("addedItems") or []) == 0)
+                err_code = ""
+                if timed_out and applied_n == 0:
+                    ok_t, err_code = False, "ERR_AI_TIMEOUT"
+                    reply_t = f"AI 响应超过 1500s 且未写入任何画布操作（ERR_AI_TIMEOUT），请拆分任务或通过 status --run-id {run_id} 核查后重试。"
+                elif empty_blind:
+                    ok_t, reply_t = False, "AI 输出了文字规划但未调用 apply 写入画布（元素数为 0），请重试。"
                 reply = "已按你的要求停止本次 AI 修改。" if was_cancelled else (reply_t or ("已完成画布修改。" if ok_t else "本次未收到回复，请重试。"))
-                self.jobs.finish(run_id, ok=(ok_t and not was_cancelled), cancelled=was_cancelled, reply=reply[:2400], exit_code=rc)
-                self.hub.broadcast("ai_done", {"ok": ok_t and not was_cancelled, "cancelled": was_cancelled, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "model": used_model, "modelLabel": model_lbl, "effort": used_effort, "durationSec": dur, "reply": reply[:2000], "exitCode": rc})
+                self.jobs.finish(run_id, ok=(ok_t and not was_cancelled), cancelled=was_cancelled, reply=reply[:120000], exit_code=rc, code=err_code, timed_out=timed_out, applied_ops_count=applied_n)
+                self.hub.broadcast("ai_done", {"ok": ok_t and not was_cancelled, "cancelled": was_cancelled, "timedOut": timed_out, "code": err_code, "stage": eff_stage, "appliedOpsCount": applied_n, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "model": used_model, "modelLabel": model_lbl, "effort": used_effort, "durationSec": dur, "reply": reply[:120000], "exitCode": rc})
             except OSError as exc:
                 LOGGER.error("AI worker error: %s", exc)
                 self.jobs.finish(run_id, ok=False, cancelled=False, reply=str(exc), exit_code=-1)
@@ -545,6 +552,9 @@ def make_handler(rt: AppRuntime):
                     force=bool(body.get("force", False)), entry_point=str(body.get("entryPoint") or ""),
                     external_script_ops=bool(body.get("externalScriptOps", False)), source_script=str(body.get("sourceScript") or ""),
                 )
+                ok_ops = sum(1 for r_op in (res.get("results") or []) if r_op.get("ok"))
+                if ok_ops > 0 and rt._ai_procs.get(fid):
+                    rt.jobs.record_applied_ops(str(rt._ai_procs.get(fid) or ""), ok_ops)
                 rt.hub.broadcast("scene_update", {"figId": fid, "actor": body.get("actor", "ai"), "senderId": str(body.get("senderId") or ""), "note": res.get("note", ""), "scene": rt.store.get_scene(fid)})
                 return self._send_json(res)
 
@@ -553,11 +563,9 @@ def make_handler(rt: AppRuntime):
                 inst = str(body.get("instruction") or "").strip()
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
                 return self._send_json(rt.preview_ai_context(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), style_profile=str(body.get("styleProfile") or body.get("profile") or "auto"), blind_create=bool(body.get("blindCreate", False)), stage=str(body.get("stage") or "auto")))
-
             if path == "/api/ai/prototypes":
                 st_p, res_p = handle_prototypes_request(rt, body)
                 return self._send_json(res_p, st_p)
-
             if path == "/api/ai/attach-ref":
                 fid = body.get("figId") or rt.active_fig_id
                 if body.get("clear"):
@@ -567,22 +575,18 @@ def make_handler(rt: AppRuntime):
                 if res.get("ok"):
                     rt.store.blocked_ref_hashes = rt.refs.blocked_hashes()
                 return self._send_json(res, 200 if res.get("ok") else 400)
-
             if path == "/api/ai/search":
                 st_code, res = handle_search_request(rt, body)
                 return self._send_json(res, st_code)
-
             if path == "/api/render":
                 st_code, res = handle_render_request(rt, body)
                 return self._send_json(res, st_code)
-
             if path == "/api/ai/config":
                 st_cfg, res_cfg = rt.agy_cfg.apply_post(rt.store.project_dir, rt.active_fig_id, body)
                 fid_cfg = str(body.get("figId") or rt.active_fig_id)
                 if st_cfg == 200 and any(k in body for k in ("model", "effort", "resetSessionFigId")) and rt.agy_pool.has_warm(fid_cfg):
                     rt.agy_pool.warmup(rt.store.project_dir, fid_cfg)
                 return self._send_json(res_cfg, st_cfg)
-
             if path == "/api/ai/mcp-register":
                 st_m, res_m = rt.agy_cfg.register_mcp(APP_DIR)
                 return self._send_json(res_m, st_m)
@@ -679,11 +683,12 @@ def make_handler(rt: AppRuntime):
             if path == "/api/bioicons/fetch":
                 st_bf, res_bf = handle_bioicons_fetch(rt, body)
                 return self._send_json(res_bf, st_bf)
-
             if path == "/api/assets/save-to-project":
                 st_sp, res_sp = handle_save_asset_to_project(rt, body)
                 return self._send_json(res_sp, st_sp)
-
+            if path == "/api/assets/import-shortlist":
+                st_is, res_is = handle_import_shortlist(rt, body)
+                return self._send_json(res_is, st_is)
             if path == "/api/icons/favorite":
                 res = rt.templates.toggle_favorite(str(body.get("iconId") or ""))
                 return self._send_json(res, 200 if res.get("ok") else 400)
@@ -709,20 +714,21 @@ def make_handler(rt: AppRuntime):
             if path == "/api/export/png":
                 fid = body.get("figId") or rt.active_fig_id
                 fig = rt.store.get_figure_meta(fid) or {"name": fid}
-                res = export_publication_png(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid), fig_id=fid, venue_spec=str(body.get("venueSpec") or "nsfc_a4"))
+                sp_inj = str((rt.store.get_scene(fid).get("meta") or {}).get("styleProfileInjected") or "")
+                res = export_publication_png(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid), fig_id=fid, venue_spec=str(body.get("venueSpec") or ""), style_profile=sp_inj)
                 res["trace"] = rt.store.extract_edit_trace(fid)
                 return self._send_json(res, 200 if res.get("ok") else 500)
-
             if path == "/api/export/pdf":
                 fid = body.get("figId") or rt.active_fig_id
                 fig = rt.store.get_figure_meta(fid) or {"name": fid}
-                res = export_publication_pdf(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid), fig_id=fid)
+                sp_inj = str((rt.store.get_scene(fid).get("meta") or {}).get("styleProfileInjected") or "")
+                res = export_publication_pdf(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid), fig_id=fid, venue_spec=str(body.get("venueSpec") or ""), style_profile=sp_inj)
                 return self._send_json(res, 200 if res.get("ok") else 500)
-
             if path == "/api/export/pptx":
                 fid = body.get("figId") or rt.active_fig_id
                 fig = rt.store.get_figure_meta(fid) or {"name": fid}
-                res = export_native_pptx(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid), fig_id=fid)
+                sp_inj = str((rt.store.get_scene(fid).get("meta") or {}).get("styleProfileInjected") or "")
+                res = export_native_pptx(str(body.get("svg", "")), rt.store.project_dir, fig.get("name", fid), fig_id=fid, venue_spec=str(body.get("venueSpec") or ""), style_profile=sp_inj)
                 res["trace"] = rt.store.extract_edit_trace(fid)
                 return self._send_json(res, 200 if res.get("ok") else 500)
 
@@ -801,6 +807,7 @@ def main() -> int:
     proj_path = pathlib.Path(args.project) if args.project else resolve_default_project(APP_DIR.parent)
     rt = AppRuntime(proj_path, args.port, lan_mode=lan_mode)
     ThreadingHTTPServer.allow_reuse_address = os.name != "nt"
+    ThreadingHTTPServer.request_queue_size = 128
     httpd = ThreadingHTTPServer((bind_host, args.port), make_handler(rt))
     rt.httpd = httpd
     local_url = f"http://127.0.0.1:{args.port}"

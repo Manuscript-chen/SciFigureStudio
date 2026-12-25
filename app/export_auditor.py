@@ -12,7 +12,7 @@ import re
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Tuple
 
-from acceptance_gate import load_gate_config
+from acceptance_gate import load_gate_config, resolve_profile_column_spec
 
 LOGGER = logging.getLogger("scifigure.export_auditor")
 
@@ -90,11 +90,13 @@ def _extract_font_size_px(elem: ET.Element, inherited_fs: float) -> float:
     return inherited_fs
 
 
-def audit_svg_export_legibility(svg_text: str, venue_spec: str = "nsfc_a4") -> Dict[str, Any]:
+def audit_svg_export_legibility(svg_text: str, venue_spec: str = "", style_profile: str = "") -> Dict[str, Any]:
     """Audit printed font legibility across 89 mm (1-col), 154 mm (A4), and 183 mm (2-col) widths."""
     cfg = load_gate_config().get("exportLegibility") or {}
     min_ok_pt = float(cfg.get("minAcceptablePt", 5.0))
     rec_pt = float(cfg.get("recommendedPt", 7.0))
+    col_spec = resolve_profile_column_spec(style_profile=style_profile, venue_spec=venue_spec)
+    eff_venue = col_spec["venueSpec"]
 
     try:
         root = ET.fromstring(svg_text)
@@ -141,10 +143,13 @@ def audit_svg_export_legibility(svg_text: str, venue_spec: str = "nsfc_a4") -> D
         return {
             "ok": True,
             "passed": True,
-            "venueSpec": venue_spec,
+            "venueSpec": eff_venue,
+            "styleProfile": style_profile or "",
+            "targetColumnMm": col_spec["widthMm"],
             "viewBox": [vw, vh],
             "textCount": 0,
             "minFontPx": None,
+            "minFontSizePtAtTargetColumn": None,
             "minAcceptablePt": min_ok_pt,
             "recommendedPt": rec_pt,
             "targets": [
@@ -159,6 +164,7 @@ def audit_svg_export_legibility(svg_text: str, venue_spec: str = "nsfc_a4") -> D
     min_px = texts[0]["fontPx"]
     targets_out: List[Dict[str, Any]] = []
     active_passed = True
+    active_min_pt = None
 
     for t in _DEFAULT_TARGETS:
         width_pt = t["widthMm"] * _PT_PER_MM
@@ -167,8 +173,10 @@ def audit_svg_export_legibility(svg_text: str, venue_spec: str = "nsfc_a4") -> D
         below_min = sum(1 for r in texts if r["fontPx"] * ratio < min_ok_pt)
         below_rec = sum(1 for r in texts if r["fontPx"] * ratio < rec_pt)
         status = "fail" if below_min > 0 else ("warn" if below_rec > 0 else "pass")
-        if t["id"] == venue_spec and below_min > 0:
-            active_passed = False
+        if t["id"] == eff_venue:
+            active_min_pt = min_pt
+            if below_min > 0:
+                active_passed = False
         targets_out.append({
             "id": t["id"],
             "label": t["label"],
@@ -204,10 +212,13 @@ def audit_svg_export_legibility(svg_text: str, venue_spec: str = "nsfc_a4") -> D
     return {
         "ok": True,
         "passed": active_passed,
-        "venueSpec": venue_spec,
+        "venueSpec": eff_venue,
+        "styleProfile": style_profile or "",
+        "targetColumnMm": col_spec["widthMm"],
         "viewBox": [round(vw, 1), round(vh, 1)],
         "textCount": len(texts),
         "minFontPx": min_px,
+        "minFontSizePtAtTargetColumn": active_min_pt,
         "minAcceptablePt": min_ok_pt,
         "recommendedPt": rec_pt,
         "targets": targets_out,

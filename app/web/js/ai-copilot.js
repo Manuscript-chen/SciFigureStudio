@@ -5,6 +5,7 @@ import {
   humanError, pushHistory, showToast, updateHistoryButtons,
 } from "/js/state.js";
 import { applyAiConfigSnapshot, getActiveStyleProfile, updateBoundSessionId } from "/js/ai-config-ui.js";
+import { bindWorkflowCards, formatWorkflowDisplayText, getActiveAiStage, initAiStageSelector, renderWorkflowCardHtml } from "/js/ai-workflow-cards.js";
 import { getRemoteCookie, getRemoteHost, isOfflineApp } from "/js/offline-runtime.js";
 import { renderAiSplitPropertyDock } from "/js/studio-collab-ui.js";
 import { renderCanvas, serializeCleanSvg } from "/js/svg-render.js";
@@ -106,6 +107,7 @@ export function toggleAiDrawer(force) {
   btn?.classList.toggle("active", APP.aiDrawerOpen);
   btn?.setAttribute("aria-expanded", String(APP.aiDrawerOpen));
   if (APP.aiDrawerOpen) {
+    initAiStageSelector();
     renderAiChatFeed();
     renderAiDrawerMeta();
     renderAiSplitPropertyDock();
@@ -247,6 +249,7 @@ export function renderAiChatFeed() {
     const rb = m.canRollback
       ? `<div class="chat-msg-acts"><button type="button" class="btn-sm btn-xs" data-chat-rb="${escAttr(m.runId || "1")}" data-rb-ver="${Number(m.sceneVer || 0)}">撤回此轮改动</button></div>`
       : "";
+    const wfHtml = renderWorkflowCardHtml(m);
     const metaTag = [m.modelLabel, m.durationSec ? `${m.durationSec}s` : ""].filter(Boolean).join(" · ");
     return `<div class="chat-msg is-ai ${m.isErr ? "is-err" : ""}">
       <div class="chat-bubble">
@@ -254,11 +257,19 @@ export function renderAiChatFeed() {
           <span>${escAttr(m.title || "AI 共绘助手")}</span>
           ${metaTag ? `<span class="chat-model-badge">${escAttr(metaTag)}</span>` : ""}
         </div>
-        <div class="chat-body-pre">${escAttr(m.text)}</div>
-        ${bullets}${rb}
+        <div class="chat-body-pre">${escAttr(formatWorkflowDisplayText(m))}</div>
+        ${wfHtml}${bullets}${rb}
       </div>
     </div>`;
   }).join("") + streamHtml;
+  bindWorkflowCards(host, msgs, {
+    applyLiveRemoteScene,
+    onTriggerStage: (stg, promptText) => {
+      const inp = document.getElementById("aiPromptInput");
+      if (inp) { inp.value = promptText; inp.focus(); }
+      runInAppAi({ stage: stg });
+    },
+  });
   host.querySelectorAll("[data-chat-rb]").forEach((b) => {
     b.onclick = async () => {
       const rbRunId = b.dataset.chatRb && b.dataset.chatRb !== "1" ? b.dataset.chatRb : "";
@@ -326,7 +337,7 @@ export async function refreshAiContextPreview() {
   const fig = getCurFig();
   if (!fig) return;
   const inst = (document.getElementById("aiPromptInput")?.value || "").trim();
-  const r = await apiPost("/api/ai/preview", { figId: fig.id, instruction: inst, selectedIds: APP.selectedIds, refImagePath: APP.aiRefImagePath || "", styleProfile: getActiveStyleProfile() });
+  const r = await apiPost("/api/ai/preview", { figId: fig.id, instruction: inst, selectedIds: APP.selectedIds, refImagePath: APP.aiRefImagePath || "", styleProfile: getActiveStyleProfile(), stage: getActiveAiStage() });
   const pre = document.getElementById("aiContextPreview");
   const meta = document.getElementById("aiTechMeta");
   if (!r.ok) {
@@ -379,30 +390,23 @@ export async function runQuickLocalFix(action) {
   }
 }
 
-export async function runInAppAi() {
+export async function runInAppAi(opts = {}) {
   const inp = document.getElementById("aiPromptInput");
   const req = (inp?.value || "").trim();
   if (!req) { showToast("请先输入想让 AI 修改的内容"); inp?.focus(); return; }
+  const effStage = (opts && typeof opts.stage === "string" && opts.stage) ? opts.stage : (getActiveAiStage() || "auto");
   await flushSyncScene(false);
-  const tgt = APP.aiRefName
-    ? `${APP.aiRefName}`
-    : (APP.selectedIds.length ? `选中 ${APP.selectedIds.length} 项` : "当前整图");
-  appendChatMsg("user", req, { target: tgt });
+  const tgt = APP.aiRefName ? `${APP.aiRefName}` : (APP.selectedIds.length ? `选中 ${APP.selectedIds.length} 项` : "当前整图");
+  appendChatMsg("user", req, { target: effStage !== "auto" ? `${tgt} · ${effStage}` : tgt });
   if (inp) inp.value = "";
   const curModelLbl = document.getElementById("aiModelBtnLabel")?.textContent?.trim() || "默认模型";
   _streamState = { runId: "", modelLabel: curModelLbl, stage: "正在连接 Antigravity...", text: "" };
   renderAiChatFeed();
   setAiBusyUi(true, `正在调用 ${curModelLbl}...`);
   const r = await apiPost("/api/ai/run", {
-    figId: APP.figId,
-    instruction: req,
-    selectedIds: APP.selectedIds,
-    refImagePath: APP.aiRefImagePath || "",
-    styleProfile: getActiveStyleProfile(),
-    model: APP.aiConfig?.model || "",
-    effort: APP.aiConfig?.effort || "",
-    clientBboxes: APP.bboxMap,
-    clientOverlaps: APP.overlapPairs,
+    figId: APP.figId, instruction: req, selectedIds: APP.selectedIds, refImagePath: APP.aiRefImagePath || "",
+    styleProfile: getActiveStyleProfile(), stage: effStage, model: APP.aiConfig?.model || "", effort: APP.aiConfig?.effort || "",
+    clientBboxes: APP.bboxMap, clientOverlaps: APP.overlapPairs,
   });
   if (!r.ok) {
     _streamState = null;
@@ -534,8 +538,9 @@ export function connectLiveEvents() {
         title: d.cancelled ? "已停止" : (d.ok ? "AI 回复" : "执行遇到问题"),
         modelLabel: d.modelLabel || "",
         durationSec: d.durationSec || 0,
+        stage: d.stage || getActiveAiStage(),
         isErr: !d.ok && !d.cancelled,
-        canRollback: Boolean(d.ok),
+        canRollback: Boolean(d.ok && Number(d.appliedOpsCount || 0) > 0),
         runId: d.runId || "",
         sceneVer: Number(getScene(targetFig)?.version || 1),
       }, targetFig);

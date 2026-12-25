@@ -18,6 +18,31 @@ ALLOWED_SVG_TAGS: Set[str] = {
 }
 
 FORBIDDEN_STYLE_PAT = re.compile(r"(expression\s*\(|javascript\s*:|@import\b|url\s*\(\s*['\"]?\s*(?:https?:|ftp:|file:|javascript:|data:text))", re.I)
+_EDITOR_NS_PAIRED_PAT = re.compile(
+    r"<((?:metadata|rdf:rdf|sodipodi:[a-z0-9_.-]+|inkscape:[a-z0-9_.-]+))\b[^<>]*?(?<!/)>[\s\S]*?</\1\s*>",
+    re.I,
+)
+_EDITOR_NS_SELF_PAT = re.compile(
+    r"<(?:metadata|rdf:rdf|sodipodi:[a-z0-9_.-]+|inkscape:[a-z0-9_.-]+)\b[^<>]*?/>",
+    re.I,
+)
+_EDITOR_NS_ATTR_PAT = re.compile(
+    r"""\s+(?:inkscape|sodipodi|dc|cc|rdf|serif|sketch|xmlns:inkscape|xmlns:sodipodi|xmlns:dc|xmlns:cc|xmlns:rdf|xmlns:serif|xmlns:sketch)(?::[a-z0-9_.-]+)?\s*=\s*(?:"[^"]*"|'[^']*')""",
+    re.I,
+)
+
+
+def strip_editor_ns_markup(markup: str) -> str:
+    """Strip Inkscape/Sodipodi/RDF editor elements and undeclared inkscape:*/sodipodi:* attributes."""
+    out = str(markup or "")
+    for _ in range(3):
+        nxt = _EDITOR_NS_PAIRED_PAT.sub("", out)
+        nxt = _EDITOR_NS_SELF_PAT.sub("", nxt)
+        if nxt == out:
+            break
+        out = nxt
+    out = _EDITOR_NS_ATTR_PAT.sub("", out)
+    return out
 
 
 def _local_name(tag: str) -> str:
@@ -34,10 +59,8 @@ def sanitize_svg_markup(markup: str, *, allow_image: bool = False) -> Tuple[bool
 
     cleaned = re.sub(r"^<\?xml[^>]*\?>\s*", "", cleaned, flags=re.I)
     cleaned = re.sub(r"^<!DOCTYPE[^>]*>\s*", "", cleaned, flags=re.I)
-    # Strip harmless Inkscape/Adobe editor metadata blocks so Bioicons SVGs pass cleanly
-    cleaned = re.sub(r"<metadata\b[\s\S]*?</metadata>", "", cleaned, flags=re.I)
-    cleaned = re.sub(r"<sodipodi:namedview\b[^>]*?(?:/>|>[\s\S]*?</sodipodi:namedview>)", "", cleaned, flags=re.I)
-    cleaned = re.sub(r"<inkscape:[a-z0-9_-]+\b[^>]*?(?:/>|>[\s\S]*?</inkscape:[a-z0-9_-]+>)", "", cleaned, flags=re.I)
+    # Strip Inkscape/Sodipodi/RDF editor metadata blocks & undeclared inkscape:*/sodipodi:* attributes
+    cleaned = strip_editor_ns_markup(cleaned)
     if "<!ENTITY" in cleaned.upper() or "<!DOCTYPE" in cleaned.upper():
         return False, "XML entities and DOCTYPE are forbidden in SVG markup"
 
@@ -49,7 +72,20 @@ def sanitize_svg_markup(markup: str, *, allow_image: bool = False) -> Tuple[bool
     try:
         root = ET.fromstring(wrapped)
     except ET.ParseError as exc:
-        return False, f"Invalid SVG XML syntax: {exc}"
+        if "unbound prefix" in str(exc).lower():
+            # Strip remaining unknown namespace prefixes (except xlink/xml) often left in Bioicons/Inkscape SVGs
+            cleaned = re.sub(r"""\s+(?!xlink:|xml:)[a-z][a-z0-9_.-]*:[a-z0-9_.-]+\s*=\s*(?:"[^"]*"|'[^']*')""", "", cleaned, flags=re.I)
+            wrapped = (
+                f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">{cleaned}</svg>'
+                if not cleaned.lower().startswith("<svg")
+                else cleaned
+            )
+            try:
+                root = ET.fromstring(wrapped)
+            except ET.ParseError as exc2:
+                return False, f"Invalid SVG XML syntax: {exc2}"
+        else:
+            return False, f"Invalid SVG XML syntax: {exc}"
 
     allowed = ALLOWED_SVG_TAGS | ({"image"} if allow_image else set())
     for el in root.iter():
@@ -131,6 +167,7 @@ def sanitize_loaded_svg_fragment(markup: str) -> str:
     raw = re.sub(r"^<\?xml[^>]*\?>\s*", "", raw, flags=re.I)
     raw = re.sub(r"<!DOCTYPE[^>]*>", "", raw, flags=re.I)
     raw = re.sub(r"<!ENTITY[^>]*>", "", raw, flags=re.I)
+    raw = strip_editor_ns_markup(raw)
     wrapped = f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">{raw}</svg>'
     try:
         root = ET.fromstring(wrapped)

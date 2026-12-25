@@ -319,6 +319,13 @@
           <span class="ai-ref-chip is-hidden" id="aiRefPill"></span>
           <button type="button" class="ai-ref-x is-hidden" id="btnClearAiRef" title="移除参考图" aria-label="移除参考图">×</button>
         </div>
+        <div class="ai-stage-strip" id="aiStageSeg" role="group" aria-label="4 步人机协同阶段">
+          <button type="button" class="ai-stage-btn active" data-ai-stage="auto" aria-pressed="true">智能</button>
+          <button type="button" class="ai-stage-btn" data-ai-stage="plan" aria-pressed="false">1·规划</button>
+          <button type="button" class="ai-stage-btn" data-ai-stage="retrieve" aria-pressed="false">2·选素材</button>
+          <button type="button" class="ai-stage-btn" data-ai-stage="draw" aria-pressed="false">3·绘制</button>
+          <button type="button" class="ai-stage-btn" data-ai-stage="review" aria-pressed="false">4·自检</button>
+        </div>
         <div class="ai-ref-preview-row is-hidden" id="aiRefPreviewRow">
           <img class="ai-ref-thumb" id="aiRefPreviewImg" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="已关联参考图预览" />
           <div class="ai-ref-prev-meta">

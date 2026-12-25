@@ -34,6 +34,8 @@ DEFAULT_THRESHOLDS: Dict[str, Any] = {
         "localPanelMinColorHistCorr": 0.60,
         "localPanelMinTextureRatio": 0.40,
         "localPanelMinGrayCorr": 0.50,
+        "watermarkVeilThreshold": 0.08,
+        "minWmRobustEdgeCorr": 0.50,
     },
     "structural": {
         "maxBorderedContainerNestingDepth": 2,
@@ -199,6 +201,57 @@ def resolve_compare_crop(
     }
 
 
+def resolve_profile_column_spec(style_profile: str = "", venue_spec: str = "") -> Dict[str, Any]:
+    """Single source of truth mapping style_profile / venue_spec to print column width (89 / 154 / 183 mm)."""
+    v = str(venue_spec or "").strip().lower()
+    p = str(style_profile or "").strip().lower()
+    spec_table = {
+        "nature_1col": {"venueSpec": "nature_1col", "label": "单栏 89mm", "widthMm": 89.0, "printCm": 8.9},
+        "ieee_1col": {"venueSpec": "nature_1col", "label": "单栏 89mm", "widthMm": 89.0, "printCm": 8.89},
+        "single_col": {"venueSpec": "nature_1col", "label": "单栏 89mm", "widthMm": 89.0, "printCm": 8.9},
+        "89mm": {"venueSpec": "nature_1col", "label": "单栏 89mm", "widthMm": 89.0, "printCm": 8.9},
+        "nsfc_a4": {"venueSpec": "nsfc_a4", "label": "通栏 154mm", "widthMm": 154.0, "printCm": 15.4},
+        "154mm": {"venueSpec": "nsfc_a4", "label": "通栏 154mm", "widthMm": 154.0, "printCm": 15.4},
+        "nature_2col": {"venueSpec": "nature_2col", "label": "通栏 183mm", "widthMm": 183.0, "printCm": 18.3},
+        "full_width": {"venueSpec": "nature_2col", "label": "通栏 183mm", "widthMm": 183.0, "printCm": 18.3},
+        "183mm": {"venueSpec": "nature_2col", "label": "通栏 183mm", "widthMm": 183.0, "printCm": 18.3},
+    }
+    if v in spec_table:
+        return dict(spec_table[v])
+    profile_map = {
+        "nature_science": "nature_2col",
+        "nature": "nature_2col",
+        "science": "nature_2col",
+        "ieee": "nature_1col",
+        "nsfc": "nsfc_a4",
+        "cumcm": "nsfc_a4",
+        "mcm": "nsfc_a4",
+    }
+    mapped = profile_map.get(p, "nsfc_a4")
+    return dict(spec_table[mapped])
+
+
+def is_watermarked_reference(
+    ref_path: Optional[pathlib.Path],
+    *,
+    fig_key: str = "",
+    config_path: Optional[pathlib.Path] = None,
+) -> bool:
+    """Return True if ref_path or fig_key is registered as a heavily watermarked benchmark reference."""
+    cfg = load_crop_config(config_path)
+    wm_list = cfg.get("watermarkedReferences")
+    if not isinstance(wm_list, list):
+        wm_list = ["02_mcm_146_p4_c1", "03_cumcm_33_p15"]
+    wm_set = {str(x).strip().lower() for x in wm_list if str(x).strip()}
+    cands: List[str] = []
+    if fig_key:
+        cands.append(str(fig_key).strip().lower())
+    if ref_path is not None:
+        cands.append(ref_path.stem.lower())
+        cands.append(ref_path.name.lower())
+    return any(c in wm_set for c in cands)
+
+
 def compute_visual_metrics_arrays(
     a: Any,
     b: Any,
@@ -207,8 +260,9 @@ def compute_visual_metrics_arrays(
     min_texture: float = 0.45,
     min_gray: float = 0.55,
     prefix: str = "",
+    watermarked_ref: bool = False,
 ) -> Dict[str, Any]:
-    """Compute (mae, grayCorr, colorHistCorr, textureRatio, warnings) on float32 RGB arrays."""
+    """Compute visual fidelity metrics + watermark-robust structural metrics on float32 RGB arrays."""
     import numpy as np
 
     diff = np.abs(a - b).mean(axis=2)
@@ -219,8 +273,40 @@ def compute_visual_metrics_arrays(
     sa, sb = float(ga.std()), float(gb.std())
     corr = float(np.corrcoef(ga, gb)[0, 1]) if (sa > 1e-4 and sb > 1e-4) else 0.0
 
-    mask_a = (a.max(axis=2) < 246) | ((a.max(axis=2) - a.min(axis=2)) > 12)
-    mask_b = (b.max(axis=2) < 246) | ((b.max(axis=2) - b.min(axis=2)) > 12)
+    # Detect semi-transparent neutral-gray diagonal watermarks over white paper (e.g. #02/#17)
+    sat_a = a.max(axis=2) - a.min(axis=2)
+    sat_b = b.max(axis=2) - b.min(axis=2)
+    veil_a = (ga2d >= 165.0) & (ga2d <= 242.0) & (sat_a <= 18.0)
+    veil_b = (gb2d >= 165.0) & (gb2d <= 242.0) & (sat_b <= 18.0)
+    wm_veil_ratio = float(veil_a.mean())
+    wm_detected = bool(watermarked_ref or wm_veil_ratio >= 0.08)
+
+    ga_clean = np.where(veil_a, 255.0, ga2d)
+    gb_clean = np.where(veil_b, 255.0, gb2d)
+    gac_f, gbc_f = ga_clean.ravel(), gb_clean.ravel()
+    wm_robust_gray = float(np.corrcoef(gac_f, gbc_f)[0, 1]) if (float(gac_f.std()) > 1e-4 and float(gbc_f.std()) > 1e-4) else corr
+
+    # Watermark-robust coarse edge structure correlation (4x pooled gradient energy suppresses fine text/watermark jitter)
+    if ga_clean.shape[0] >= 8 and ga_clean.shape[1] >= 8:
+        gxa = np.abs(ga_clean[:, 1:] - ga_clean[:, :-1])[:-1, :]
+        gya = np.abs(ga_clean[1:, :] - ga_clean[:-1, :])[:, :-1]
+        gxb = np.abs(gb_clean[:, 1:] - gb_clean[:, :-1])[:-1, :]
+        gyb = np.abs(gb_clean[1:, :] - gb_clean[:-1, :])[:, :-1]
+        ea = np.hypot(gxa, gya)
+        eb = np.hypot(gxb, gyb)
+        hh, ww = (ea.shape[0] // 4) * 4, (ea.shape[1] // 4) * 4
+        ea_p = ea[:hh, :ww].reshape(hh // 4, 4, ww // 4, 4).mean(axis=(1, 3)).ravel()
+        eb_p = eb[:hh, :ww].reshape(hh // 4, 4, ww // 4, 4).mean(axis=(1, 3)).ravel()
+        wm_robust_edge = float(np.corrcoef(ea_p, eb_p)[0, 1]) if (float(ea_p.std()) > 1e-4 and float(eb_p.std()) > 1e-4) else wm_robust_gray
+    else:
+        wm_robust_edge = wm_robust_gray
+
+    mask_a = (a.max(axis=2) < 246) | (sat_a > 12)
+    if wm_detected:
+        mask_a_nowm = mask_a & (~veil_a)
+        if int(mask_a_nowm.sum()) > 120:
+            mask_a = mask_a_nowm
+    mask_b = (b.max(axis=2) < 246) | (sat_b > 12)
     ch_corrs = []
     min_pix = min(200, max(24, int(a.shape[0] * a.shape[1] * 0.04)))
     for ch in range(3):
@@ -236,22 +322,33 @@ def compute_visual_metrics_arrays(
         lap_a = np.abs(4.0 * ga2d[1:-1, 1:-1] - ga2d[:-2, 1:-1] - ga2d[2:, 1:-1] - ga2d[1:-1, :-2] - ga2d[1:-1, 2:])
         lap_b = np.abs(4.0 * gb2d[1:-1, 1:-1] - gb2d[:-2, 1:-1] - gb2d[2:, 1:-1] - gb2d[1:-1, :-2] - gb2d[1:-1, 2:])
         tex_ratio = float(lap_b.mean() / max(float(lap_a.mean()), 1e-4))
+        lap_ac = np.abs(4.0 * ga_clean[1:-1, 1:-1] - ga_clean[:-2, 1:-1] - ga_clean[2:, 1:-1] - ga_clean[1:-1, :-2] - ga_clean[1:-1, 2:])
+        lap_bc = np.abs(4.0 * gb_clean[1:-1, 1:-1] - gb_clean[:-2, 1:-1] - gb_clean[2:, 1:-1] - gb_clean[1:-1, :-2] - gb_clean[1:-1, 2:])
+        wm_robust_tex = float(lap_bc.mean() / max(float(lap_ac.mean()), 1e-4))
     else:
         tex_ratio = 1.0
+        wm_robust_tex = 1.0
 
     tag = f"[{prefix}] " if prefix else ""
     warns: List[str] = []
     if color_hist_corr < min_color:
         warns.append(f"{tag}LOW_COLOR_FIDELITY(colorHistCorr={color_hist_corr:.3f}<{min_color:.2f}): check colormap/palette drift")
-    if tex_ratio < min_texture:
+    tex_pass = tex_ratio >= min_texture or (wm_detected and wm_robust_tex >= min_texture)
+    if not tex_pass:
         warns.append(f"{tag}OVER_SMOOTHED_OR_SPARSE(textureRatio={tex_ratio:.2f}<{min_texture:.2f}): missing fine contour/spatial/heatmap detail")
-    if corr < min_gray:
+    struct_pass = corr >= min_gray or (wm_detected and (wm_robust_gray >= min_gray or wm_robust_edge >= 0.50))
+    if not struct_pass:
         warns.append(f"{tag}LOW_STRUCTURAL_CORR(grayCorr={corr:.3f}<{min_gray:.2f}): layout/density diverges from reference")
     return {
         "mae": round(mae, 2),
         "grayCorr": round(corr, 4),
         "colorHistCorr": round(color_hist_corr, 4),
         "textureRatio": round(tex_ratio, 3),
+        "watermarkDetected": wm_detected,
+        "watermarkVeilRatio": round(wm_veil_ratio, 4),
+        "wmRobustGrayCorr": round(wm_robust_gray, 4),
+        "wmRobustEdgeCorr": round(wm_robust_edge, 4),
+        "wmRobustTextureRatio": round(wm_robust_tex, 3),
         "warnings": warns,
     }
 
@@ -336,9 +433,17 @@ def compute_structural_audit(
     canvas_w: float,
     canvas_h: float,
     gate_cfg: Optional[Dict[str, Any]] = None,
+    *,
+    style_profile: str = "",
+    venue_spec: str = "",
 ) -> Dict[str, Any]:
-    """Compute bordered-container nesting depth, container area ratio, min font size & min line width."""
-    cfg = (gate_cfg or load_gate_config()).get("structural") or {}
+    """Compute bordered-container nesting depth, container area ratio, min font size & min line width
+    aligned with export-pptx column-width font conversion (89 / 154 / 183 mm)."""
+    full_cfg = gate_cfg or load_gate_config()
+    cfg = full_cfg.get("structural") or {}
+    exp_cfg = full_cfg.get("exportLegibility") or {}
+    min_ok_pt = float(exp_cfg.get("minAcceptablePt", 5.0))
+    col_spec = resolve_profile_column_spec(style_profile=style_profile, venue_spec=venue_spec)
     min_dim = float(cfg.get("minContainerDimPx", 24.0))
     rects_raw = raw_dom.get("borderedContainers") or []
     boxes: List[Tuple[float, float, float, float, str]] = []
@@ -420,20 +525,29 @@ def compute_structural_audit(
             return None
         return round(min_fs * ((mm * 72.0 / 25.4) / cw), 2)
 
+    target_mm = float(col_spec["widthMm"])
+    min_pt_target = _pt_at(target_mm)
+    distinct_tiers = sorted({round(v, 1) for v in font_sizes})
     metrics = {
         "borderedContainerCount": n,
         "borderedContainerNestingDepth": max_depth,
         "containerAreaRatio": area_ratio,
         "minFontSizePx": min_fs,
+        "targetVenueSpec": col_spec["venueSpec"],
+        "targetColumnMm": target_mm,
+        "targetColumnLabel": col_spec["label"],
+        "minFontSizePtAtTargetColumn": min_pt_target,
         "minFontSizePtAt89mm": _pt_at(89.0),
         "minFontSizePtAt154mm": _pt_at(154.0),
         "minFontSizePtAt183mm": _pt_at(183.0),
+        "fontSizeTierCount": len(distinct_tiers),
         "minLineWidthPx": min_lw,
     }
     thresholds = {
         "maxBorderedContainerNestingDepth": int(cfg.get("maxBorderedContainerNestingDepth", 2)),
         "maxContainerAreaRatio": float(cfg.get("maxContainerAreaRatio", 0.65)),
         "minFontSizePx": float(cfg.get("minFontSizePx", 8.0)),
+        "minAcceptablePt": min_ok_pt,
         "minLineWidthPx": float(cfg.get("minLineWidthPx", 0.5)),
     }
     warnings: List[str] = []
@@ -443,6 +557,8 @@ def compute_structural_audit(
         warnings.append(f"STRUCT_CONTAINER_AREA({area_ratio:.2f}>{thresholds['maxContainerAreaRatio']:.2f})")
     if min_fs is not None and min_fs < thresholds["minFontSizePx"]:
         warnings.append(f"STRUCT_MIN_FONT({min_fs}px<{thresholds['minFontSizePx']}px)")
+    if min_pt_target is not None and min_pt_target < min_ok_pt:
+        warnings.append(f"STRUCT_MIN_FONT_PT({min_pt_target}pt<{min_ok_pt}pt@{int(target_mm)}mm)")
     if min_lw is not None and min_lw < thresholds["minLineWidthPx"]:
         warnings.append(f"STRUCT_MIN_LINE_WIDTH({min_lw}px<{thresholds['minLineWidthPx']}px)")
 
@@ -542,11 +658,21 @@ def evaluate_acceptance_gate(
     c_val = render_meta.get("colorHistCorr")
     t_val = render_meta.get("textureRatio")
     g_val = render_meta.get("grayCorr")
+    wm_det = bool(render_meta.get("watermarkDetected"))
+    wm_gray = render_meta.get("wmRobustGrayCorr")
+    wm_edge = render_meta.get("wmRobustEdgeCorr")
+    wm_tex = render_meta.get("wmRobustTextureRatio")
+    min_wm_edge = float(cfg.get("minWmRobustEdgeCorr", 0.50))
+    wm_struct_ok = wm_det and (
+        (isinstance(wm_gray, (int, float)) and float(wm_gray) >= min_gray)
+        or (isinstance(wm_edge, (int, float)) and float(wm_edge) >= min_wm_edge)
+    )
+    wm_tex_ok = wm_det and isinstance(wm_tex, (int, float)) and float(wm_tex) >= min_tex
     if isinstance(c_val, (int, float)) and float(c_val) < min_color and not any("LOW_COLOR_FIDELITY" in w for w in vis_warns):
         vis_warns.append(f"LOW_COLOR_FIDELITY(colorHistCorr={float(c_val):.3f}<{min_color:.2f})")
-    if isinstance(t_val, (int, float)) and float(t_val) < min_tex and not any("OVER_SMOOTHED_OR_SPARSE" in w for w in vis_warns):
+    if isinstance(t_val, (int, float)) and float(t_val) < min_tex and not wm_tex_ok and not any("OVER_SMOOTHED_OR_SPARSE" in w for w in vis_warns):
         vis_warns.append(f"OVER_SMOOTHED_OR_SPARSE(textureRatio={float(t_val):.2f}<{min_tex:.2f})")
-    if isinstance(g_val, (int, float)) and float(g_val) < min_gray and not any("LOW_STRUCTURAL_CORR" in w for w in vis_warns):
+    if isinstance(g_val, (int, float)) and float(g_val) < min_gray and not wm_struct_ok and not any("LOW_STRUCTURAL_CORR" in w for w in vis_warns):
         vis_warns.append(f"LOW_STRUCTURAL_CORR(grayCorr={float(g_val):.3f}<{min_gray:.2f})")
 
     crop_cal = render_meta.get("cropCalibration") if isinstance(render_meta.get("cropCalibration"), dict) else {}

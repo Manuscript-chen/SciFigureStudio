@@ -434,10 +434,10 @@ def import_figure_impl(
         cw, ch = float(fig.get("width") or 900), float(fig.get("height") or 540)
         if ext == ".svg":
             svg_txt = raw_bytes.decode("utf-8", errors="replace")
+            vb, sw, sh = _extract_svg_viewbox_dims(svg_txt)
             ok_s, clean_s = sanitize_svg_markup(svg_txt, allow_image=True)
             if not ok_s:
                 return {"ok": False, "code": "ERR_BAD_REQUEST", "error": clean_s}
-            vb, sw, sh = _extract_svg_viewbox_dims(clean_s)
             fit = min((cw * 0.58) / max(sw, 1), (ch * 0.58) / max(sh, 1), 1.0)
             tw, th = max(48, round(sw * fit)), max(48, round(sh * fit))
             inner = _strip_outer_svg(clean_s)
@@ -480,13 +480,15 @@ def import_figure_impl(
     # Mode 2: Import as a new editable figure slide in the left sidebar
     if ext == ".svg":
         svg_txt = raw_bytes.decode("utf-8", errors="replace")
+        vb, sw, sh = _extract_svg_viewbox_dims(svg_txt)
         ok_s, clean_s = sanitize_svg_markup(svg_txt, allow_image=True)
         if not ok_s:
             return {"ok": False, "code": "ERR_BAD_REQUEST", "error": clean_s}
         editable_dir = store.project_dir / "editable"
         editable_dir.mkdir(parents=True, exist_ok=True)
         out_svg = editable_dir / f"{stem}_{uid}.svg"
-        out_svg.write_text(clean_s, encoding="utf-8")
+        full_svg = f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="{vb}" width="{sw:g}" height="{sh:g}">{clean_s}</svg>'
+        out_svg.write_text(full_svg, encoding="utf-8")
 
         exporters_dir = pathlib.Path(__file__).resolve().parent / "exporters"
         if str(exporters_dir) not in sys.path:
@@ -509,7 +511,6 @@ def import_figure_impl(
                 store.scenes[parsed["id"]] = store._load_scene(parsed["id"])
                 return {"ok": True, "mode": "figure", "figure": parsed, "scene": store.get_scene(parsed["id"])}
             # Fallback if SVG had no top-level block groups: wrap into a custom figure with editable raw_svg
-            vb, sw, sh = _extract_svg_viewbox_dims(clean_s)
             cw = max(360, min(1600, int(round(sw))))
             ch = max(260, min(1600, int(round(sh))))
             fig = append_custom_figure(store.scenes_dir, name=stem, width=cw, height=ch)

@@ -216,6 +216,7 @@ def main() -> int:
     p_as.add_argument("--ids", default="", help="Comma-separated selected element IDs")
     p_as.add_argument("--ref", default="", help="Optional reference image path")
     p_as.add_argument("--profile", default="auto", choices=["auto", "mcm", "cumcm", "nsfc", "nature_science"])
+    p_as.add_argument("--stage", default="auto", choices=["auto", "plan", "retrieve", "draw", "review"])
     p_as.add_argument("--effort", default="medium")
     p_as.add_argument("--timeout", type=int, default=1560)
     p_as.add_argument("--reset-session", action="store_true")
@@ -231,12 +232,19 @@ def main() -> int:
     p_cr.add_argument("--width", type=int, default=960)
     p_cr.add_argument("--height", type=int, default=580)
     p_cr.add_argument("--profile", default="auto", choices=["auto", "mcm", "cumcm", "nsfc", "nature_science"])
+    p_cr.add_argument("--stage", default="auto", choices=["auto", "plan", "retrieve", "draw", "review"])
     p_cr.add_argument("--instruction", default="", help="Figure logic, paper excerpt, or raw data brief (no target reference image)")
     p_cr.add_argument("--instruction-file", default="", help="UTF-8 file containing instruction")
     p_cr.add_argument("--effort", default="medium")
     p_cr.add_argument("--timeout", type=int, default=1560)
     p_cr.add_argument("--out-png", default="", help="Optional output PNG path")
     p_cr.add_argument("--out-pptx", default="", help="Optional native editable PPTX export path")
+
+    p_ru = sub.add_parser("status", help="Inspect or resume-poll an in-app AI run by --run-id")
+    p_ru.add_argument("--run-id", default="", help="Run ID returned by create/assist (empty = active/latest summary)")
+    p_ru.add_argument("--wait", action="store_true", help="Poll until the run finishes or --timeout elapses")
+    p_ru.add_argument("--timeout", type=int, default=1560)
+    p_ru.add_argument("--interval", type=float, default=3.0)
 
     p_ex = sub.add_parser("export", help="Export live SciFigureStudio figure to high-DPI PNG and/or native editable PPTX")
     p_ex.add_argument("--fig", default="")
@@ -358,6 +366,28 @@ def main() -> int:
         print(json.dumps(res_sc, ensure_ascii=False, indent=2))
         return 0 if res_sc.get("ok") else 1
 
+    if args.cmd == "status":
+        import time as _t
+        rid_q = str(args.run_id or "").strip()
+        qs = f"?runId={rid_q}" if rid_q else ""
+        t0 = _t.monotonic()
+        st_r = _http_json(f"{srv}/api/ai/status{qs}", timeout=30)
+        last_stg = str(st_r.get("stage") or "")
+        if args.wait and rid_q and st_r.get("running"):
+            lim = max(10, int(args.timeout or 1560))
+            step = max(0.5, min(15.0, float(args.interval or 3.0)))
+            while st_r.get("running") and (_t.monotonic() - t0 < lim):
+                _t.sleep(step)
+                st_r = _http_json(f"{srv}/api/ai/status{qs}", timeout=30)
+                stg = str(st_r.get("stage") or "")
+                if stg and stg != last_stg:
+                    last_stg = stg
+                    print(f"[{int(_t.monotonic() - t0)}s] {stg}", file=sys.stderr, flush=True)
+            if st_r.get("running") and int(st_r.get("appliedOpsCount") or 0) == 0:
+                st_r = {**st_r, "ok": False, "code": "ERR_AI_TIMEOUT", "timedOut": True}
+        print(json.dumps(st_r, ensure_ascii=False, indent=2))
+        return 0 if st_r.get("ok") is not False else 1
+
     fig_id = _resolve_fig(srv, getattr(args, "fig", ""))
 
     if args.cmd == "render":
@@ -455,7 +485,7 @@ def main() -> int:
         run = _http_json(f"{srv}/api/ai/run", {
             "figId": fid_c, "instruction": instr_c, "selectedIds": [],
             "refImagePath": "", "resetSession": True, "effort": args.effort,
-            "styleProfile": args.profile, "blindCreate": True,
+            "styleProfile": args.profile, "blindCreate": True, "stage": args.stage,
         }, timeout=30)
         if not run.get("ok"):
             print(json.dumps({**run, "figId": fid_c}, ensure_ascii=False, indent=2))
@@ -473,32 +503,40 @@ def main() -> int:
                 print(f"[{int(_t.monotonic() - t0)}s] {stg}", file=sys.stderr, flush=True)
             if not st.get("running"):
                 break
-        ren = _http_json(f"{srv}/api/render", {"figId": fid_c, "outPath": args.out_png, "scale": 2.5}, timeout=120)
+        if st.get("running") and int(st.get("appliedOpsCount") or 0) == 0:
+            st = {**st, "ok": False, "code": "ERR_AI_TIMEOUT", "timedOut": True}
+        non_draw_stage = args.stage in ("plan", "retrieve", "review")
+        ren: Dict[str, Any] = {}
         pptx_out = ""
-        if args.out_pptx and ren.get("svgPath") and pathlib.Path(ren["svgPath"]).exists():
-            svg_txt = pathlib.Path(ren["svgPath"]).read_text(encoding="utf-8")
-            ex = _http_json(f"{srv}/api/export/pptx", {"figId": fid_c, "svg": svg_txt}, timeout=120)
-            ex_path = ex.get("pptxPath") or ex.get("path") or ""
-            if ex.get("ok") and ex_path:
-                import shutil as _sh
-                pathlib.Path(args.out_pptx).parent.mkdir(parents=True, exist_ok=True)
-                _sh.copy2(ex_path, args.out_pptx)
-                pptx_out = args.out_pptx
-        out_obj = {"ok": bool(st.get("ok") and ren.get("ok") and int(ren.get("elementCount") or 0) > 0), "figId": fid_c, "runId": rid, "profile": args.profile, "elapsedSec": round(_t.monotonic() - t0, 1), "ai": st, "render": ren, "pptxPath": pptx_out}
+        if not non_draw_stage or args.out_png or args.out_pptx:
+            ren = _http_json(f"{srv}/api/render", {"figId": fid_c, "outPath": args.out_png, "scale": 2.5}, timeout=120)
+            if args.out_pptx and ren.get("svgPath") and pathlib.Path(ren["svgPath"]).exists():
+                svg_txt = pathlib.Path(ren["svgPath"]).read_text(encoding="utf-8")
+                ex = _http_json(f"{srv}/api/export/pptx", {"figId": fid_c, "svg": svg_txt}, timeout=120)
+                ex_path = ex.get("pptxPath") or ex.get("path") or ""
+                if ex.get("ok") and ex_path:
+                    import shutil as _sh
+                    pathlib.Path(args.out_pptx).parent.mkdir(parents=True, exist_ok=True)
+                    _sh.copy2(ex_path, args.out_pptx)
+                    pptx_out = args.out_pptx
+        ok_final = bool(st.get("ok")) if non_draw_stage else bool(st.get("ok") and ren.get("ok") and int(ren.get("elementCount") or 0) > 0)
+        out_obj = {"ok": ok_final, "code": str(st.get("code") or ""), "stage": args.stage, "figId": fid_c, "runId": rid, "profile": args.profile, "elapsedSec": round(_t.monotonic() - t0, 1), "ai": st, "render": ren, "pptxPath": pptx_out}
         print(json.dumps(out_obj, ensure_ascii=False, indent=2))
         return 0 if out_obj["ok"] else 1
 
     if args.cmd == "export":
         from export_auditor import audit_svg_export_legibility
         fid_e = _resolve_fig(srv, args.fig)
+        boot_e = _http_json(f"{srv}/api/bootstrap?fig={fid_e}")
+        sp_e = str((((boot_e.get("scenes") or {}).get(fid_e) or {}).get("meta") or {}).get("styleProfileInjected") or "")
         ren = _http_json(f"{srv}/api/render", {"figId": fid_e, "outPath": args.out_png, "scale": args.scale}, timeout=120)
         pptx_out = ""
         legibility = None
         if ren.get("svgPath") and pathlib.Path(ren["svgPath"]).exists():
             svg_txt = pathlib.Path(ren["svgPath"]).read_text(encoding="utf-8")
-            legibility = audit_svg_export_legibility(svg_txt, venue_spec=getattr(args, "venue", "nsfc_a4"))
+            legibility = audit_svg_export_legibility(svg_txt, venue_spec=getattr(args, "venue", ""), style_profile=sp_e)
             if args.out_pptx:
-                ex = _http_json(f"{srv}/api/export/pptx", {"figId": fid_e, "svg": svg_txt}, timeout=120)
+                ex = _http_json(f"{srv}/api/export/pptx", {"figId": fid_e, "svg": svg_txt, "venueSpec": getattr(args, "venue", "")}, timeout=120)
                 ex_path = ex.get("pptxPath") or ex.get("path") or ""
                 if ex.get("ok") and ex_path:
                     import shutil as _sh
@@ -515,7 +553,7 @@ def main() -> int:
         run = _http_json(f"{srv}/api/ai/run", {
             "figId": fig_id, "instruction": instr_a, "selectedIds": sel,
             "refImagePath": args.ref, "resetSession": args.reset_session, "effort": args.effort,
-            "styleProfile": args.profile,
+            "styleProfile": args.profile, "stage": args.stage,
         }, timeout=30)
         if not run.get("ok"):
             print(json.dumps(run, ensure_ascii=False, indent=2))
@@ -533,7 +571,7 @@ def main() -> int:
             if not st.get("running"):
                 print(json.dumps(st, ensure_ascii=False, indent=2))
                 return 0 if st.get("ok") else 1
-        print(json.dumps({"ok": False, "error": "assist timeout", "runId": rid}, ensure_ascii=False))
+        print(json.dumps({"ok": False, "code": "ERR_AI_TIMEOUT", "timedOut": True, "error": "assist timeout", "runId": rid}, ensure_ascii=False))
         return 1
 
     if args.cmd == "save-template":

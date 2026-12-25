@@ -146,6 +146,7 @@ class WarmAgyWorker:
         project_dir: pathlib.Path,
         run_id: str,
         on_event: Callable[[str, str, str, str], None],
+        timeout_sec: float = 1500.0,
     ) -> Tuple[bool, str, str, int]:
         """Send one user turn on the warm NDJSON pipe and stream events until `result`."""
         self._ready_ev.wait(timeout=25.0)
@@ -154,10 +155,22 @@ class WarmAgyWorker:
 
         self.busy = True
         self.last_used = time.monotonic()
+        t_start = self.last_used
         stream_parts: List[str] = []
         final_reply = ""
         ok = False
         rc = 0
+        timed_out = [False]
+        eff_timeout = max(30.0, float(timeout_sec or 1500.0))
+
+        def _on_timeout() -> None:
+            timed_out[0] = True
+            LOGGER.warning("agy worker timed out after %.0fs (run=%s); killing process", eff_timeout, run_id)
+            self.kill()
+
+        timer = threading.Timer(eff_timeout, _on_timeout)
+        timer.daemon = True
+        timer.start()
         try:
             payload = {"event": "user", "message": {"role": "user", "content": prompt}}
             self._proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
@@ -185,11 +198,11 @@ class WarmAgyWorker:
                     res_obj = evt.get("result")
                     st = str(res_obj.get("status") or "SUCCESS").upper() if isinstance(res_obj, dict) else "SUCCESS"
                     ok = st in ("SUCCESS", "OK", "")
-                    rc = 0 if ok else 1
+                    rc = 0 if ok else (124 if "TIMEOUT" in st else 1)
                     self.turns_completed += 1
                     break
             else:
-                # EOF reached unexpectedly (process terminated or cancelled)
+                # EOF reached unexpectedly (process terminated, timed out, or cancelled)
                 self.dead = True
                 err_out = self._proc.stderr.read().strip() if self._proc.stderr else ""
                 rc = self._proc.poll() if self._proc.poll() is not None else -1
@@ -200,9 +213,13 @@ class WarmAgyWorker:
             final_reply = str(exc)
             rc = -1
         finally:
+            timer.cancel()
             self.busy = False
             self.last_used = time.monotonic()
+        elapsed = self.last_used - t_start
         reply = final_reply or "".join(stream_parts).strip()
+        if timed_out[0] or rc == 124 or (not ok and elapsed >= eff_timeout - 1.0):
+            return False, reply or f"AI 执行超过 {int(eff_timeout)} 秒超时。", self.session_id, -124
         return ok, reply, self.session_id, rc
 
 

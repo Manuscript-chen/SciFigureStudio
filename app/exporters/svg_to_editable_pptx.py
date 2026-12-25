@@ -408,11 +408,15 @@ def _extract_svg_layers_playwright(svg_path: pathlib.Path, work_dir: pathlib.Pat
             elif u["kind"] == "snap":
                 bb = u["bb"]
                 pad = 4.0
-                cx = max(0.0, bb["x"] - pad)
-                cy = max(0.0, bb["y"] - pad)
-                cw = min(vw - cx, bb["w"] + pad * 2)
-                ch = min(vh - cy, bb["h"] + pad * 2)
-                if cw < 2 or ch < 2:
+                raw_x = float(bb.get("x", 0.0) or 0.0)
+                raw_y = float(bb.get("y", 0.0) or 0.0)
+                raw_w = max(2.0, float(bb.get("w", 0.0) or 0.0))
+                raw_h = max(2.0, float(bb.get("h", 0.0) or 0.0))
+                cx = max(0.0, min(max(0.0, float(vw) - 2.0), raw_x - pad))
+                cy = max(0.0, min(max(0.0, float(vh) - 2.0), raw_y - pad))
+                cw = max(2.0, min(float(vw) - cx, raw_w + pad * 2.0))
+                ch = max(2.0, min(float(vh) - cy, raw_h + pad * 2.0))
+                if cw < 2.0 or ch < 2.0 or cx >= float(vw) or cy >= float(vh):
                     continue
                 # Show ONLY this unit (and its ancestors)
                 page.evaluate("""(uid) => {
@@ -429,7 +433,16 @@ def _extract_svg_layers_playwright(svg_path: pathlib.Path, work_dir: pathlib.Pat
                   });
                 }""", u["id"])
                 fp = out_dir / f"{u['id']}.png"
-                page.screenshot(path=str(fp), omit_background=True, clip={"x": cx, "y": cy, "width": cw, "height": ch})
+                snap_ok = True
+                try:
+                    page.screenshot(
+                        path=str(fp),
+                        omit_background=True,
+                        clip={"x": round(cx, 2), "y": round(cy, 2), "width": max(2.0, round(cw, 2)), "height": max(2.0, round(ch, 2))},
+                    )
+                except Exception as exc:  # noqa: BLE001 - guard zero-width/off-viewport clips from HTTP 500
+                    LOGGER.warning("PPTX snap %s skipped (clip %.1fx%.1f @ %.1f,%.1f): %s", u["id"], cw, ch, cx, cy, exc)
+                    snap_ok = False
                 # Hide back
                 page.evaluate("""(uid) => {
                   const svg = document.querySelector('svg');
@@ -440,8 +453,9 @@ def _extract_svg_layers_playwright(svg_path: pathlib.Path, work_dir: pathlib.Pat
                   let cur = target.parentElement;
                   while (cur && cur !== svg) { cur.style.visibility = 'hidden'; cur = cur.parentElement; }
                 }""", u["id"])
-                u["png"] = str(fp)
-                u["clip"] = {"x": cx, "y": cy, "w": cw, "h": ch}
+                if snap_ok and fp.exists():
+                    u["png"] = str(fp)
+                    u["clip"] = {"x": cx, "y": cy, "w": cw, "h": ch}
 
         browser.close()
     return meta

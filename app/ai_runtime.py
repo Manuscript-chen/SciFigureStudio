@@ -104,12 +104,14 @@ class AIJobTracker:
         self._lock = threading.Lock()
         self._jobs: Dict[str, Dict[str, Any]] = {}
 
-    def start(self, fig_id: str, instruction: str, ref_path: str) -> str:
+    def start(self, fig_id: str, instruction: str, ref_path: str, stage_name: str = "auto") -> str:
         run_id = f"run_{uuid.uuid4().hex[:8]}"
         with self._lock:
             self._jobs[run_id] = {
                 "runId": run_id, "figId": fig_id, "running": True, "ok": None,
-                "cancelled": False, "startedAt": time.time(), "endedAt": None,
+                "cancelled": False, "timedOut": False, "code": "",
+                "stageName": str(stage_name or "auto").strip().lower(),
+                "appliedOpsCount": 0, "startedAt": time.time(), "endedAt": None,
                 "stage": "启动内置 AI 共绘...", "reply": "", "exitCode": None,
                 "refImagePath": ref_path, "instruction": instruction[:160],
             }
@@ -123,6 +125,17 @@ class AIJobTracker:
         with self._lock:
             if run_id in self._jobs:
                 self._jobs[run_id]["stage"] = stage
+
+    def record_applied_ops(self, run_id: str, count: int) -> None:
+        if not run_id or count <= 0:
+            return
+        with self._lock:
+            if run_id in self._jobs:
+                self._jobs[run_id]["appliedOpsCount"] = int(self._jobs[run_id].get("appliedOpsCount") or 0) + int(count)
+
+    def get_applied_ops(self, run_id: str) -> int:
+        with self._lock:
+            return int((self._jobs.get(run_id) or {}).get("appliedOpsCount") or 0)
 
     def mark_cancelled(self, fig_id: str = "", run_id: str = "") -> List[str]:
         marked: List[str] = []
@@ -142,15 +155,30 @@ class AIJobTracker:
         with self._lock:
             return bool(self._jobs.get(run_id, {}).get("cancelled"))
 
-    def finish(self, run_id: str, *, ok: bool, cancelled: bool, reply: str, exit_code: int) -> None:
+    def finish(
+        self,
+        run_id: str,
+        *,
+        ok: bool,
+        cancelled: bool,
+        reply: str,
+        exit_code: int,
+        code: str = "",
+        timed_out: bool = False,
+        applied_ops_count: Optional[int] = None,
+    ) -> None:
         with self._lock:
             if run_id in self._jobs:
                 j = self._jobs[run_id]
                 j["running"] = False
                 j["ok"] = ok
                 j["cancelled"] = cancelled
+                j["timedOut"] = bool(timed_out)
+                j["code"] = str(code or "")
                 j["reply"] = reply
                 j["exitCode"] = exit_code
+                if applied_ops_count is not None:
+                    j["appliedOpsCount"] = int(applied_ops_count)
                 j["endedAt"] = time.time()
 
     def get(self, run_id: str = "") -> Dict[str, Any]:

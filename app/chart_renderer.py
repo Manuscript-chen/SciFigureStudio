@@ -16,7 +16,7 @@ from chart_data_utils import (
     smooth_curve as _smooth_curve,
     to_float as _to_float,
 )
-from chart_fonts import ensure_cjk_fonts, family_chain
+from chart_fonts import enforce_figure_font_tiers, ensure_cjk_fonts, family_chain, resolve_locked_font_tiers
 import csv
 import hashlib
 import io
@@ -701,8 +701,12 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
     except (ValueError, csv.Error) as exc:
         return {"ok": False, "code": "ERR_CHART_DATA", "error": str(exc)}
     is_bl = bool(spec.get("borderless", False))
+    locked_tiers = resolve_locked_font_tiers(spec, font_size)
+    if locked_tiers:
+        font_size = float(locked_tiers["body"])
     opts = {
         "fontSize": font_size, "fontFamily": str(spec.get("fontFamily") or "").strip(),
+        "fontTiers": locked_tiers,
         "showLegend": show_legend and not is_bl, "showSig": show_sig and not is_bl,
         "variant": str(spec.get("variant") or "classic").strip().lower(), "borderless": is_bl,
         "styleSpec": spec.get("styleSpec") if isinstance(spec.get("styleSpec"), dict) else {},
@@ -784,7 +788,10 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
                             sp.set_visible(False)
                         fig.subplots_adjust(left=0.02, right=0.98, bottom=0.03, top=0.97)
                     else:
+                        enforce_figure_font_tiers(fig, locked_tiers)
                         fig.tight_layout(pad=0.65)
+                if locked_tiers:
+                    enforce_figure_font_tiers(fig, locked_tiers)
                 buf = io.BytesIO()
                 fig.savefig(buf, format="svg", transparent=transparent)
                 raw = buf.getvalue().decode("utf-8")
@@ -808,7 +815,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
             if len(parts) == 4:
                 rw, rh = round(parts[2], 1), round(parts[3], 1)
 
-        sig_hash = hashlib.sha1(f"{chart_type}|{palette_id}|{title}|{spec.get('csvData','')}|{width_px}|{height_px}|{opts['borderless']}".encode("utf-8")).hexdigest()[:8]
+        sig_hash = hashlib.sha1(f"{chart_type}|{palette_id}|{title}|{spec.get('csvData','')}|{width_px}|{height_px}|{opts['borderless']}|{locked_tiers}".encode("utf-8")).hexdigest()[:8]
         svg = _namespace_svg_ids(svg, f"ch{sig_hash}")
         svg = re.sub(r'xlink:href="(#[^"]+)"', r'xlink:href="\1" href="\1"', svg)
         svg = re.sub(r'\s+(?:width|height)="[^"]+"', "", svg, count=2)
@@ -820,6 +827,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "ok": True, "chartType": chart_type, "svg": svg, "innerGroup": inner,
             "rawW": rw, "rawH": rh, "width": round(width_px, 1), "height": round(height_px, 1),
+            "fontTiers": locked_tiers,
             "warnings": plot_warnings, "qualityPass": len(plot_warnings) == 0,
         }
     except (ValueError, RuntimeError, IndexError, TypeError) as exc:

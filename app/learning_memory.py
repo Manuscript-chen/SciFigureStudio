@@ -70,9 +70,22 @@ def extract_edit_trace(project_dir: pathlib.Path, fig_meta: Dict[str, Any], sc: 
         if bc.get("locked"):
             locks_n += 1
 
-    added_conns = sum(1 for a in sc.get("addedItems", []) if a.get("addType") == "connector")
-    added_shapes = sum(1 for a in sc.get("addedItems", []) if a.get("addType") == "shape")
-    added_texts = sum(1 for a in sc.get("addedItems", []) if a.get("addType") == "text")
+    added_items = [a for a in (sc.get("addedItems") or []) if isinstance(a, dict)]
+    prov = (sc.get("meta") or {}).get("provenance") if isinstance(sc.get("meta"), dict) else {}
+    ai_hist = sc.get("aiHistory") if isinstance(sc.get("aiHistory"), list) else []
+    has_ai_build = bool((prov or {}).get("actor") in ("ai", "external_script") or any(isinstance(h, dict) and h.get("actor") in ("ai", "external_script") for h in ai_hist))
+    is_pure_ai = bool(has_ai_build and not (prov or {}).get("manualModified") and not any(a.get("createdBy") == "human" for a in added_items))
+
+    def _is_human_added(a: Dict[str, Any]) -> bool:
+        cb = str(a.get("createdBy") or "").strip().lower()
+        if cb:
+            return cb == "human"
+        return not is_pure_ai
+
+    added_conns = sum(1 for a in added_items if a.get("addType") == "connector")
+    human_added_conns = sum(1 for a in added_items if a.get("addType") == "connector" and _is_human_added(a))
+    added_shapes = sum(1 for a in added_items if a.get("addType") == "shape")
+    added_texts = sum(1 for a in added_items if a.get("addType") == "text")
 
     lessons: List[Dict[str, Any]] = []
     if halo_n >= 1:
@@ -93,11 +106,11 @@ def extract_edit_trace(project_dir: pathlib.Path, fig_meta: Dict[str, Any], sc: 
             "summary": f"本图你手动替换了 {len(swaps)} 处图形组件（{'; '.join(swaps[:2])}），同项目后续图优先沿用选中风格。",
             "suggestedTier": "project",
         })
-    if added_conns >= 1:
+    if human_added_conns >= 1:
         lessons.append({
             "id": "lesson_conns", "category": "结构联动",
-            "summary": f"本图你额外补画了 {added_conns} 条连线箭头，AI 初稿需要补全模块之间的指向关系。",
-            "suggestedTier": "skill_proposal" if added_conns >= 2 else "project",
+            "summary": f"本图你额外补画了 {human_added_conns} 条连线箭头，AI 初稿需要补全模块之间的指向关系。",
+            "suggestedTier": "skill_proposal" if human_added_conns >= 2 else "project",
         })
     if moves_n + scales_n >= 3:
         lessons.append({
@@ -105,7 +118,7 @@ def extract_edit_trace(project_dir: pathlib.Path, fig_meta: Dict[str, Any], sc: 
             "summary": f"本图你手动调整了 {moves_n} 处位置和 {scales_n} 处缩放，后续 AI 完稿前应先运行对齐和等距分布。",
             "suggestedTier": "user_pref",
         })
-    if sc.get("paletteId") != "original" or sc.get("canvasBgId") != "pure_white":
+    if not is_pure_ai and (sc.get("paletteId") != "original" or sc.get("canvasBgId") != "pure_white"):
         lessons.append({
             "id": "lesson_palette", "category": "配色与纸底",
             "summary": f"本图选用了配色“{sc.get('paletteId')}”和纸底“{sc.get('canvasBgId')}”，可在同一课题的配图中保持一致。",
@@ -123,10 +136,12 @@ def extract_edit_trace(project_dir: pathlib.Path, fig_meta: Dict[str, Any], sc: 
         "project": project_dir.name,
         "figId": fig_id,
         "figName": fig_meta.get("name", fig_id),
+        "pureAiBuilt": is_pure_ai,
         "stats": {
             "white_halos": halo_n, "punct_fixes": len(punct_fixes), "swaps": len(swaps),
             "moves": moves_n, "scales": scales_n, "deletes": deletes_n, "locks": locks_n,
-            "added_connectors": added_conns, "added_shapes": added_shapes, "added_texts": added_texts,
+            "added_connectors": added_conns, "human_added_connectors": human_added_conns,
+            "added_shapes": added_shapes, "added_texts": added_texts,
             "ai_undo_count": sc.get("aiUndoCount", 0),
         },
         "lessons": lessons,

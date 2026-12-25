@@ -9,6 +9,7 @@ import subprocess
 import sys
 from typing import Any, Dict, Optional, Tuple
 
+from acceptance_gate import resolve_profile_column_spec
 from browser_pool import render_svg_to_pdf, render_svg_to_png
 from chart_recommender import inspect_exported_png
 from export_auditor import audit_svg_export_legibility
@@ -50,7 +51,8 @@ def export_publication_png(
     out_dir: Optional[pathlib.Path] = None,
     *,
     fig_id: str = "",
-    venue_spec: str = "nsfc_a4",
+    venue_spec: str = "",
+    style_profile: str = "",
 ) -> Dict[str, Any]:
     """Save clean edited SVG atomically and render 600-DPI color + grayscale PNG with venue audit."""
     safe = _safe_name(fig_name, fig_id)
@@ -70,7 +72,9 @@ def export_publication_png(
             "svgPath": str(svg_path),
         }
 
-    spec = VENUE_SPECS.get(str(venue_spec or "nsfc_a4"), VENUE_SPECS["nsfc_a4"])
+    col_spec = resolve_profile_column_spec(style_profile=style_profile, venue_spec=venue_spec)
+    eff_venue = col_spec["venueSpec"]
+    spec = VENUE_SPECS.get(eff_venue, VENUE_SPECS["nsfc_a4"])
     cmd = [
         sys.executable, str(render_py),
         str(svg_path), str(png_path),
@@ -83,7 +87,7 @@ def export_publication_png(
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     ok = png_path.exists()
     img_check = inspect_exported_png(png_path) if ok else {"ok": False, "blankRisk": True, "issues": ["未生成 PNG"]}
-    legibility = audit_svg_export_legibility(svg_text, venue_spec=venue_spec)
+    legibility = audit_svg_export_legibility(svg_text, venue_spec=eff_venue, style_profile=style_profile)
     return {
         "ok": ok and not img_check.get("blankRisk"),
         "code": "" if (ok and not img_check.get("blankRisk")) else "ERR_EXPORT_FAILED",
@@ -105,6 +109,8 @@ def export_publication_pdf(
     out_dir: Optional[pathlib.Path] = None,
     *,
     fig_id: str = "",
+    venue_spec: str = "",
+    style_profile: str = "",
 ) -> Dict[str, Any]:
     """Export an infinite-zoom pure-vector PDF directly usable in LaTeX/Overleaf (\\includegraphics)."""
     safe = _safe_name(fig_name, fig_id)
@@ -115,7 +121,7 @@ def export_publication_pdf(
     atomic_write_text(svg_path, svg_text)
 
     vw, vh = _parse_svg_dims(svg_text)
-    legibility = audit_svg_export_legibility(svg_text, venue_spec="nsfc_a4")
+    legibility = audit_svg_export_legibility(svg_text, venue_spec=venue_spec, style_profile=style_profile)
     try:
         pdf_bytes = render_svg_to_pdf(svg_text, vw, vh)
         tmp = pdf_path.with_suffix(".pdf.tmp")
@@ -134,6 +140,8 @@ def export_native_pptx(
     out_dir: Optional[pathlib.Path] = None,
     *,
     fig_id: str = "",
+    venue_spec: str = "",
+    style_profile: str = "",
 ) -> Dict[str, Any]:
     """Save clean edited SVG atomically and convert it directly into a native editable PPTX."""
     safe = _safe_name(fig_name, fig_id)
@@ -178,7 +186,7 @@ def export_native_pptx(
         "svgPath": str(svg_path),
         "pptxPath": str(pptx_path) if pptx_path.exists() else "",
         "auditErrors": audit_errs,
-        "legibilityReport": audit_svg_export_legibility(svg_text, venue_spec="nsfc_a4"),
+        "legibilityReport": audit_svg_export_legibility(svg_text, venue_spec=venue_spec, style_profile=style_profile),
         "log": (res.stdout + "\n" + res.stderr).strip(),
     }
 

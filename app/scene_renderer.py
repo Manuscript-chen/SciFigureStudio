@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import io
 import logging
+import os
 import pathlib
 import sys
 import threading
@@ -21,6 +22,7 @@ from acceptance_gate import (
     compute_structural_audit,
     compute_visual_metrics_arrays,
     evaluate_acceptance_gate,
+    is_watermarked_reference,
     load_gate_config,
     normalize_provenance,
     parse_regions_arg,
@@ -28,7 +30,8 @@ from acceptance_gate import (
 )
 
 LOGGER = logging.getLogger("scifigure.renderer")
-_RENDER_LOCK = threading.Lock()
+_RENDER_CONCURRENCY = max(1, min(4, int(os.environ.get("SCIFIGURE_RENDER_CONCURRENCY", "2") or 2)))
+_RENDER_SEMAPHORE = threading.BoundedSemaphore(_RENDER_CONCURRENCY)
 APP_DIR = pathlib.Path(__file__).resolve().parent
 EXPORTERS_DIR = APP_DIR / "exporters"
 
@@ -121,6 +124,7 @@ def _make_diff_diagnostics(
     compare_crop: Optional[Any] = None,
     compare_regions: Optional[List[Dict[str, Any]]] = None,
     gate_cfg: Optional[Dict[str, Any]] = None,
+    watermarked_ref: bool = False,
 ) -> Dict[str, Any]:
     """Build 50/50 overlay + residual heatmap PNG and return full + local panel visual fidelity diagnostics."""
     try:
@@ -136,6 +140,7 @@ def _make_diff_diagnostics(
             min_color=float(cfg.get("minColorHistCorr", 0.65)),
             min_texture=float(cfg.get("minTextureRatio", 0.45)),
             min_gray=float(cfg.get("minGrayCorr", 0.55)),
+            watermarked_ref=watermarked_ref,
         )
         mae = full_m["mae"]
         corr = full_m["grayCorr"]
@@ -195,6 +200,11 @@ def _make_diff_diagnostics(
             "grayCorr": round(corr, 4),
             "colorHistCorr": round(color_hist_corr, 4),
             "textureRatio": round(tex_ratio, 3),
+            "watermarkDetected": bool(full_m.get("watermarkDetected")),
+            "watermarkVeilRatio": full_m.get("watermarkVeilRatio"),
+            "wmRobustGrayCorr": full_m.get("wmRobustGrayCorr"),
+            "wmRobustEdgeCorr": full_m.get("wmRobustEdgeCorr"),
+            "wmRobustTextureRatio": full_m.get("wmRobustTextureRatio"),
             "visualFidelityWarnings": vis_warns,
             "panelMetrics": panel_diag["panelMetrics"],
             "localPanelWarnings": panel_diag["localPanelWarnings"],
@@ -247,7 +257,7 @@ def render_live_figure(
     dpr = max(1.0, min(3.5, float(scale or 2.0)))
 
     try:
-        with _RENDER_LOCK:
+        with _RENDER_SEMAPHORE:
             with sync_playwright() as p:
                 browser = launch_headless_chromium(p)
                 try:
@@ -407,11 +417,44 @@ def render_live_figure(
                                     let smallCloud = false;
                                     try { const gb0 = g.getBBox(); smallCloud = Boolean(gb0 && gb0.width < 92 && gb0.height < 92); } catch (e) {}
                                     let collinearLegend = false;
+                                    let regularBubbleGrid = false;
                                     if (circles.length >= 28) {
-                                        const cxs = circles.map((c) => parseFloat(c.getAttribute("cx") || "0")).filter(Number.isFinite);
+                                        const pts = circles.map((c) => ({
+                                            cx: parseFloat(c.getAttribute("cx") || "NaN"),
+                                            cy: parseFloat(c.getAttribute("cy") || "NaN"),
+                                        })).filter((p) => Number.isFinite(p.cx) && Number.isFinite(p.cy));
+                                        const cxs = pts.map((p) => p.cx);
                                         if (cxs.length >= 28 && (Math.max(...cxs) - Math.min(...cxs)) <= 3.0) collinearLegend = true;
+                                        if (!collinearLegend && pts.length >= 28) {
+                                            const cluster1D = (vals, tol = 2.5) => {
+                                                const sorted = [...vals].sort((a, b) => a - b);
+                                                const centers = [];
+                                                for (const v of sorted) {
+                                                    if (!centers.length || Math.abs(v - centers[centers.length - 1]) > tol) centers.push(v);
+                                                }
+                                                return centers;
+                                            };
+                                            const ux = cluster1D(pts.map((p) => p.cx), 2.5);
+                                            const uy = cluster1D(pts.map((p) => p.cy), 2.5);
+                                            if (ux.length >= 2 && uy.length >= 2 && ux.length <= 32 && uy.length <= 32) {
+                                                const cap = ux.length * uy.length;
+                                                const fillRatio = pts.length / Math.max(1, cap);
+                                                const spacingOk = (arr) => {
+                                                    if (arr.length <= 2) return true;
+                                                    const ds = [];
+                                                    for (let i = 1; i < arr.length; i++) ds.push(arr[i] - arr[i - 1]);
+                                                    const mean = ds.reduce((a, b) => a + b, 0) / ds.length;
+                                                    if (mean <= 1e-3) return false;
+                                                    const sd = Math.sqrt(ds.reduce((a, d) => a + (d - mean) ** 2, 0) / ds.length);
+                                                    return (sd / mean) <= 0.35;
+                                                };
+                                                if (fillRatio >= 0.45 && pts.length <= cap * 1.15 && spacingOk(ux) && spacingOk(uy)) {
+                                                    regularBubbleGrid = true;
+                                                }
+                                            }
+                                        }
                                     }
-                                    if (circles.length >= 28 && polys.length <= 2 && paths.length <= 3 && lines.length < 6 && !hasRadGrad && !smallCloud && !collinearLegend) {
+                                    if (circles.length >= 28 && polys.length <= 2 && paths.length <= 3 && lines.length < 6 && !hasRadGrad && !smallCloud && !collinearLegend && !regularBubbleGrid) {
                                         placeholderDotWarnings.push({ id: bid, circleCount: circles.length, hint: "High-count raw SVG circle spam; replace with real open-licensed photo via search --mode asset --kind photo." });
                                     }
                                     // Detect stick-figure human (tiny head circle + >=4 bare stroke lines, zero filled body polygons/paths)
@@ -500,13 +543,16 @@ def render_live_figure(
                 oob_count += 1
 
         gate_cfg = load_gate_config()
-        structural_audit = compute_structural_audit(structural_raw, vw, vh, gate_cfg=gate_cfg)
+        sc_for_audit = store.get_scene(fig_id)
+        injected_profile = str((sc_for_audit.get("meta") or {}).get("styleProfileInjected") or "")
+        structural_audit = compute_structural_audit(structural_raw, vw, vh, gate_cfg=gate_cfg, style_profile=injected_profile)
         crop_cal = resolve_compare_crop(compare_ref, compare_crop, fig_key=fig_id, config_path=crop_config_path) if compare_ref else {"crop": None, "source": "no_compare", "fixed": True, "label": "无参考图"}
         eff_crop = crop_cal.get("crop")
+        is_wm_ref = is_watermarked_reference(compare_ref, fig_key=fig_id, config_path=crop_config_path) if compare_ref else False
 
         regions = parse_regions_arg(compare_regions, vw, vh)
         if not regions and auto_panels:
-            sc_now = store.get_scene(fig_id)
+            sc_now = sc_for_audit
             for it in sc_now.get("addedItems") or []:
                 if not isinstance(it, dict) or it.get("hidden"):
                     continue
@@ -526,6 +572,7 @@ def render_live_figure(
             diff_diag = _make_diff_diagnostics(
                 compare_ref, png_bytes, diff_target, vw, vh,
                 compare_crop=eff_crop, compare_regions=regions or None, gate_cfg=gate_cfg,
+                watermarked_ref=is_wm_ref,
             )
 
         with store._lock:
@@ -550,6 +597,11 @@ def render_live_figure(
                 "grayCorr": diff_diag.get("grayCorr"),
                 "colorHistCorr": diff_diag.get("colorHistCorr"),
                 "textureRatio": diff_diag.get("textureRatio"),
+                "watermarkDetected": diff_diag.get("watermarkDetected"),
+                "watermarkVeilRatio": diff_diag.get("watermarkVeilRatio"),
+                "wmRobustGrayCorr": diff_diag.get("wmRobustGrayCorr"),
+                "wmRobustEdgeCorr": diff_diag.get("wmRobustEdgeCorr"),
+                "wmRobustTextureRatio": diff_diag.get("wmRobustTextureRatio"),
                 "visualFidelityWarnings": diff_diag.get("visualFidelityWarnings") or [],
                 "panelMetrics": diff_diag.get("panelMetrics") or [],
                 "localPanelWarnings": diff_diag.get("localPanelWarnings") or [],

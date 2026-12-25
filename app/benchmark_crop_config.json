@@ -1,6 +1,10 @@
 {
   "schema": "scifigure-benchmark-crop-config-v1",
-  "description": "Fixed body-only compare-crop definitions [x, y, w, h] (normalized 0..1 or pixels) for benchmark figures. Ad-hoc CLI --compare-crop values not registered here are flagged as non-fixed calibration and blocked from built-in template promotion.",
+  "description": "Fixed body-only compare-crop definitions [x, y, w, h] (normalized 0..1 or pixels) and watermarked reference stems for benchmark figures. Ad-hoc CLI --compare-crop values not registered here are flagged as non-fixed calibration and blocked from built-in template promotion.",
+  "watermarkedReferences": [
+    "02_mcm_146_p4_c1",
+    "03_cumcm_33_p15"
+  ],
   "crops": {
     "oa_13_alphafold_p2": {
       "crop": [0.0, 0.0, 1.0, 0.79],
@@ -12,6 +16,16 @@
       "reason": "Exclude bottom journal caption strip",
       "registeredAt": "2026-12-25"
     },
+    "oa_15_af3_p2": {
+      "crop": [0.0, 0.0, 1.0, 0.72],
+      "reason": "Exclude bottom journal caption below AlphaFold 3 Fig 2 artwork body",
+      "registeredAt": "2026-12-25"
+    },
+    "oa_16_af3_p3": {
+      "crop": [0.062, 0.0, 1.0, 0.803],
+      "reason": "Exclude left margin strip and bottom caption on AlphaFold 3 Fig 3",
+      "registeredAt": "2026-12-25"
+    },
     "oa_22_fluoride_p3": {
       "crop": [0.0, 0.0, 1.0, 0.862],
       "reason": "Exclude bottom journal caption strip",
@@ -20,6 +34,11 @@
     "oa_23_dengue_p3": {
       "crop": [0.0, 0.0, 1.0, 0.84],
       "reason": "Exclude bottom journal caption strip",
+      "registeredAt": "2026-12-25"
+    },
+    "oa_24_dengue_p4": {
+      "crop": [0.0, 0.0, 1.0, 0.855],
+      "reason": "Exclude bottom journal caption strip on Dengue Fig 4",
       "registeredAt": "2026-12-25"
     },
     "oa_25_cortex_p3": {

@@ -313,6 +313,7 @@ class SceneStore:
                 if len(cps) > 30:
                     del cps[:-30]
 
+            pre_added_ids = {str(x.get("id") or "") for x in (sc.get("addedItems") or []) if isinstance(x, dict)}
             results: List[Dict[str, Any]] = []
             for idx, op in enumerate(ops):
                 act = (op.get("op") or "").strip().lower()
@@ -322,6 +323,9 @@ class SceneStore:
                 except (KeyError, TypeError, ValueError, OSError) as exc:
                     LOGGER.warning("Op %s failed at index %d: %s", act, idx, exc)
                     results.append({"index": idx, "op": act, "ok": False, "code": "ERR_INVALID_OP", "error": str(exc)})
+            for it_new in sc.get("addedItems") or []:
+                if isinstance(it_new, dict) and str(it_new.get("id") or "") not in pre_added_ids and not it_new.get("createdBy"):
+                    it_new["createdBy"] = actor
 
             if not is_pure_rollback and any(r.get("ok") for r in results):
                 sync_bound_connectors_impl(self, sc)
@@ -564,6 +568,8 @@ class SceneStore:
                 "height": float(op.get("h") or op.get("height") or 195),
                 "fontSize": float(op.get("font_size") or op.get("fontSize") or 9.5),
                 "fontFamily": str(op.get("font_family") or op.get("fontFamily") or ""),
+                "fontTiers": op.get("font_tiers") or op.get("fontTiers"),
+                "lockFontTiers": bool(op.get("lock_font_tiers", op.get("lockFontTiers", False))),
                 "cleanSpines": bool(op.get("clean_spines", True)),
                 "showGrid": bool(op.get("show_grid", True)),
                 "showLegend": bool(op.get("show_legend", True)),
@@ -705,12 +711,10 @@ class SceneStore:
             gid = f"grp_{uuid.uuid4().hex[:6]}"
             sc.setdefault("groups", []).append({"id": gid, "name": op.get("name") or f"组合 {len(sc['groups']) + 1}", "memberIds": ids})
             return {"ok": True, "groupId": gid}
-
         if act == "ungroup":
             gid = op.get("group_id")
             sc["groups"] = [g for g in sc.get("groups", []) if g.get("id") != gid]
             return {"ok": True}
-
         if act == "z_order":
             tid = op["id"]
             pos = str(op.get("position", "front"))
@@ -836,9 +840,7 @@ class SceneStore:
     # ------------------------------------------------------------------
     def extract_edit_trace(self, fig_id: str) -> Dict[str, Any]:
         return _extract_edit_trace(self.project_dir, self.get_figure_meta(fig_id) or {}, self.get_scene(fig_id), fig_id)
-
     def save_learning_decisions(self, fig_id: str, decisions: List[Dict[str, str]]) -> Dict[str, int]:
         return _save_learning_decisions(self.project_dir, fig_id, decisions)
-
     def get_relevant_memories(self) -> Dict[str, Any]:
         return _get_relevant_memories(self.project_dir)

@@ -349,9 +349,12 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
             st_cfg_bad, _ = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "effort": "invalid_level"})
             if st_cfg_bad != 400:
                 errs.append(f"POST /api/ai/config accepted invalid effort: {st_cfg_bad}")
-            st_cfg1, cfg1 = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "model": "claude-opus-5-5", "effort": "high"})
+            st_cfg1, cfg1 = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "model": "claude-opus-5-5-high", "effort": "high"})
             if st_cfg1 != 200 or cfg1.get("model") != "claude-opus-5-5" or cfg1.get("effort") != "high":
-                errs.append(f"POST /api/ai/config did not persist model/effort: {cfg1}")
+                errs.append(f"POST /api/ai/config did not normalize/persist model family + effort: {cfg1}")
+            st_cfg2, cfg2 = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "model": "gemini-4-neon-xhigh", "effort": "xhigh"})
+            if st_cfg2 != 200 or cfg2.get("model") != "gemini-4-neon" or cfg2.get("effort") != "xhigh":
+                errs.append(f"POST /api/ai/config did not normalize gemini tier suffix: {cfg2}")
             st_cfg_rst, cfg_rst = _http_req(f"{srv_url}/api/ai/config", payload={"figId": fig_id, "model": "", "effort": "", "resetSessionFigId": fig_id})
             if st_cfg_rst != 200 or cfg_rst.get("model") != "" or cfg_rst.get("effort") != "" or cfg_rst.get("sessionId") != "":
                 errs.append(f"POST /api/ai/config reset failed: {cfg_rst}")

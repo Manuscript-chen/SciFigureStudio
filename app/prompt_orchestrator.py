@@ -384,7 +384,8 @@ def build_staged_prompt_sections(
 
     # stage == "review" -> Independent review/audit context (no drawing-session confirmation bias!)
     independent_ctx = True
-    last_ren = (sc.get("meta") or {}).get("lastRender") if isinstance(sc.get("meta"), dict) else {}
+    raw_lr = (sc.get("meta") or {}).get("lastRender") if isinstance(sc.get("meta"), dict) else None
+    last_ren = raw_lr if isinstance(raw_lr, dict) else {}
     audit_brief = json.dumps({
         "overlapCount": last_ren.get("overlapCount"),
         "textLineHitCount": last_ren.get("textLineHitCount"),

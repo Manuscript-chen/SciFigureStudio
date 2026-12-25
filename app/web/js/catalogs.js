@@ -268,6 +268,7 @@ export const ERROR_MESSAGES = {
   ERR_EMPTY_INSTRUCTION: "请先输入修改要求。",
   ERR_AI_UNAVAILABLE: "本机未找到 Antigravity 命令行，可点“复制指令”交给外部对话窗口。",
   ERR_AI_BUSY: "AI 正在改图，请稍等或点“停止”。",
+  ERR_AI_TIMEOUT: "AI 执行超时（1500 秒内未写入任何画布操作），请缩小任务范围或改用分阶段协作重试。",
   ERR_AI_QUEUE_FULL: "当前已有 4 张画布正在并发运行 AI，请稍等片刻再重试。",
   ERR_NON_LOOPBACK: "为了安全，这项操作只允许在本机桌面窗口执行。",
   ERR_PAIR_REQUIRED: "请先扫电脑屏幕二维码或输入 6 位配对码解锁手机端 AI。",

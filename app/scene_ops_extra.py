@@ -246,10 +246,10 @@ def exec_extra_op(
             sc.get("geometry", {}).pop(tid, None)
         return {"ok": True, "id": tid, "updated": updated}
 
-    if act == "add_raw_svg":
+    if act in ("add_raw_svg", "import_svg"):
         raw_markup = str(op.get("svg_markup") or op.get("svgMarkup") or "")
         raw_vb = str(op.get("raw_viewbox") or op.get("rawViewBox") or "")
-        svg_file = str(op.get("svg_file") or op.get("svgFile") or "").strip()
+        svg_file = str(op.get("svg_file") or op.get("svgFile") or op.get("path") or op.get("file") or "").strip()
         if svg_file and not raw_markup:
             ok_sf, code_sf, sfp = validate_safe_path(
                 svg_file, must_exist=True, expect_dir=False, allow_extensions={".svg"},

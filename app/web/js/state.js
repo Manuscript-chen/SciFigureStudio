@@ -324,12 +324,15 @@ export function undo() {
   if (!fig) return;
   const h = getHist(fig.id);
   if (!h.past.length) return;
-  const curJson = JSON.stringify(getScene(fig.id));
+  const curSc = getScene(fig.id);
+  const curVer = Number(curSc?.version || 1);
+  const curJson = JSON.stringify(curSc);
   let prev = h.past.pop();
   // Skip snapshots identical to the current scene (e.g. live color preview + apply double push) so one Ctrl+Z always shows a visible change
   while (prev && h.past.length && JSON.stringify(prev.scene) === curJson) prev = h.past.pop();
   if (!prev || JSON.stringify(prev.scene) === curJson) { updateHistoryButtons(); showToast("没有可撤销的改动了"); return; }
   h.future.push({ scene: JSON.parse(curJson), selectedIds: [...APP.selectedIds], isAi: false });
+  prev.scene.version = curVer;
   APP.scenes[fig.id] = prev.scene;
   if (Array.isArray(prev.selectedIds)) APP.selectedIds = prev.selectedIds.filter((id) => Boolean(findItem(id, fig)));
   if (prev.isAi) {
@@ -346,11 +349,14 @@ export function redo() {
   if (!fig) return;
   const h = getHist(fig.id);
   if (!h.future.length) return;
-  const curJson = JSON.stringify(getScene(fig.id));
+  const curSc = getScene(fig.id);
+  const curVer = Number(curSc?.version || 1);
+  const curJson = JSON.stringify(curSc);
   let nxt = h.future.pop();
   while (nxt && h.future.length && JSON.stringify(nxt.scene) === curJson) nxt = h.future.pop();
   if (!nxt || JSON.stringify(nxt.scene) === curJson) { updateHistoryButtons(); return; }
   h.past.push({ scene: JSON.parse(curJson), selectedIds: [...APP.selectedIds], isAi: false });
+  nxt.scene.version = curVer;
   APP.scenes[fig.id] = nxt.scene;
   if (Array.isArray(nxt.selectedIds)) APP.selectedIds = nxt.selectedIds.filter((id) => Boolean(findItem(id, fig)));
   commitChange();

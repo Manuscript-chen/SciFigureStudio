@@ -1,16 +1,16 @@
 {
-  "version": "1.0",
-  "note": "Initial configurable prompt preflight limits set by AI ① software foundation; final values may be tuned by AI ②.",
+  "version": "5.1",
+  "note": "Hard preflight prompt length/token budgets aligned to v5.1 lean architecture (plan/retrieve/draw/review + single style profile).",
   "enforce": true,
-  "mainRulesMaxChars": 8000,
-  "styleProfileMaxChars": 3000,
-  "totalPromptMaxChars": 16000,
-  "totalPromptMaxTokens": 9000,
+  "mainRulesMaxChars": 5500,
+  "styleProfileMaxChars": 1200,
+  "totalPromptMaxChars": 9500,
+  "totalPromptMaxTokens": 5000,
   "prototypesTopKMax": 3,
   "stageLimits": {
-    "plan": { "maxChars": 5000, "maxTokens": 3200 },
-    "retrieve": { "maxChars": 4500, "maxTokens": 2800 },
-    "draw": { "maxChars": 12000, "maxTokens": 7000 },
-    "review": { "maxChars": 5500, "maxTokens": 3500 }
+    "plan": { "maxChars": 4500, "maxTokens": 2600 },
+    "retrieve": { "maxChars": 3200, "maxTokens": 1800 },
+    "draw": { "maxChars": 8800, "maxTokens": 4600 },
+    "review": { "maxChars": 4200, "maxTokens": 2400 }
   }
 }
