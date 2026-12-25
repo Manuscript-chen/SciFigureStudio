@@ -251,7 +251,7 @@ def exec_extra_op(
         uid_pref = f"rv_{uuid.uuid4().hex[:6]}_"
         clean_s = clean_s.replace("__P__", uid_pref)
         if svg_file:
-            # Namespace defs/gradient/clip IDs in imported Bioicons/Wikimedia SVGs to prevent cross-item collisions
+            # Namespace defs/gradient/clip IDs AND Illustrator <style> classes (.st0/.cls-1) to prevent cross-item clashes
             def_ids = set(re.findall(r'\bid="([^"]+)"', clean_s))
             for oid in sorted(def_ids, key=len, reverse=True):
                 if oid.startswith(uid_pref):
@@ -259,6 +259,13 @@ def exec_extra_op(
                 clean_s = clean_s.replace(f'id="{oid}"', f'id="{uid_pref}{oid}"')
                 clean_s = clean_s.replace(f"url(#{oid})", f"url(#{uid_pref}{oid})")
                 clean_s = clean_s.replace(f'href="#{oid}"', f'href="#{uid_pref}{oid}"')
+            style_classes = set(re.findall(r"(?<![a-zA-Z0-9_-])\.([a-zA-Z][a-zA-Z0-9_-]{0,24})(?=[\s,{:.])", "".join(re.findall(r"<style[^>]*>([\s\S]*?)</style>", clean_s, flags=re.I))))
+            for cname in sorted(style_classes, key=len, reverse=True):
+                if cname.startswith(uid_pref):
+                    continue
+                nc = f"{uid_pref}{cname}"
+                clean_s = re.sub(rf"(?<![a-zA-Z0-9_-])\.{re.escape(cname)}(?=[\s,{{:.])", f".{nc}", clean_s)
+                clean_s = re.sub(rf'\bclass="([^"]*?)"', lambda m, _c=cname, _n=nc: 'class="' + re.sub(rf'(?:(?<=\s)|^){re.escape(_c)}(?=\s|$)', _n, m.group(1)) + '"', clean_s)
         item: Dict[str, Any] = {
             "id": nid, "isAdded": True, "addType": "raw_svg", "kind": str(op.get("kind") or "module"),
             "label": str(op.get("label") or (pathlib.Path(svg_file).stem if svg_file else "矢量图元"))[:28],
@@ -266,6 +273,7 @@ def exec_extra_op(
             "rawViewBox": raw_vb,
             "svgMarkup": clean_s,
             "scale": float(op.get("scale", 1.0)),
+            "rotate": float(op.get("rotate", 0)),
             "opacity": op.get("opacity"),
             "zOffset": int(op.get("z_offset", 18)),
             "locked": False,

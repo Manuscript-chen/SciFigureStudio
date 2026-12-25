@@ -161,27 +161,49 @@ def _load_bioicons_catalog(cache_dir: pathlib.Path) -> List[Dict[str, Any]]:
         return []
 
 
+_BIO_SYNONYMS: Dict[str, List[str]] = {
+    "lungs": ["lung"], "antibodies": ["antibody", "igg", "immunoglobulin"], "antibody": ["igg", "immunoglobulin"],
+    "rbc": ["erythrocyte", "red_blood"], "wbc": ["leukocyte", "monocyte", "lymphocyte"],
+    "leukocyte": ["monocyte", "lymphocyte"], "cells": ["cell"], "proteins": ["protein"],
+    "vessels": ["vessel", "blood"], "kidneys": ["kidney"], "livers": ["liver"],
+    "tissues": ["tissue"], "membranes": ["membrane"], "receptors": ["receptor"],
+    "tumors": ["tumor", "tumour", "cancer"], "tumour": ["tumor", "cancer"],
+}
+
+
 def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
-    """Search 2,829 Illustrator-grade CC0/CC-BY/MIT scientific SVGs on Bioicons."""
+    """Search 2,829 Illustrator-grade CC0/CC-BY/MIT scientific SVGs on Bioicons (with stemming & bio-synonyms)."""
     catalog = _load_bioicons_catalog(cache_dir)
     if not catalog:
         return []
-    toks = [t for t in re.split(r"[\s,/_-]+", query.lower().strip()) if len(t) >= 2]
-    if not toks:
+    raw_toks = [t for t in re.split(r"[\s,/_-]+", query.lower().strip()) if len(t) >= 2]
+    if not raw_toks:
         return []
+    tok_groups: List[List[str]] = []
+    for tok in raw_toks:
+        alts = [tok]
+        if tok.endswith("es") and len(tok) > 4:
+            alts.append(tok[:-2])
+        if tok.endswith("s") and len(tok) > 3:
+            alts.append(tok[:-1])
+        alts.extend(_BIO_SYNONYMS.get(tok, []))
+        tok_groups.append(list(dict.fromkeys(alts)))
     scored: List[Tuple[float, Dict[str, Any]]] = []
     for item in catalog:
         name = str(item.get("name") or "")
         cat = str(item.get("category") or "")
         nl, cl = name.lower(), cat.lower()
         score = 0.0
-        for tok in toks:
-            if tok == nl:
-                score += 8.0
-            elif tok in nl:
-                score += 4.0 if tok not in _GENERIC_QUERY_WORDS else 1.5
-            elif tok in cl:
-                score += 2.0 if tok not in _GENERIC_QUERY_WORDS else 0.8
+        for alts in tok_groups:
+            best_t = 0.0
+            for tok in alts:
+                if tok == nl:
+                    best_t = max(best_t, 8.0)
+                elif tok in nl:
+                    best_t = max(best_t, 4.0 if tok not in _GENERIC_QUERY_WORDS else 1.5)
+                elif tok in cl:
+                    best_t = max(best_t, 2.0 if tok not in _GENERIC_QUERY_WORDS else 0.8)
+            score += best_t
         if score >= 3.0:
             if str(item.get("license") or "").lower().startswith("cc-0"):
                 score += 0.4
@@ -206,7 +228,7 @@ def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, 
             else:
                 try:
                     raw = _http_get(svg_url, timeout=8)
-                    if b"<svg" in raw[:512] and len(raw) <= 320 * 1024:
+                    if b"<svg" in raw[:512] and len(raw) <= 320 * 1024 and b"<image" not in raw.lower():
                         target.write_bytes(raw)
                         local_path = str(target)
                 except (urllib.error.URLError, OSError) as exc:

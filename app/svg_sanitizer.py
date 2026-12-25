@@ -34,6 +34,10 @@ def sanitize_svg_markup(markup: str, *, allow_image: bool = False) -> Tuple[bool
 
     cleaned = re.sub(r"^<\?xml[^>]*\?>\s*", "", cleaned, flags=re.I)
     cleaned = re.sub(r"^<!DOCTYPE[^>]*>\s*", "", cleaned, flags=re.I)
+    # Strip harmless Inkscape/Adobe editor metadata blocks so Bioicons SVGs pass cleanly
+    cleaned = re.sub(r"<metadata\b[\s\S]*?</metadata>", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"<sodipodi:namedview\b[^>]*?(?:/>|>[\s\S]*?</sodipodi:namedview>)", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"<inkscape:[a-z0-9_-]+\b[^>]*?(?:/>|>[\s\S]*?</inkscape:[a-z0-9_-]+>)", "", cleaned, flags=re.I)
     if "<!ENTITY" in cleaned.upper() or "<!DOCTYPE" in cleaned.upper():
         return False, "XML entities and DOCTYPE are forbidden in SVG markup"
 

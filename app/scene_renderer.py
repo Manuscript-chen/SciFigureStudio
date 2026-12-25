@@ -239,9 +239,25 @@ def render_live_figure(
                                 for (const r of rects) {
                                     const st = (r.getAttribute("stroke") || "").toLowerCase();
                                     if (!st || st === "none" || st === "transparent") continue;
-                                    const sid = r.closest("[data-bid]")?.getAttribute("data-bid") || "";
+                                    const gOwn = r.closest("[data-bid]");
+                                    if (gOwn?.getAttribute("data-hidden") === "1") continue;
+                                    const sid = gOwn?.getAttribute("data-bid") || "";
                                     let rb = null;
-                                    try { rb = r.getBBox(); } catch (e) {}
+                                    try {
+                                        const lb = r.getBBox();
+                                        const ctm = r.getCTM();
+                                        if (lb && lb.width >= 12 && lb.height >= 12 && ctm && rctm) {
+                                            const m = rctm.inverse().multiply(ctm);
+                                            const corners = [
+                                                [lb.x, lb.y], [lb.x + lb.width, lb.y],
+                                                [lb.x, lb.y + lb.height], [lb.x + lb.width, lb.y + lb.height]
+                                            ].map(([px, py]) => ({ x: m.a * px + m.c * py + m.e, y: m.b * px + m.d * py + m.f }));
+                                            const xs = corners.map(c => c.x), ys = corners.map(c => c.y);
+                                            rb = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+                                        } else {
+                                            rb = lb;
+                                        }
+                                    } catch (e) {}
                                     if (!rb || rb.width < 12 || rb.height < 12) continue;
                                     for (const t of texts) {
                                         const tb = t.b;
