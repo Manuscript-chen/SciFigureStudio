@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import logging
 import pathlib
@@ -103,6 +104,27 @@ def _persist_figure_dims(store: Any, fig_id: str, w: int, h: int, name: str = ""
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _matches_blocked_dhash(data: bytes, blocked_hashes: Set[str], max_hamming: int = 6) -> bool:
+    dhashes = [h[6:] for h in blocked_hashes if isinstance(h, str) and h.startswith("dhash:") and len(h) == 22]
+    if not dhashes:
+        return False
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+        px = list(im.getdata())
+        bits = 0
+        for row in range(8):
+            off = row * 9
+            for col in range(8):
+                bits = (bits << 1) | (1 if px[off + col] > px[off + col + 1] else 0)
+        for hx in dhashes:
+            if bin(bits ^ int(hx, 16)).count("1") <= max_hamming:
+                return True
+    except Exception as exc:  # noqa: BLE001 - non-raster skips perceptual match
+        LOGGER.debug("Perceptual dHash check skipped: %s", exc)
+    return False
 
 
 def _sanitize_raw_svg(markup: str) -> Tuple[bool, str]:
@@ -397,11 +419,11 @@ def exec_extra_op(
             return {"ok": False, "code": code_p, "error": f"Blocked or invalid image path: {raw_path}"}
         raw_bytes = ap.read_bytes()
         digest = _sha256_bytes(raw_bytes)
-        if blocked_hashes and digest in blocked_hashes:
+        if blocked_hashes and (digest in blocked_hashes or (ap.suffix.lower() != ".svg" and _matches_blocked_dhash(raw_bytes, blocked_hashes))):
             return {
                 "ok": False,
                 "code": "ERR_ANTI_CHEAT_REF_PASTE",
-                "error": "Blocked: cannot paste target reference image into canvas. Reproduce using editable layers.",
+                "error": "Blocked: cannot paste target reference image (or re-encoded copy) into canvas. Reproduce using editable layers.",
             }
         if op.get("key_white") and ap.suffix.lower() != ".svg":
             if str(EXPORTERS_DIR) not in sys.path:

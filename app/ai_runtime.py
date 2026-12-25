@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import logging
 import pathlib
@@ -19,6 +20,23 @@ from storage_guard import validate_safe_path
 
 LOGGER = logging.getLogger("scifigure.ai_runtime")
 ALLOWED_REF_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+
+
+def compute_image_dhash(data: bytes) -> Optional[int]:
+    """Compute a 64-bit horizontal-gradient perceptual dHash to block re-encoded target reference copies."""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+        px = list(im.getdata())
+        bits = 0
+        for row in range(8):
+            off = row * 9
+            for col in range(8):
+                bits = (bits << 1) | (1 if px[off + col] > px[off + col + 1] else 0)
+        return bits
+    except Exception as exc:  # noqa: BLE001 - non-raster/corrupt image skips dHash cleanly
+        LOGGER.debug("dHash computation skipped: %s", exc)
+        return None
 
 
 class ReferenceRegistry:
@@ -58,9 +76,12 @@ class ReferenceRegistry:
         dest = ref_dir / f"{fig_id}_{digest[:8]}_{safe}"
         if not dest.exists():
             dest.write_bytes(data)
+        dh = compute_image_dhash(data)
         with self._lock:
             self._by_fig[fig_id] = str(dest)
             self._blocked_hashes.add(digest)
+            if dh is not None:
+                self._blocked_hashes.add(f"dhash:{dh:016x}")
         return {"ok": True, "figId": fig_id, "refImagePath": str(dest), "sha256": digest, "name": orig_name}
 
     def get_ref(self, fig_id: str) -> str:
