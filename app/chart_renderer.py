@@ -97,6 +97,13 @@ def _draw_scatter(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
         ax.scatter(xs, ys, s=42, color=c, alpha=0.9, edgecolors="#ffffff", linewidths=0.9, marker=markers[idx % len(markers)], label=gname, zorder=4)
         all_x.extend(xs)
         all_y.extend(ys)
+    spec = opts.get("styleSpec") if isinstance(opts.get("styleSpec"), dict) else {}
+    if spec.get("identityLine") and len(all_x) >= 2:
+        lo_id = min(float(np.min(all_x)), float(np.min(all_y)))
+        hi_id = max(float(np.max(all_x)), float(np.max(all_y)))
+        ax.plot([lo_id, hi_id], [lo_id, hi_id], color=str(spec.get("identityColor", "#64748b")), linewidth=1.4, linestyle="--", label=str(spec.get("identityLabel", "Identity (y = x)")), zorder=2)
+    if spec.get("statsText"):
+        ax.text(0.04, 0.94, str(spec["statsText"]), transform=ax.transAxes, fontsize=max(8.0, opts["fontSize"] - 0.5), color="#111827", fontweight="bold", va="top")
     if opts.get("showSig", True) and len(all_x) >= 3:
         xa, ya = np.asarray(all_x, dtype=float), np.asarray(all_y, dtype=float)
         if np.std(xa) > 1e-9:
@@ -113,8 +120,8 @@ def _draw_scatter(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
             ax.text(0.04, 0.94, f"$R^2 = {r2:.3f}$", transform=ax.transAxes, fontsize=max(8.0, opts["fontSize"] - 0.6), color="#111827", fontweight="bold", va="top",
                     bbox={"boxstyle": "round,pad=0.28", "facecolor": "#f8fafc", "edgecolor": "#e2e8f0", "linewidth": 0.7})
     ax.margins(x=0.08, y=0.10)
-    if opts.get("showLegend", True) and not opts.get("borderless") and 1 < len(groups) <= 10:
-        ax.legend(frameon=False, fontsize=max(7.4, opts["fontSize"] - 1.3), loc="lower right", handletextpad=0.35)
+    if opts.get("showLegend", True) and not opts.get("borderless") and (1 < len(groups) <= 10 or spec.get("identityLine")):
+        ax.legend(frameon=False, fontsize=max(7.4, opts["fontSize"] - 1.3), loc=str(spec.get("legendLoc", "lower right")), handletextpad=0.35)
 
 
 def _draw_bar_err(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
@@ -359,19 +366,35 @@ def _draw_radar(ax: Any, headers: List[str], rows: List[List[str]], colors: List
 def _draw_roc(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
     if len(headers) < 2:
         raise ValueError("ROC 曲线需要至少 2 列（FPR, 模型1_TPR[, 模型2_TPR...]）。")
-    fpr = np.asarray([_to_float(r[0]) for r in rows if len(r) >= 2], dtype=float)
-    ax.plot([0, 1], [0, 1], linestyle="--", linewidth=0.95, color="#94a3b8", label="Random (0.50)", zorder=2)
+    spec = opts.get("styleSpec") if isinstance(opts.get("styleSpec"), dict) else {}
+    auc_labels = spec.get("aucLabels") if isinstance(spec.get("aucLabels"), list) else []
+    styles = spec.get("lineStyles") if isinstance(spec.get("lineStyles"), list) else []
     for si, name in enumerate(headers[1:]):
-        tpr = np.asarray([_to_float(r[si + 1]) for r in rows if len(r) > si + 1], dtype=float)
-        auc = float(np.trapezoid(tpr, fpr)) if hasattr(np, "trapezoid") else float(np.trapz(tpr, fpr))
+        xs_s, ys_s = [], []
+        for r in rows:
+            if len(r) > si + 1 and str(r[0]).strip() != "" and str(r[si + 1]).strip() != "":
+                try:
+                    xs_s.append(_to_float(r[0]))
+                    ys_s.append(_to_float(r[si + 1]))
+                except ValueError as exc:
+                    LOGGER.debug("Skipping non-numeric ROC row (%s): %s", name, exc)
+                    continue
+        if len(xs_s) < 2:
+            continue
+        fpr_s, tpr_s = np.asarray(xs_s, dtype=float), np.asarray(ys_s, dtype=float)
+        auc = float(np.trapezoid(tpr_s, fpr_s)) if hasattr(np, "trapezoid") else float(np.trapz(tpr_s, fpr_s))
         c = colors[si % len(colors)]
-        ax.plot(fpr[:len(tpr)], tpr, color=c, linewidth=2.1, label=f"{name} (AUC={auc:.3f})", zorder=4)
-        if si == 0:
-            ax.fill_between(fpr[:len(tpr)], 0, tpr, color=c, alpha=0.09, edgecolor="none", zorder=1)
+        ls = str(styles[si]) if si < len(styles) else "-"
+        lbl = str(auc_labels[si]) if si < len(auc_labels) and auc_labels[si] else f"{name} (AUC = {auc:.3f})"
+        ax.plot(fpr_s, tpr_s, color=c, linewidth=2.1, linestyle=ls, label=lbl, zorder=4)
+        if si == 0 and spec.get("fillFirst", True):
+            ax.fill_between(fpr_s, 0, tpr_s, color=c, alpha=0.09, edgecolor="none", zorder=1)
+    # Plot random diagonal last so legend lists models from best to Chance (Nature/Science convention)
+    ax.plot([0, 1], [0, 1], linestyle="--", linewidth=0.95, color="#94a3b8", label=str(spec.get("chanceLabel", "Chance (AUC = 0.500)")), zorder=2)
     ax.set_xlim(-0.02, 1.02)
     ax.set_ylim(-0.02, 1.04)
     if opts.get("showLegend", True):
-        ax.legend(frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.4), loc="lower right")
+        ax.legend(frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.4), loc=str(spec.get("legendLoc", "lower right")))
 
 
 def _draw_hist_kde(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:

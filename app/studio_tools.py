@@ -204,6 +204,7 @@ def main() -> int:
     p_cr.add_argument("--instruction", default="", help="Figure logic, paper excerpt, or raw data brief (no target reference image)")
     p_cr.add_argument("--instruction-file", default="", help="UTF-8 file containing instruction")
     p_cr.add_argument("--effort", default="medium")
+    p_cr.add_argument("--timeout", type=int, default=1560)
     p_cr.add_argument("--out-png", default="", help="Optional output PNG path")
     p_cr.add_argument("--out-pptx", default="", help="Optional native editable PPTX export path")
 
@@ -336,14 +337,19 @@ def main() -> int:
             "styleProfile": args.profile, "blindCreate": True,
         }, timeout=30)
         if not run.get("ok"):
-            print(json.dumps(run, ensure_ascii=False, indent=2))
+            print(json.dumps({**run, "figId": fid_c}, ensure_ascii=False, indent=2))
             return 1
         rid = run["runId"]
         t0 = _t.monotonic()
         st: Dict[str, Any] = {}
-        while _t.monotonic() - t0 < 1560:
+        last_stage = ""
+        while _t.monotonic() - t0 < max(60, int(args.timeout or 1560)):
             _t.sleep(4)
             st = _http_json(f"{srv}/api/ai/status?runId={rid}", timeout=30)
+            stg = str(st.get("stage") or "")
+            if stg and stg != last_stage:
+                last_stage = stg
+                print(f"[{int(_t.monotonic() - t0)}s] {stg}", file=sys.stderr, flush=True)
             if not st.get("running"):
                 break
         ren = _http_json(f"{srv}/api/render", {"figId": fid_c, "outPath": args.out_png, "scale": 2.5}, timeout=120)
@@ -485,7 +491,8 @@ def main() -> int:
             elif kind == "connector":
                 extra = f"|st={it.get('connStyle',it.get('style',''))} sw={it.get('strokeWidth','')} col={it.get('strokeHex',it.get('colorHex',''))} dash={it.get('dash','none')}"
             elif kind == "chart":
-                extra = f"|ct={it.get('chartType','')} bl={it.get('borderless',False)}"
+                cspec = it.get("chartSpec") if isinstance(it.get("chartSpec"), dict) else {}
+                extra = f"|ct={cspec.get('chartType', it.get('chartType', ''))} bl={cspec.get('borderless', it.get('borderless', False))}"
             elif kind == "shape":
                 extra = f"|sh={it.get('shapeType',it.get('shape',''))} fill={it.get('fillHex','')} sm={it.get('strokeMode','solid')} st={it.get('strokeHex','')} sw={it.get('strokeWidth','')} dash={it.get('dash','none')}"
             elif kind == "image":

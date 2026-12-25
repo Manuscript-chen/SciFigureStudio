@@ -45,11 +45,16 @@ def _f(val: Any, default: float = 0.0) -> float:
         return default
 
 
-def _num_col(rows: List[List[str]], idx: int) -> np.ndarray:
+def _num_col(rows: List[List[str]], idx: int, allow_nan: bool = False) -> np.ndarray:
     out = []
     for r in rows:
-        if idx < len(r):
-            out.append(_f(r[idx], 0.0))
+        raw = str(r[idx]).strip() if idx < len(r) else ""
+        if allow_nan and (raw == "" or raw.lower() in ("nan", "na", "null", "none")):
+            out.append(float("nan"))
+        elif idx < len(r):
+            out.append(_f(raw, float("nan") if allow_nan else 0.0))
+        elif allow_nan:
+            out.append(float("nan"))
     return np.asarray(out, dtype=float)
 
 
@@ -289,7 +294,9 @@ def _draw_dual_axis_line(fig: Any, headers: List[str], rows: List[List[str]], co
     left_handles, right_handles = [], []
     for j in range(1, len(headers)):
         name = headers[j]
-        ys = _num_col(rows, j)
+        ys = _num_col(rows, j, allow_nan=True)
+        valid = np.isfinite(xs) & np.isfinite(ys)
+        xv, yv = xs[valid], ys[valid]
         scfg = series_cfg[j - 1] if (j - 1) < len(series_cfg) else {}
         axis_side = str(scfg.get("axis", "right" if j > (len(headers) - 1) / 2 else "left"))
         ls = str(scfg.get("ls", "--" if axis_side == "right" else "-"))
@@ -297,9 +304,9 @@ def _draw_dual_axis_line(fig: Any, headers: List[str], rows: List[List[str]], co
         lw = float(scfg.get("lw", 1.15))
         target_ax = ax2 if axis_side == "right" else ax1
         if scfg.get("step"):
-            ln, = target_ax.step(xs, ys, where="post", color=col, linestyle=ls, linewidth=lw, alpha=float(scfg.get("alpha", 0.9)), label=name)
+            ln, = target_ax.step(xv, yv, where="post", color=col, linestyle=ls, linewidth=lw, alpha=float(scfg.get("alpha", 0.9)), label=name)
         else:
-            ln, = target_ax.plot(xs, ys, color=col, linestyle=ls, linewidth=lw, alpha=float(scfg.get("alpha", 0.9)), label=name)
+            ln, = target_ax.plot(xv, yv, color=col, linestyle=ls, linewidth=lw, alpha=float(scfg.get("alpha", 0.9)), label=name)
         if axis_side == "right":
             right_handles.append(ln)
         else:
@@ -733,22 +740,24 @@ def _draw_multi_series_custom(fig: Any, headers: List[str], rows: List[List[str]
     pal = list(spec.get("colors") or colors)
     series_cfg = spec.get("series") or []
     for j in range(1, len(headers)):
-        ys = _num_col(rows, j)
+        ys = _num_col(rows, j, allow_nan=True)
+        valid = np.isfinite(xs) & np.isfinite(ys)
+        xv, yv = xs[valid], ys[valid]
         scfg = series_cfg[j - 1] if (j - 1) < len(series_cfg) else {}
         kind = str(scfg.get("type", "line")).lower()
         col = str(scfg.get("color") or pal[(j - 1) % len(pal)])
         lbl = str(scfg.get("label") or headers[j])
         if kind == "bar":
-            ax.bar(xs + float(scfg.get("offset", 0.0)), ys, width=float(scfg.get("width", 0.4)), color=col, alpha=float(scfg.get("alpha", 0.9)), label=lbl, zorder=3)
+            ax.bar(xv + float(scfg.get("offset", 0.0)), yv, width=float(scfg.get("width", 0.4)), color=col, alpha=float(scfg.get("alpha", 0.9)), label=lbl, zorder=3)
         elif kind == "scatter":
-            ax.scatter(xs, ys, s=float(scfg.get("size", 28)), color=col, marker=str(scfg.get("marker", "o")), alpha=float(scfg.get("alpha", 0.9)), label=lbl, zorder=4)
+            ax.scatter(xv, yv, s=float(scfg.get("size", 28)), color=col, marker=str(scfg.get("marker", "o")), alpha=float(scfg.get("alpha", 0.9)), label=lbl, zorder=4)
         elif kind == "area":
-            ax.fill_between(xs, 0, ys, color=col, alpha=float(scfg.get("alpha", 0.35)), label=lbl, zorder=2)
-            ax.plot(xs, ys, color=col, lw=float(scfg.get("lw", 1.5)), zorder=3)
+            ax.fill_between(xv, 0, yv, color=col, alpha=float(scfg.get("alpha", 0.35)), label=lbl, zorder=2)
+            ax.plot(xv, yv, color=col, lw=float(scfg.get("lw", 1.5)), zorder=3)
         elif kind == "step":
-            ax.step(xs, ys, where="post", color=col, lw=float(scfg.get("lw", 1.5)), ls=str(scfg.get("ls", "-")), label=lbl, zorder=3)
+            ax.step(xv, yv, where="post", color=col, lw=float(scfg.get("lw", 1.5)), ls=str(scfg.get("ls", "-")), label=lbl, zorder=3)
         else:
-            ax.plot(xs, ys, color=col, lw=float(scfg.get("lw", 1.8)), ls=str(scfg.get("ls", "-")), marker=scfg.get("marker") or None, markersize=float(scfg.get("markerSize", 5.0)), alpha=float(scfg.get("alpha", 0.95)), label=lbl, zorder=3)
+            ax.plot(xv, yv, color=col, lw=float(scfg.get("lw", 1.8)), ls=str(scfg.get("ls", "-")), marker=scfg.get("marker") or None, markersize=float(scfg.get("markerSize", 5.0)), alpha=float(scfg.get("alpha", 0.95)), label=lbl, zorder=3)
     _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), spec, opts)
     if opts.get("showLegend", True) and len(headers) > 2:
         ax.legend(loc=str(spec.get("legendLoc", "best")), frameon=bool(spec.get("legendFrame", True)), fontsize=max(6.8, float(opts.get("fontSize", 9.0)) - 1.2))

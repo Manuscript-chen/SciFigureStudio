@@ -186,8 +186,10 @@ class AppRuntime:
             self.store.blocked_ref_hashes = self.refs.blocked_hashes()
         eff_ref = ref_image_path or self.refs.get_ref(fig_id)
         with self.ai_lock:
-            if fig_id in self._ai_procs or len(self._ai_procs) >= 4:
+            if fig_id in self._ai_procs:
                 return {"ok": False, "code": "ERR_AI_BUSY", "error": "An AI task is already running on this figure."}
+            if len(self._ai_procs) >= 4:
+                return {"ok": False, "code": "ERR_AI_QUEUE_FULL", "error": "Global AI concurrency cap (4/4 active figures) reached; retry once a slot frees."}
             run_id = self.jobs.start(fig_id, instruction, eff_ref)
             self._ai_procs[fig_id] = run_id
             self.ai_running = True
@@ -230,6 +232,11 @@ class AppRuntime:
                     self.agy_cfg.set_session(self.store.project_dir, fig_id, final_cid)
                 dur = round(time.monotonic() - t0, 1)
                 was_cancelled = self.jobs.is_cancelled(run_id)
+                sc_after = self.store.get_scene(fig_id)
+                empty_blind = bool(blind_create and ok_t and not was_cancelled and len(sc_after.get("addedItems") or []) == 0)
+                if empty_blind:
+                    ok_t = False
+                    reply_t = "AI 输出了文字规划但未调用 apply 写入画布（元素数为 0），请重试。"
                 reply = "已按你的要求停止本次 AI 修改。" if was_cancelled else (reply_t or ("已完成画布修改。" if ok_t else "本次未收到回复，请重试。"))
                 self.jobs.finish(run_id, ok=(ok_t and not was_cancelled), cancelled=was_cancelled, reply=reply[:2400], exit_code=rc)
                 self.hub.broadcast("ai_done", {"ok": ok_t and not was_cancelled, "cancelled": was_cancelled, "runId": run_id, "figId": fig_id, "sessionId": cur_cid, "model": used_model, "modelLabel": model_lbl, "effort": used_effort, "durationSec": dur, "reply": reply[:2000], "exitCode": rc})

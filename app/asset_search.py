@@ -31,10 +31,16 @@ from typing import Any, Dict, List, Optional, Tuple
 LOGGER = logging.getLogger("scifigure.asset_search")
 USER_AGENT = "SciFigureStudio/4.4 (Desktop Academic Diagram Workbench; https://github.com/scifigurestudio/scifigurestudio)"
 _PHOTO_JUNK_RE = re.compile(
-    r"(?:flag_of|coat_of_arms|logo|emblem|seal_of|signature|pictogram|button|arrow_icon|commons-logo|"
+    r"(?:flag_of|coat_of_arms|(?:^|[\s_\-.])(?:logo|wordmark|trademark|favicon)(?:$|[\s_\-.])|"
+    r"emblem|seal_of|signature|pictogram|button|arrow_icon|commons-logo|"
     r"wikisource|wiktionary|edit-clear|ambox|padlock|nuvola|crystal_clear|question_book|stub_icon)",
     re.I,
 )
+_ICONIFY_BLOCKED_PREFIXES = {
+    "token", "token-branded", "cryptocurrency", "cryptocurrency-color",
+    "flag", "flagpack", "circle-flags", "cif", "twemoji", "emojione",
+    "emojione-v1", "emojione-monotone", "fxemoji", "openmoji", "noto", "noto-v1",
+}
 _GENERIC_QUERY_WORDS = {
     "image", "photo", "picture", "diagram", "figure", "icon", "vector", "illustration",
     "model", "system", "power", "tower", "data", "analysis", "framework", "view", "map",
@@ -193,18 +199,26 @@ def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, 
         name = str(item.get("name") or "")
         cat = str(item.get("category") or "")
         nl, cl = name.lower(), cat.lower()
+        nl_toks = [w for w in re.split(r"[-_\s]+", nl) if w]
+        nl_set = set(nl_toks)
+        cl_set = {w for w in re.split(r"[-_\s]+", cl) if w}
         score = 0.0
         for alts in tok_groups:
             best_t = 0.0
             for tok in alts:
+                is_gen = tok in _GENERIC_QUERY_WORDS
                 if tok == nl:
                     best_t = max(best_t, 8.0)
-                elif tok in nl:
-                    best_t = max(best_t, 4.0 if tok not in _GENERIC_QUERY_WORDS else 1.5)
-                elif tok in cl:
-                    best_t = max(best_t, 2.0 if tok not in _GENERIC_QUERY_WORDS else 0.8)
+                elif tok in nl_set:
+                    best_t = max(best_t, 5.5 if not is_gen else 1.8)
+                elif len(tok) >= 4 and any(w.startswith(tok) for w in nl_toks):
+                    best_t = max(best_t, 3.4 if not is_gen else 1.2)
+                elif tok in cl_set:
+                    best_t = max(best_t, 2.2 if not is_gen else 0.8)
+                elif len(tok) >= 5 and any(w.startswith(tok) for w in cl_set):
+                    best_t = max(best_t, 1.4 if not is_gen else 0.5)
             score += best_t
-        if score >= 3.0:
+        if score >= 3.2:
             if str(item.get("license") or "").lower().startswith("cc-0"):
                 score += 0.4
             scored.append((score, item))
@@ -365,7 +379,7 @@ def _search_wikipedia_media(
 
 def _search_iconify_one(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
     q_enc = urllib.parse.quote(query)
-    url = f"https://api.iconify.design/search?query={q_enc}&limit={min(max_results * 2, 12)}"
+    url = f"https://api.iconify.design/search?query={q_enc}&limit={min(max_results * 3 + 4, 24)}"
     try:
         data = _http_get_json(url, timeout=8)
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
@@ -375,10 +389,12 @@ def _search_iconify_one(cache_dir: pathlib.Path, query: str, max_results: int = 
     collections = data.get("collections") or {}
     out: List[Dict[str, Any]] = []
     cache_dir.mkdir(parents=True, exist_ok=True)
-    for icon_id in icons[:max_results]:
+    for icon_id in icons:
         if ":" not in icon_id:
             continue
         pref, name = icon_id.split(":", 1)
+        if pref.lower() in _ICONIFY_BLOCKED_PREFIXES:
+            continue
         svg_url = f"https://api.iconify.design/{pref}/{name}.svg"
         col_meta = collections.get(pref) or {}
         lic = (col_meta.get("license") or {}).get("spdx") or (col_meta.get("license") or {}).get("title") or "Open Source"
@@ -403,6 +419,8 @@ def _search_iconify_one(cache_dir: pathlib.Path, query: str, max_results: int = 
             "imageUrl": svg_url,
             "localPath": local_path,
         })
+        if len(out) >= max_results:
+            break
     return out
 
 
@@ -503,7 +521,7 @@ def _search_commons_assets(
             continue
         meta = ii.get("extmetadata") or {}
         title = str(p.get("title") or "").replace("File:", "")
-        if kind == "photo" and _PHOTO_JUNK_RE.search(title):
+        if _PHOTO_JUNK_RE.search(title):
             continue
         if kind == "photo" and (int(ii.get("width") or 0) < 220 or int(ii.get("height") or 0) < 160):
             continue

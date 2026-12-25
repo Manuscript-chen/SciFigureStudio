@@ -244,7 +244,11 @@ def exec_extra_op(
         if not ok_s:
             return {"ok": False, "code": "ERR_INVALID_OP", "error": clean_s}
         if op.get("color"):
-            clean_s = clean_s.replace("currentColor", str(op["color"]))
+            col_c = str(op["color"])
+            clean_s = clean_s.replace("currentColor", col_c)
+            if op.get("recolor_mono"):
+                clean_s = re.sub(r'(\b(?:fill|stroke)=["\'])(?:#000000|#000|black)(["\'])', rf'\g<1>{col_c}\g<2>', clean_s, flags=re.I)
+                clean_s = re.sub(r'(\b(?:fill|stroke)\s*:\s*)(?:#000000|#000|black)(?=[;"\'\s])', rf'\g<1>{col_c}', clean_s, flags=re.I)
         nid = str(op.get("id") or f"add_vec_{uuid.uuid4().hex[:7]}")
         x, y = round(float(op.get("x", 120)), 1), round(float(op.get("y", 120)), 1)
         w, h = round(max(8.0, float(op.get("w", 100))), 1), round(max(8.0, float(op.get("h", 80))), 1)

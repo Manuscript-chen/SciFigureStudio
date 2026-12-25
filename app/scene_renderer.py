@@ -194,6 +194,7 @@ def render_live_figure(
                             const placeholderDotWarnings = [];
                             const svgEl = document.getElementById("mainSvg");
                             if (svgEl) {
+                                const rctm = svgEl.getCTM();
                                 const textEls = Array.from(svgEl.querySelectorAll("#contentLayer g.kind-text, #contentLayer g.kind-formula"));
                                 const texts = [];
                                 for (const g of textEls) {
@@ -202,7 +203,6 @@ def render_live_figure(
                                     const hasBg = Boolean(g.querySelector("rect:not([data-hit-pad='1'])") || g.querySelector("text[data-halo='true']") || g.querySelector("text[paint-order='stroke']"));
                                     const tNode = g.querySelector("text") || g;
                                     try {
-                                        const rctm = svgEl.getCTM();
                                         const b0 = tNode.getBBox();
                                         const ctm = tNode.getCTM();
                                         let b = b0;
