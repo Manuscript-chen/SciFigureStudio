@@ -688,7 +688,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
     xlabel = str(spec.get("xlabel") or "").strip()[:64]
     ylabel = str(spec.get("ylabel") or "").strip()[:64]
     width_px = max(64.0, min(1200.0, float(spec.get("width") or 300.0)))
-    height_px = max(42.0, min(900.0, float(spec.get("height") or 210.0)))
+    height_px = max(42.0, min(1200.0, float(spec.get("height") or 210.0)))
     font_size = max(5.5, min(16.0, float(spec.get("fontSize") or 9.5)))
     clean_spines, show_grid = bool(spec.get("cleanSpines", True)), bool(spec.get("showGrid", True))
     show_legend, show_sig, transparent = bool(spec.get("showLegend", True)), bool(spec.get("showSig", False)), bool(spec.get("transparent", False))

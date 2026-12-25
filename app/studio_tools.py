@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import sys
 import urllib.error
@@ -51,7 +52,7 @@ def _resolve_fig(server: str, fig: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="AI Basic Canvas Toolset for SciFigureStudio")
-    ap.add_argument("--server", default="http://127.0.0.1:8788", help="Running SciFigureStudio server URL")
+    ap.add_argument("--server", default=os.environ.get("SCIFIGURE_SERVER", "http://127.0.0.1:8788"), help="Running SciFigureStudio server URL (or SCIFIGURE_SERVER env)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_ins = sub.add_parser("inspect", help="Inspect scene graph, exact bboxes, AI tasks, and collision diagnostics")

@@ -230,6 +230,8 @@ def exec_extra_op(
         for k, dst in alias_map.items():
             if k in props and k != "id" and k != "op":
                 val = props[k]
+                if k == "align":
+                    val = {"left": "start", "center": "middle", "right": "end"}.get(str(val).strip().lower(), str(val))
                 if k == "svg_markup":
                     ok_s, clean_s = _sanitize_raw_svg(str(val))
                     if not ok_s:

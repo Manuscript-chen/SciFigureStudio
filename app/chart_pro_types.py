@@ -89,6 +89,10 @@ def _apply_common_axes(ax: Any, title: str, xlabel: str, ylabel: str, spec: Dict
         ax.set_yticks([])
         for sp in ax.spines.values():
             sp.set_visible(False)
+        for vl in spec.get("vlines") or []:
+            ax.axvline(float(vl["x"]), color=vl.get("color", "#475569"), linestyle=vl.get("ls", "--"), linewidth=float(vl.get("lw", 1.3)), alpha=float(vl.get("alpha", 1.0)), zorder=float(vl.get("zorder", 5)))
+        for hl in spec.get("hlines") or []:
+            ax.axhline(float(hl["y"]), color=hl.get("color", "#475569"), linestyle=hl.get("ls", "--"), linewidth=float(hl.get("lw", 1.2)), alpha=float(hl.get("alpha", 1.0)), zorder=float(hl.get("zorder", 5)))
         if spec.get("xlim") and len(spec["xlim"]) == 2:
             ax.set_xlim(float(spec["xlim"][0]), float(spec["xlim"][1]))
         if spec.get("ylim") and len(spec["ylim"]) == 2:
@@ -810,7 +814,10 @@ def render_pro_chart_into_figure(
         fig.tight_layout(pad=0.55)
     elif chart_type == "multi_series_custom":
         _draw_multi_series_custom(fig, headers, rows, colors, spec, opts)
-        fig.tight_layout(pad=0.6)
+        if opts.get("borderless"):
+            fig.subplots_adjust(left=0.0, right=1.0, bottom=0.0, top=1.0)
+        else:
+            fig.tight_layout(pad=0.6)
     elif chart_type == "surface3d_custom":
         draw_surface3d_custom(fig, headers, rows, colors, cmap_name, spec, opts)
         if opts.get("borderless"):

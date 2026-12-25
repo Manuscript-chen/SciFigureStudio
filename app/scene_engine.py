@@ -477,7 +477,7 @@ class SceneStore:
                 "bold": bool(op.get("bold", False)), "fontWeight": op.get("font_weight"),
                 "italic": bool(op.get("italic", False)),
                 "underline": bool(op.get("underline", False)),
-                "textAlign": str(op.get("align", "middle")),
+                "textAlign": {"left": "start", "center": "middle", "right": "end"}.get(str(op.get("align", "middle")).strip().lower(), str(op.get("align", "middle"))),
                 "colorHex": str(op.get("color", "#0f172a")),
                 "whiteHalo": bool(op.get("white_halo", False)),
                 "boxFill": str(op.get("box_fill", "")),
