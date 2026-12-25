@@ -454,6 +454,21 @@ def exec_extra_op(
         else:
             ext = ap.suffix.lower()
             mime = "image/svg+xml" if ext == ".svg" else ("image/jpeg" if ext in (".jpg", ".jpeg") else ("image/webp" if ext == ".webp" else "image/png"))
+        tone = str(op.get("tone") or "").strip().lower()
+        if tone in ("grayscale", "gray", "grey") and ap.suffix.lower() != ".svg":
+            from PIL import Image as _PilImg, ImageEnhance as _PilEnh, ImageOps as _PilOps
+            _im = _PilImg.open(io.BytesIO(raw_bytes))
+            _alpha = _im.getchannel("A") if "A" in _im.getbands() else None
+            _g = _PilOps.grayscale(_im.convert("RGB"))
+            if op.get("contrast") is not None:
+                _g = _PilEnh.Contrast(_g).enhance(max(0.2, min(3.0, float(op["contrast"]))))
+            _out_im = _g.convert("RGBA") if _alpha is not None else _g.convert("RGB")
+            if _alpha is not None:
+                _out_im.putalpha(_alpha)
+            _buf = io.BytesIO()
+            _out_im.save(_buf, format="PNG")
+            raw_bytes = _buf.getvalue()
+            mime = "image/png"
         uri = f"data:{mime};base64," + base64.b64encode(raw_bytes).decode("ascii")
         nid = f"add_img_{uuid.uuid4().hex[:7]}"
         clip_shape = str(op.get("clip_shape") or op.get("clipShape") or ("roundrect" if float(op.get("clip_rx", op.get("rx", 0))) > 0 else "none")).lower()

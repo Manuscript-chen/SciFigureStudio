@@ -27,8 +27,8 @@
   "rules": [
     "ALL text, axis labels, legends, and annotations MUST be in natural, concise academic English (zero Chinese).",
     "Omit duplicate top title banners inside the figure when the LaTeX caption already carries the figure title; use crisp panel letters (a), (b), (c) for multi-panel composites.",
-    "Prefer quantitative clarity and real domain visual anchors: for modeling frameworks, NEVER dump plain bullet-point text lists into Notion/web-style white cards with thick left accent stripes; anchor inputs/policies with real map_tile geography, curated domain photos, pro specimens, or compact tinted academic blocks tightly hugging their text/math.",
-    "Distinguish empirical measurements, calibrated simulations, and policy scenarios explicitly via line style (solid vs dashed) and concise legend keys."
+    "Anchor every framework with ONE dominant asymmetric centerpiece visual (45-60% canvas area, e.g., a large georeferenced map_tile watershed/coastline or rich quantitative core panel) paired with compact supporting tracks; NEVER default to three equal pastel rounded boxes + a bottom orange dashed feedback loop, NEVER dump bullet-point text into Notion cards, and prune excess small gray sub-captions.",
+    "Distinguish empirical measurements, calibrated simulations, and policy scenarios explicitly via line style (solid vs dashed), realistic non-trivial distributions, and concise legend keys; keep photographic inserts unified in aspect, framing, and tonal restraint."
   ],
   "pitfalls": [
     "Avoid crowded rainbow palettes or heavy dark drop-shadows that turn muddy in grayscale PDF review.",

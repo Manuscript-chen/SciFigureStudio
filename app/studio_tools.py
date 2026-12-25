@@ -132,6 +132,7 @@ def main() -> int:
     p_rn.add_argument("--out", default="", help="Output PNG path")
     p_rn.add_argument("--compare", default="", help="Target reference image path for side-by-side comparison PNG")
     p_rn.add_argument("--compare-out", default="", help="Optional output path for comparison PNG")
+    p_rn.add_argument("--compare-crop", default="", help="Optional x,y,w,h crop (0..1 normalized or px) applied to reference image before compare/diff (e.g. body-only crop)")
     p_rn.add_argument("--scale", type=float, default=2.0)
 
     p_sr = sub.add_parser("search", help="Run SciFigureStudio built-in search (paper OA figures, open visual assets/icons, or real map basemaps)")
@@ -170,6 +171,7 @@ def main() -> int:
     p_zm = sub.add_parser("zoom", help="Microscope 3x crop strip (Target | Live | 50/50 Overlay) or near-white contrast stretch")
     p_zm.add_argument("--fig", default="")
     p_zm.add_argument("--compare", required=True, help="Reference image path")
+    p_zm.add_argument("--compare-crop", default="", help="Optional x,y,w,h crop applied to reference image before resizing to canvas")
     p_zm.add_argument("--region", default="", help="Canvas region x,y,w,h (empty = full image)")
     p_zm.add_argument("--zoom", type=float, default=3.0, help="Zoom factor (default 3.0)")
     p_zm.add_argument("--stretch-bg", action="store_true", help="Stretch near-white 210..255 to 0..255 to reveal subtle gradients")
@@ -279,7 +281,7 @@ def main() -> int:
     if args.cmd == "render":
         res = _http_json(f"{srv}/api/render", {
             "figId": fig_id, "outPath": args.out, "compareRef": args.compare,
-            "compareOut": args.compare_out, "scale": args.scale,
+            "compareOut": args.compare_out, "compareCrop": args.compare_crop, "scale": args.scale,
         }, timeout=90)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
@@ -298,7 +300,20 @@ def main() -> int:
                 print(json.dumps(ren, ensure_ascii=False, indent=2))
                 return 1
             vw, vh = int(ren.get("width") or 900), int(ren.get("height") or 540)
-        ref_im = Image.open(args.compare).convert("RGB").resize((vw, vh), Image.Resampling.LANCZOS)
+        ref_raw = Image.open(args.compare).convert("RGB")
+        if args.compare_crop:
+            vals = [float(v.strip()) for v in args.compare_crop.split(",") if v.strip()]
+            if len(vals) >= 4:
+                cx, cy, cw, ch = vals[:4]
+                iw, ih = ref_raw.width, ref_raw.height
+                if max(cx, cy, cw, ch) <= 1.05:
+                    x0, y0 = max(0, int(round(cx * iw))), max(0, int(round(cy * ih)))
+                    x1, y1 = min(iw, int(round((cx + cw) * iw))), min(ih, int(round((cy + ch) * ih)))
+                else:
+                    x0, y0 = max(0, int(round(cx))), max(0, int(round(cy)))
+                    x1, y1 = min(iw, int(round(cx + cw))), min(ih, int(round(cy + ch)))
+                ref_raw = ref_raw.crop((x0, y0, max(x0 + 8, x1), max(y0 + 8, y1)))
+        ref_im = ref_raw.resize((vw, vh), Image.Resampling.LANCZOS)
         live_im = Image.open(ren["pngPath"]).convert("RGB").resize((vw, vh), Image.Resampling.LANCZOS)
         if args.region:
             rx, ry, rw, rh = [int(round(float(v))) for v in args.region.split(",")[:4]]

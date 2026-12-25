@@ -21,10 +21,41 @@ APP_DIR = pathlib.Path(__file__).resolve().parent
 EXPORTERS_DIR = APP_DIR / "exporters"
 
 
-def _make_side_by_side(ref_path: pathlib.Path, rendered_bytes: bytes, out_path: pathlib.Path) -> bool:
+def _load_ref_image(ref_path: pathlib.Path, compare_crop: Optional[Any] = None) -> Image.Image:
+    """Open reference image and optionally crop to figure body via [x, y, w, h] (normalized 0..1 or pixels)."""
+    im = Image.open(ref_path).convert("RGB")
+    if compare_crop:
+        vals: list[float] = []
+        if isinstance(compare_crop, str):
+            vals = [float(v.strip()) for v in compare_crop.split(",") if v.strip()]
+        elif isinstance(compare_crop, (list, tuple)):
+            vals = [float(v) for v in compare_crop]
+        if len(vals) >= 4:
+            cx, cy, cw, ch = vals[:4]
+            iw, ih = im.width, im.height
+            if max(cx, cy, cw, ch) <= 1.05:
+                x0 = max(0, min(iw - 8, int(round(cx * iw))))
+                y0 = max(0, min(ih - 8, int(round(cy * ih))))
+                x1 = max(x0 + 8, min(iw, int(round((cx + cw) * iw))))
+                y1 = max(y0 + 8, min(ih, int(round((cy + ch) * ih))))
+            else:
+                x0 = max(0, min(iw - 8, int(round(cx))))
+                y0 = max(0, min(ih - 8, int(round(cy))))
+                x1 = max(x0 + 8, min(iw, int(round(cx + cw))))
+                y1 = max(y0 + 8, min(ih, int(round(cy + ch))))
+            im = im.crop((x0, y0, x1, y1))
+    return im
+
+
+def _make_side_by_side(
+    ref_path: pathlib.Path,
+    rendered_bytes: bytes,
+    out_path: pathlib.Path,
+    compare_crop: Optional[Any] = None,
+) -> bool:
     """Create a clean labeled Target | Rendered side-by-side comparison PNG for visual QA."""
     try:
-        ref_img = Image.open(ref_path).convert("RGB")
+        ref_img = _load_ref_image(ref_path, compare_crop)
         ren_img = Image.open(io.BytesIO(rendered_bytes)).convert("RGB")
         target_h = max(720, min(1400, max(ref_img.height, ren_img.height)))
         r_w = max(120, int(round(ref_img.width * (target_h / max(1, ref_img.height)))))
@@ -51,7 +82,8 @@ def _make_side_by_side(ref_path: pathlib.Path, rendered_bytes: bytes, out_path: 
         if font is None:
             font = ImageFont.load_default()
 
-        draw.text((pad + 6, pad + 10), f"TARGET REFERENCE ({ref_img.width}x{ref_img.height})", fill=(30, 41, 59), font=font)
+        crop_tag = " [BODY CROP]" if compare_crop else ""
+        draw.text((pad + 6, pad + 10), f"TARGET REFERENCE ({ref_img.width}x{ref_img.height}){crop_tag}", fill=(30, 41, 59), font=font)
         draw.text((pad + r_w + gap + 6, pad + 10), f"SCIFIGURESTUDIO LIVE RENDER ({ren_img.width}x{ren_img.height})", fill=(20, 83, 45), font=font)
 
         # Crisp light borders around both panels
@@ -74,20 +106,48 @@ def _make_diff_diagnostics(
     out_path: pathlib.Path,
     canvas_w: int,
     canvas_h: int,
+    compare_crop: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Build 50/50 overlay + residual heatmap PNG and return (mae, grayCorr, topHotspots) in canvas coords."""
+    """Build 50/50 overlay + residual heatmap PNG and return (mae, grayCorr, colorHistCorr, textureRatio, topHotspots)."""
     try:
         import numpy as np
-        ref_im = Image.open(ref_path).convert("RGB").resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
+        ref_im = _load_ref_image(ref_path, compare_crop).resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
         ren_im = Image.open(io.BytesIO(rendered_bytes)).convert("RGB").resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
         a = np.asarray(ref_im, dtype=np.float32)
         b = np.asarray(ren_im, dtype=np.float32)
         diff = np.abs(a - b).mean(axis=2)
         mae = float(diff.mean())
-        ga = a.mean(axis=2).ravel()
-        gb = b.mean(axis=2).ravel()
+        ga2d = a.mean(axis=2)
+        gb2d = b.mean(axis=2)
+        ga, gb = ga2d.ravel(), gb2d.ravel()
         sa, sb = float(ga.std()), float(gb.std())
         corr = float(np.corrcoef(ga, gb)[0, 1]) if (sa > 1e-4 and sb > 1e-4) else 0.0
+
+        # Non-white RGB histogram correlation (catches colormap/palette drift that 2D overlaps miss)
+        mask_a = (a.max(axis=2) < 246) | ((a.max(axis=2) - a.min(axis=2)) > 12)
+        mask_b = (b.max(axis=2) < 246) | ((b.max(axis=2) - b.min(axis=2)) > 12)
+        ch_corrs = []
+        for ch in range(3):
+            va = a[..., ch][mask_a] if mask_a.sum() > 200 else a[..., ch].ravel()
+            vb = b[..., ch][mask_b] if mask_b.sum() > 200 else b[..., ch].ravel()
+            ha, _ = np.histogram(va, bins=32, range=(0, 256))
+            hb, _ = np.histogram(vb, bins=32, range=(0, 256))
+            if float(ha.std()) > 1e-4 and float(hb.std()) > 1e-4:
+                ch_corrs.append(float(np.corrcoef(ha, hb)[0, 1]))
+        color_hist_corr = float(np.mean(ch_corrs)) if ch_corrs else 0.0
+
+        # High-frequency Laplacian energy ratio (catches over-smoothed maps/contours or sparse heatmaps)
+        lap_a = np.abs(4.0 * ga2d[1:-1, 1:-1] - ga2d[:-2, 1:-1] - ga2d[2:, 1:-1] - ga2d[1:-1, :-2] - ga2d[1:-1, 2:])
+        lap_b = np.abs(4.0 * gb2d[1:-1, 1:-1] - gb2d[:-2, 1:-1] - gb2d[2:, 1:-1] - gb2d[1:-1, :-2] - gb2d[1:-1, 2:])
+        tex_ratio = float(lap_b.mean() / max(float(lap_a.mean()), 1e-4))
+
+        vis_warns: list[str] = []
+        if color_hist_corr < 0.65:
+            vis_warns.append(f"LOW_COLOR_FIDELITY(colorHistCorr={color_hist_corr:.3f}<0.65): check colormap/palette drift")
+        if tex_ratio < 0.45:
+            vis_warns.append(f"OVER_SMOOTHED_OR_SPARSE(textureRatio={tex_ratio:.2f}<0.45): missing fine contour/spatial/heatmap detail")
+        if corr < 0.55:
+            vis_warns.append(f"LOW_STRUCTURAL_CORR(grayCorr={corr:.3f}<0.55): layout/density diverges from reference")
 
         # 50/50 transparent blend (left) + colorized residual map (right)
         overlay = Image.blend(ref_im, ren_im, 0.5)
@@ -121,13 +181,21 @@ def _make_diff_diagnostics(
         gap, pad, hdr = 18, 14, 34
         panel = Image.new("RGB", (pad * 2 + canvas_w * 2 + gap, pad * 2 + hdr + canvas_h), (244, 246, 249))
         pd = ImageDraw.Draw(panel)
-        pd.text((pad + 4, pad + 6), f"50/50 OVERLAY (MAE={mae:.1f}, Corr={corr:.3f})", fill=(30, 41, 59))
+        pd.text((pad + 4, pad + 6), f"50/50 OVERLAY (MAE={mae:.1f}, Corr={corr:.3f}, ColorCorr={color_hist_corr:.3f}, TexRatio={tex_ratio:.2f})", fill=(30, 41, 59))
         pd.text((pad + canvas_w + gap + 4, pad + 6), "RESIDUAL HEATMAP (Top-5 Hotspots)", fill=(153, 27, 27))
         panel.paste(overlay, (pad, pad + hdr))
         panel.paste(heat_im, (pad + canvas_w + gap, pad + hdr))
         out_path.parent.mkdir(parents=True, exist_ok=True)
         panel.save(out_path, format="PNG")
-        return {"diffPath": str(out_path), "mae": round(mae, 2), "grayCorr": round(corr, 4), "topHotspots": hotspots}
+        return {
+            "diffPath": str(out_path),
+            "mae": round(mae, 2),
+            "grayCorr": round(corr, 4),
+            "colorHistCorr": round(color_hist_corr, 4),
+            "textureRatio": round(tex_ratio, 3),
+            "visualFidelityWarnings": vis_warns,
+            "topHotspots": hotspots,
+        }
     except Exception as exc:  # noqa: BLE001 - optional visual diagnostic
         LOGGER.warning("Diff diagnostic build skipped: %s", exc)
         return {}
@@ -141,6 +209,7 @@ def render_live_figure(
     out_png: Optional[pathlib.Path] = None,
     compare_ref: Optional[pathlib.Path] = None,
     compare_out: Optional[pathlib.Path] = None,
+    compare_crop: Optional[Any] = None,
     scale: float = 2.0,
 ) -> Dict[str, Any]:
     """Load the live SciFigureStudio page in headless Chromium, extract true SVG + DOM geometry,
@@ -378,10 +447,10 @@ def render_live_figure(
         diff_diag: Dict[str, Any] = {}
         if compare_ref and compare_ref.exists():
             cmp_target = compare_out or (preview_dir / f"{safe}_compare.png")
-            if _make_side_by_side(compare_ref, png_bytes, cmp_target):
+            if _make_side_by_side(compare_ref, png_bytes, cmp_target, compare_crop=compare_crop):
                 cmp_path_str = str(cmp_target)
             diff_target = cmp_target.with_name(cmp_target.stem.replace("_compare", "") + "_diff.png")
-            diff_diag = _make_diff_diagnostics(compare_ref, png_bytes, diff_target, vw, vh)
+            diff_diag = _make_diff_diagnostics(compare_ref, png_bytes, diff_target, vw, vh, compare_crop=compare_crop)
 
         return {
             "ok": True,

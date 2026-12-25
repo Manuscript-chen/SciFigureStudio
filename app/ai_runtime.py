@@ -314,9 +314,10 @@ def handle_render_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str,
         if ok_co and rp is not None:
             cmp_out_p = rp
 
+    cmp_crop = body.get("compareCrop") or None
     res = render_live_figure(
         f"http://127.0.0.1:{rt.port}", rt.store, fid,
-        out_png=out_p, compare_ref=cmp_p, compare_out=cmp_out_p, scale=scale,
+        out_png=out_p, compare_ref=cmp_p, compare_out=cmp_out_p, compare_crop=cmp_crop, scale=scale,
     )
     return (200 if res.get("ok") else 500), res
 
