@@ -319,7 +319,7 @@ export function renderConnectorMarkup(svgRoot, item) {
   const msAttr = mS ? `marker-start="${mS}"` : "";
   const meAttr = mE ? `marker-end="${mE}"` : "";
 
-  if (Array.isArray(item.waypoints) && item.waypoints.length >= 2) {
+  if (Array.isArray(item.waypoints) && item.waypoints.length >= 2 && !(connStyle === "curved" && item.waypoints.length <= 2)) {
     const pts = item.waypoints.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]);
     let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
     if ((connStyle === "spline" || item.smooth) && pts.length >= 3) {

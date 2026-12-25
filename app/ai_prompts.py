@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 
 from style_profile_loader import format_style_profile_block, resolve_style_profile
 
-PROMPT_VERSION = "v3.6"
+PROMPT_VERSION = "v3.10"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -133,9 +133,10 @@ def build_canvas_ai_prompt(
         snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids)
         prompt = (
             f"你是 SciFigureStudio（v{PROMPT_VERSION}）局部精修专家。用户已在现有成熟画布（{cur_elem_count} 个元素）上框选了特定元素 `selected_ids={selected_ids}`，要求对照参考图仅做【局部微调】，**严禁推倒重建或修改未选中元素**！\n"
+            "【硬性工具预算上限（防循环超时）】全流程最多调用 `1 次读参考图 + 1 次 inspect --ids + 1 次 write_file + 1 次 apply --ops-file` 即收尾，**严禁在选区微调中跑多轮 render/zoom 循环**！\n"
             f"1. 查看参考图：`{ref_image_path}`（仅对照选中元素的字号、对齐、颜色、位置或标注细节）；\n"
-            f"2. 如需读取选中元素的完整属性，只调用 `\"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id} --ids {','.join(selected_ids[:12])}`（**严禁 `read_file` 读取含巨型 Base64 的 `*_scene.json`！**）；\n"
-            f"3. 将针对 `selected_ids` 的 `update_item`/`move`/`edit_text` 数组写入 `drafts/tmp_ops_{fig_id}.json`，调用 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"局部对照精修\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"` 落盘，随后用 2 句简洁中文汇报结果即刻结束（无需重跑整图多轮显微镜）。\n\n"
+            f"2. 如需读取选中元素的完整属性，只调用 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id} --ids {','.join(selected_ids[:12])}`（**严禁 `read_file` 读取含巨型 Base64 的 `*_scene.json`！**）；\n"
+            f"3. 将针对 `selected_ids` 的 `update_item`/`move`/`edit_text` 数组写入 `drafts/tmp_ops_{fig_id}.json`，调用 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"局部对照精修\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"` 落盘，随后用 2 句简洁中文汇报结果即刻结束。\n\n"
             f"【选中元素快照】\n{snap}\n\n"
             f"用户要求：{instruction or '请对照参考图精修选中的元素。'}"
             f"{prof_block}"
