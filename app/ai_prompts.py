@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 
 from style_profile_loader import format_style_profile_block, resolve_style_profile
 
-PROMPT_VERSION = "v3.3"
+PROMPT_VERSION = "v3.4"
 
 _CANVAS_OPS_CHEATSHEET = """【SciFigureStudio 可用画布工具原语（全部通过 studio_tools.py 执行，100% 可拆改）】
 1. 画布尺寸与背景：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`
@@ -155,7 +155,7 @@ def build_canvas_ai_prompt(
             "  检查清单：① 构图与各区宽高比例、留白均衡是否 1:1 对齐；② **3D 图表（`bar3d`/`area3d_stacked`/`surface3d_custom`）的前后排深度遮挡关系、柱宽间距、视角 `elev/azim`、立体纵深与坐标轴标签贴合度**；③ 地理热力/物理场图底图是否干净无地名杂讯、流线/风场/波浪是否被海岸线干净裁切；④ **配色与渐变完整性（杜绝边缘发白空洞，中文基金图正文字体优先真矢量 `STSong`/`STZhongsong` 配暖炭墨 `#3E3E3E`，侧边连线竖标注意核查是否为 `-90°` 旋转）**；⑤ 字体家族、字重、字号落差、加粗/斜体与换行是否精准；⑥ **连线曲率与端点衔接精准度（原图拱形大弧线必须用 `curve_arch`/`ctrl_x,ctrl_y`/`spline` 保持真实曲率与拱向，底层连线网垫在实体零件之下藏端衔接，绝不悬空错位或穿越文字）**；⑦ **子图与图标逐项清点（优先调用 `list-specimens` + `add_specimen` 置入高精内置科研标本，绝不允许缺漏空缺或简笔敷衍）**。\n"
             "步骤 4（显微镜热点迭代精修与收敛）：\n"
             "  - 根据 `diffPath` 与 `zoom` 3× 显微镜发现的 Top 残差热点逐区一次性批量提交修正（必须把 `render` 返回的 `overlapCount`、`textLineHitCount`、`textBorderHitCount`、`oobCount`、`stickFigureCount`、`placeholderDotCount` **全部清零**，同时把 `diffPath` 叠图重影与高红斑明显收敛），随后再次 `render --compare` 复验；\n"
-            "  - **高效节奏与资产原则**：外部素材/底图检索用 `|` 合并批量拉取；高精离线标本优先用 `list-specimens` + `add_specimen`（0 秒直插）；全流程一般经 **2~4 轮显微镜热点精修**，一旦 6 项指标全 0 且叠图/目视均高度还原即立刻收尾，用 3~5 句简洁中文汇报完成情况、MAE/Corr 与可编辑层数。\n\n"
+            "  - **高效节奏与资产原则**：外部素材/底图检索用 `|` 合并批量拉取；高精离线标本优先用 `list-specimens` + `add_specimen`（0 秒直插）；单层圆角外框只需 1 个 `roundrect` 配柔和色 `stroke`（严禁叠画双环套娃外框）；第 2~3 轮局部精修优先按热点 ID 调用 `update_item` / `move` / `resize` 增量微调（禁止轻易 `clear_added` 推倒全量重建拖慢耗时）；一旦 6 项指标全 0 且叠图/目视均高度还原即立刻收尾，用 3~5 句简洁中文汇报完成情况、MAE/Corr 与可编辑层数。\n\n"
             f"{_CANVAS_OPS_CHEATSHEET}\n\n"
             "命令示例：\n"
             f"  \"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id}\n"

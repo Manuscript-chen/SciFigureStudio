@@ -335,6 +335,7 @@ export function renderCanvas() {
     const addedOrdered = [...(sc.addedItems || [])].sort((a, b) => (a.zOffset || 0) - (b.zOffset || 0));
     const nonConns = addedOrdered.filter((x) => !x.hidden && x.addType !== "connector");
     const conns = addedOrdered.filter((x) => !x.hidden && x.addType === "connector");
+    const mountedById = new Map();
     const mountAdded = (item) => {
       const isUnder = Number(item.zOffset || 0) < 0 && underHost;
       const host = isUnder ? underHost : addedHost;
@@ -345,13 +346,12 @@ export function renderCanvas() {
 
       g.innerHTML = buildAddedItemMarkup(svg, item);
       host.appendChild(g);
+      mountedById.set(item.id, { g, host, isUnder });
       const rawBb = decorateAttachedItem(g, svg, item, sc.paletteId, pal);
       if (rawBb) {
         APP.rawBboxMap[item.id] = { x: rawBb.x, y: rawBb.y, width: rawBb.width, height: rawBb.height };
         const bb = g.getBBox();
         APP.bboxMap[item.id] = { x: bb.x, y: bb.y, width: bb.width, height: bb.height };
-        if (isUnder) underStack.push(item.id);
-        else overStack.push(item.id);
         if (isBackdropItem(item, bb, vw, vh)) g.classList.add("is-backdrop");
       }
       _bindElementEvents(g, item);
@@ -359,6 +359,17 @@ export function renderCanvas() {
     nonConns.forEach(mountAdded);
     syncBoundConnectors(conns, APP.bboxMap);
     conns.forEach(mountAdded);
+    // Reconcile true DOM z-order so connectors respect numeric zOffset (never pierce higher-z shapes/text)
+    for (const item of addedOrdered) {
+      if (item.hidden) continue;
+      const rec = mountedById.get(item.id);
+      if (!rec) continue;
+      rec.host.appendChild(rec.g);
+      if (APP.bboxMap[item.id]) {
+        if (rec.isUnder) underStack.push(item.id);
+        else overStack.push(item.id);
+      }
+    }
 
     for (const reg of (sc.aiRegions || [])) {
       const rg = document.createElementNS(ns, "g");

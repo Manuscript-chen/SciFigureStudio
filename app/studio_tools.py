@@ -181,11 +181,13 @@ def main() -> int:
 
     p_as = sub.add_parser("assist", help="Ask SciFigureStudio built-in AI assistant to polish selected elements or a region")
     p_as.add_argument("--fig", default="")
-    p_as.add_argument("--instruction", required=True)
+    p_as.add_argument("--instruction", default="")
+    p_as.add_argument("--instruction-file", default="", help="UTF-8 file containing instruction (avoids PowerShell quote splitting)")
     p_as.add_argument("--ids", default="", help="Comma-separated selected element IDs")
     p_as.add_argument("--ref", default="", help="Optional reference image path")
     p_as.add_argument("--profile", default="auto", choices=["auto", "mcm", "cumcm", "nsfc", "nature_science"])
     p_as.add_argument("--effort", default="medium")
+    p_as.add_argument("--timeout", type=int, default=1560)
     p_as.add_argument("--reset-session", action="store_true")
 
     p_mp = sub.add_parser("match-prototypes", help="Match scientific expression intent against the Scene-Structure Design Prototype Library")
@@ -199,7 +201,8 @@ def main() -> int:
     p_cr.add_argument("--width", type=int, default=960)
     p_cr.add_argument("--height", type=int, default=580)
     p_cr.add_argument("--profile", default="auto", choices=["auto", "mcm", "cumcm", "nsfc", "nature_science"])
-    p_cr.add_argument("--instruction", required=True, help="Figure logic, paper excerpt, or raw data brief (no target reference image)")
+    p_cr.add_argument("--instruction", default="", help="Figure logic, paper excerpt, or raw data brief (no target reference image)")
+    p_cr.add_argument("--instruction-file", default="", help="UTF-8 file containing instruction")
     p_cr.add_argument("--effort", default="medium")
     p_cr.add_argument("--out-png", default="", help="Optional output PNG path")
     p_cr.add_argument("--out-pptx", default="", help="Optional native editable PPTX export path")
@@ -319,6 +322,7 @@ def main() -> int:
 
     if args.cmd == "create":
         import time as _t
+        instr_c = pathlib.Path(args.instruction_file).read_text(encoding="utf-8-sig").strip() if args.instruction_file else args.instruction
         fid_c = args.fig
         if not fid_c:
             nf = _http_json(f"{srv}/api/figures/new", {"name": args.name, "width": args.width, "height": args.height})
@@ -327,7 +331,7 @@ def main() -> int:
                 return 1
             fid_c = nf["figure"]["id"]
         run = _http_json(f"{srv}/api/ai/run", {
-            "figId": fid_c, "instruction": args.instruction, "selectedIds": [],
+            "figId": fid_c, "instruction": instr_c, "selectedIds": [],
             "refImagePath": "", "resetSession": True, "effort": args.effort,
             "styleProfile": args.profile, "blindCreate": True,
         }, timeout=30)
@@ -375,9 +379,10 @@ def main() -> int:
 
     if args.cmd == "assist":
         import time as _t
+        instr_a = pathlib.Path(args.instruction_file).read_text(encoding="utf-8-sig").strip() if args.instruction_file else args.instruction
         sel = [x.strip() for x in args.ids.split(",") if x.strip()]
         run = _http_json(f"{srv}/api/ai/run", {
-            "figId": fig_id, "instruction": args.instruction, "selectedIds": sel,
+            "figId": fig_id, "instruction": instr_a, "selectedIds": sel,
             "refImagePath": args.ref, "resetSession": args.reset_session, "effort": args.effort,
             "styleProfile": args.profile,
         }, timeout=30)
@@ -386,9 +391,14 @@ def main() -> int:
             return 1
         rid = run["runId"]
         t0 = _t.monotonic()
-        while _t.monotonic() - t0 < 600:
+        last_stage = ""
+        while _t.monotonic() - t0 < max(60, int(args.timeout or 1560)):
             _t.sleep(3)
             st = _http_json(f"{srv}/api/ai/status?runId={rid}", timeout=30)
+            stg = str(st.get("stage") or "")
+            if stg and stg != last_stage:
+                last_stage = stg
+                print(f"[{int(_t.monotonic() - t0)}s] {stg}", file=sys.stderr, flush=True)
             if not st.get("running"):
                 print(json.dumps(st, ensure_ascii=False, indent=2))
                 return 0 if st.get("ok") else 1
@@ -477,7 +487,7 @@ def main() -> int:
             elif kind == "chart":
                 extra = f"|ct={it.get('chartType','')} bl={it.get('borderless',False)}"
             elif kind == "shape":
-                extra = f"|sh={it.get('shape','')} fill={it.get('fillHex','')} st={it.get('strokeHex','')} sw={it.get('strokeWidth','')} dash={it.get('dash','none')}"
+                extra = f"|sh={it.get('shapeType',it.get('shape',''))} fill={it.get('fillHex','')} sm={it.get('strokeMode','solid')} st={it.get('strokeHex','')} sw={it.get('strokeWidth','')} dash={it.get('dash','none')}"
             elif kind == "image":
                 extra = f"|op={it.get('opacity',1)} clip={it.get('clipShape','none')} soft={it.get('softEdge',False)}"
             elif kind == "raw_svg":

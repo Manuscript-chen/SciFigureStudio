@@ -189,7 +189,7 @@ def exec_extra_op(
         alias_map = {
             "x": "x", "y": "y", "w": "w", "h": "h", "x1": "x", "y1": "y", "x2": "x2", "y2": "y2",
             "text": "text", "label": "label", "font_family": "fontFamily", "font_size": "fontSize",
-            "bold": "bold", "font_weight": "fontWeight", "italic": "italic", "underline": "underline", "align": "textAlign",
+            "bold": "bold", "font_weight": "fontWeight", "italic": "italic", "underline": "underline", "align": "textAlign", "vertical": "vertical",
             "color": "colorHex", "fill": "fillHex", "fill_hex2": "fillHex2", "fill_mode": "fillMode",
             "grad_angle": "gradAngle", "fill_opacity": "fillOpacity", "stroke": "strokeHex",
             "stroke_mode": "strokeMode", "stroke_width": "strokeWidth", "width": "strokeWidth",

@@ -151,7 +151,9 @@ export function renderEnhancedTextMarkup(it, svgRoot) {
     txtFill = `url(#${wgid})`;
   }
 
-  const ff = escAttr(it.fontFamily || "Noto Sans SC, Microsoft YaHei, sans-serif");
+  const rawFf = String(it.fontFamily || "Noto Sans SC, Microsoft YaHei, sans-serif").trim();
+  const normFf = /^(?:SimSun|宋体)$/i.test(rawFf) ? "STZhongsong, STSong, SimSun, Noto Serif SC, serif" : rawFf;
+  const ff = escAttr(normFf);
   const fw = String(it.fontWeight || (it.bold ? "700" : "500"));
   const fst = it.italic ? "italic" : "normal";
   const decs = [it.underline ? "underline" : "", it.strike ? "line-through" : ""].filter(Boolean).join(" ") || "none";
@@ -182,7 +184,7 @@ export function renderEnhancedTextMarkup(it, svgRoot) {
       ? (y + effPadY + fs * 0.86)
       : (it.valign === "bottom" ? (y + h - effPadY - totalH + fs * 0.86) : (y + h / 2 - totalH / 2 + fs * 0.86));
     const tspans = lines.map((ln, i) => `<tspan x="${tx.toFixed(1)}" y="${(baseY + i * lineStep).toFixed(1)}">${escAttr(ln || " ")}</tspan>`).join("");
-    textSvg = `<text text-anchor="${align}" font-family="${ff}" font-size="${fs}" font-weight="${fw}" font-style="${fst}" text-decoration="${decs}" fill="${txtFill}" ${lsAttr} ${paintOrder}>${tspans}</text>`;
+    textSvg = `<text xml:space="preserve" text-anchor="${align}" font-family="${ff}" font-size="${fs}" font-weight="${fw}" font-style="${fst}" text-decoration="${decs}" fill="${txtFill}" ${lsAttr} ${paintOrder}>${tspans}</text>`;
   }
 
   let reflectSvg = "";

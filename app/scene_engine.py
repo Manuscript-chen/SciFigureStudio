@@ -483,6 +483,7 @@ class SceneStore:
                 "lineHeight": float(op.get("line_height", 1.28)),
                 "rx": float(op.get("rx", 5)),
                 "rotate": float(op.get("rotate", 0)),
+                "vertical": bool(op.get("vertical", False)),
                 "zOffset": int(op.get("z_offset", 28)),
                 "locked": False,
             }
