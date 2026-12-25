@@ -249,6 +249,18 @@ def query_bioicons(
         matched.sort(key=lambda pair: (-pair[0], len(pair[1]["name"]), pair[1]["name"]))
     else:
         matched.sort(key=lambda pair: _default_icon_rank(pair[1]))
+        if cat_clean == "all":
+            # Diversify page 1: pick at most 1 icon per stem/keyword before repeating variants (avoids dna_1..dna_7 runs)
+            seen_stems: Dict[str, int] = {}
+            tiered: List[Tuple[int, int, Tuple[float, Dict[str, Any]]]] = []
+            for idx, pair in enumerate(matched):
+                nl = str(pair[1].get("name") or "").lower()
+                stem = re.sub(r"[\d_\-\s]+$", "", nl).split("_")[0].split("-")[0][:10] or nl
+                cnt = seen_stems.get(stem, 0)
+                seen_stems[stem] = cnt + 1
+                tiered.append((cnt, idx, pair))
+            tiered.sort(key=lambda t: (t[0] if t[1] < 240 else t[0] + 10, t[1]))
+            matched = [t[2] for t in tiered]
 
     ps = max(12, min(120, int(page_size or 48)))
     total_filtered = len(matched)

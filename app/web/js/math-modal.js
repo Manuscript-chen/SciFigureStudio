@@ -358,7 +358,13 @@ async function runPreview() {
   _lastRendered = res;
   if (confirmBtn) confirmBtn.disabled = false;
   const numBadge = eqNum ? `<span class="math-eq-tag">${escAttr(eqNum)}</span>` : "";
-  box.innerHTML = `<div class="math-prev-stage ${_whiteBg ? "has-bg" : ""}">${res.svg}${numBadge}</div>`;
+  const pw = Math.max(24, Math.round((Number(res.width) || 80) * 1.55));
+  const ph = Math.max(20, Math.round((Number(res.height) || 32) * 1.55));
+  const sizedSvg = String(res.svg || "").replace(/<svg\b([^>]*)>/i, (_, attrs) => {
+    const clean = attrs.replace(/\s+(?:width|height)\s*=\s*["'][^"']*["']/gi, "");
+    return `<svg${clean} width="${pw}" height="${ph}">`;
+  });
+  box.innerHTML = `<div class="math-prev-stage ${_whiteBg ? "has-bg" : ""}">${sizedSvg}${numBadge}</div>`;
 }
 
 function schedulePreview() {

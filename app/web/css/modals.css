@@ -1144,9 +1144,17 @@
   .math-prev-stage {
     display: inline-flex;
     align-items: center;
-    gap: 16px;
-    padding: 6px 10px;
-    border-radius: 5px;
+    justify-content: center;
+    gap: 18px;
+    padding: 8px 14px;
+    border-radius: 6px;
+  }
+  .math-prev-stage svg {
+    display: block;
+    flex-shrink: 0;
+    max-width: 560px;
+    max-height: 120px;
+    height: auto;
   }
   .math-prev-stage.has-bg {
     background: #F8FAFC;
