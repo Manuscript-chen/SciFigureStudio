@@ -110,12 +110,38 @@ class AppRuntime:
             "aiRunning": self.ai_running,
         }
 
-    def bootstrap_data(self, *, is_loopback: bool = True, is_paired: bool = False) -> Dict[str, Any]:
+    @staticmethod
+    def _public_scene(sc: Dict[str, Any]) -> Dict[str, Any]:
+        return {k: v for k, v in sc.items() if k != "checkpoints"} if isinstance(sc, dict) else sc
+
+    def bootstrap_data(
+        self,
+        *,
+        is_loopback: bool = True,
+        is_paired: bool = False,
+        fig_id: str = "",
+        render_mode: bool = False,
+        meta_only: bool = False,
+    ) -> Dict[str, Any]:
+        target_fid = fig_id if (fig_id and fig_id in self.store.scenes) else self.active_fig_id
+        if meta_only:
+            scenes_out: Dict[str, Any] = {}
+        elif fig_id and fig_id in self.store.scenes:
+            scenes_out = {fig_id: self._public_scene(self.store.get_scene(fig_id))}
+        elif len(self.store.scenes) > 12:
+            scenes_out = {target_fid: self._public_scene(self.store.get_scene(target_fid))}
+        else:
+            scenes_out = {k: self._public_scene(v) for k, v in self.store.scenes.items()}
+        payload_out = self.store.payload
+        if render_mode and fig_id:
+            figs = [f for f in (self.store.payload.get("figures") or []) if f.get("id") == fig_id]
+            if figs:
+                payload_out = {**self.store.payload, "figures": figs}
         return {
             "ok": True,
             "version": APP_VERSION,
             "projectDir": str(self.store.project_dir),
-            "activeFigId": self.active_fig_id,
+            "activeFigId": target_fid,
             "serverUrl": f"http://127.0.0.1:{self.port}",
             "lanMode": self.lan_mode,
             "lanUrl": self._lan_url() if self.lan_mode else "",
@@ -125,9 +151,10 @@ class AppRuntime:
             "pairedCount": self.pairing.paired_count(),
             "agyAvailable": bool(self.agy_bin),
             "aiRunning": self.ai_running,
-            "aiConfig": self.agy_cfg.snapshot(self.store.project_dir, self.active_fig_id),
-            "payload": self.store.payload,
-            "scenes": self.store.scenes,
+            "aiConfig": self.agy_cfg.snapshot(self.store.project_dir, target_fid),
+            "payload": payload_out,
+            "scenes": scenes_out,
+            "lazyScenes": len(scenes_out) < len(self.store.scenes),
             "memories": self.store.get_relevant_memories(),
         }
 
@@ -429,7 +456,13 @@ def make_handler(rt: AppRuntime):
             if path == "/api/health":
                 return self._send_json(rt.health_data())
             if path == "/api/bootstrap":
-                return self._send_json(rt.bootstrap_data(is_loopback=self._is_true_loopback(), is_paired=self._has_valid_pair_session()))
+                b_fid = (qs.get("fig") or [""])[0].strip()
+                b_rm = (qs.get("render_mode") or [""])[0] == "1"
+                b_mo = (qs.get("metaOnly") or [""])[0] == "1"
+                return self._send_json(rt.bootstrap_data(
+                    is_loopback=self._is_true_loopback(), is_paired=self._has_valid_pair_session(),
+                    fig_id=b_fid, render_mode=b_rm, meta_only=b_mo,
+                ))
             if path == "/api/mobile/pairing":
                 lan_url = rt._lan_url() if rt.lan_mode else ""
                 return self._send_json({"ok": True, "lanMode": rt.lan_mode, "dynamicLan": rt.lan_bridge.active, **rt.pairing.info(lan_url)})
@@ -444,7 +477,7 @@ def make_handler(rt: AppRuntime):
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 if (qs.get("versionOnly") or [""])[0] == "1":
                     sc = rt.store.get_scene(fid)
-                    return self._send_json({"ok": True, "figId": fid, "version": sc.get("version", 1), "scene": sc if (qs.get("includeScene") or [""])[0] == "1" else None})
+                    return self._send_json({"ok": True, "figId": fid, "version": sc.get("version", 1), "scene": rt._public_scene(sc) if (qs.get("includeScene") or [""])[0] == "1" else None})
                 return self._send_json(rt.store.inspect_scene(fid))
             if path == "/api/trace":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]

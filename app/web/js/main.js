@@ -94,9 +94,13 @@ function switchRightTab(tab) {
   renderSidebarAll();
 }
 
-function switchFigureById(figId) {
+async function switchFigureById(figId) {
   APP.figId = figId;
   APP.selectedIds = [];
+  if (!APP.scenes[figId]) {
+    const r = await apiGet(`/api/inspect?fig=${encodeURIComponent(figId)}&versionOnly=1&includeScene=1`);
+    if (r?.ok && r.scene) APP.scenes[figId] = r.scene;
+  }
   renderCanvas();
   renderSidebarAll();
   renderAiDrawerMeta();
@@ -208,7 +212,13 @@ registerCollabUiCallbacks({ switchRightTab, serializeCleanSvg });
 
 async function bootApp() {
   const seq = nextSeq("boot");
-  const [data] = await Promise.all([apiGet("/api/bootstrap"), ensureIconPacksLoaded()]);
+  const sp = new URLSearchParams(window.location.search);
+  const urlFig = sp.get("fig") || "";
+  const isRm = sp.get("render_mode") === "1";
+  const bootUrl = urlFig
+    ? `/api/bootstrap?fig=${encodeURIComponent(urlFig)}${isRm ? "&render_mode=1" : ""}`
+    : "/api/bootstrap";
+  const [data] = await Promise.all([apiGet(bootUrl), ensureIconPacksLoaded()]);
   if (!isLatestSeq("boot", seq)) return;
   if (!data.ok) { showToast(humanError(data, "初始化失败")); return; }
   APP.boot = data;
@@ -224,7 +234,6 @@ async function bootApp() {
   updateMobilePairBanner();
 
   const figs = APP.payload.figures || [];
-  const urlFig = new URLSearchParams(window.location.search).get("fig");
   APP.figId = (urlFig && figs.some((f) => f.id === urlFig)) ? urlFig : (data.activeFigId || (figs[0]?.id || ""));
   if (APP.figId && data.aiConfig && data.aiConfig.figId !== APP.figId) fetchAiConfig({ figId: APP.figId });
   APP.selectedIds = [];

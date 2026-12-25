@@ -45,7 +45,7 @@ def _http_json(url: str, payload: Any = None, timeout: int = 30) -> Dict[str, An
 def _resolve_fig(server: str, fig: str) -> str:
     if fig:
         return fig
-    st = _http_json(f"{server}/api/bootstrap")
+    st = _http_json(f"{server}/api/bootstrap?metaOnly=1")
     figs = (st.get("payload") or {}).get("figures") or []
     return st.get("activeFigId") or (figs[0]["id"] if figs else "")
 
@@ -290,7 +290,7 @@ def main() -> int:
         from PIL import Image, ImageDraw
         import numpy as np
         if args.live_png and pathlib.Path(args.live_png).exists():
-            boot_z = _http_json(f"{srv}/api/bootstrap")
+            boot_z = _http_json(f"{srv}/api/bootstrap?metaOnly=1")
             fm_z = next((f for f in ((boot_z.get("payload") or {}).get("figures") or []) if f.get("id") == fig_id), {})
             vw, vh = int(fm_z.get("width") or 900), int(fm_z.get("height") or 540)
             ren = {"ok": True, "pngPath": args.live_png, "width": vw, "height": vh}
@@ -460,7 +460,7 @@ def main() -> int:
             if fails and not args.allow_draft:
                 print(json.dumps({"ok": False, "code": "ERR_TEMPLATE_GATE", "error": "Built-in template gate blocked: fix all visual/geometric defects first.", "metrics": fails}, ensure_ascii=False, indent=2))
                 return 2
-        boot = _http_json(f"{srv}/api/bootstrap")
+        boot = _http_json(f"{srv}/api/bootstrap?fig={fig_id}")
         sc = (boot.get("scenes") or {}).get(fig_id) or {}
         fig_meta = next((f for f in ((boot.get("payload") or {}).get("figures") or []) if f.get("id") == fig_id), {})
         items = sc.get("addedItems") or []
@@ -490,7 +490,7 @@ def main() -> int:
         if args.full or "error" in res:
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0 if "error" not in res else 1
-        boot = _http_json(f"{srv}/api/bootstrap")
+        boot = _http_json(f"{srv}/api/bootstrap?fig={fig_id}")
         added_map = {
             str(it.get("id") or ""): it
             for it in (((boot.get("scenes") or {}).get(fig_id) or {}).get("addedItems") or [])
