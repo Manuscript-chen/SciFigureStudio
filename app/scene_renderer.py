@@ -285,7 +285,12 @@ def render_live_figure(
                                     const hasRadGrad = Boolean(g.querySelector("radialGradient"));
                                     let smallCloud = false;
                                     try { const gb0 = g.getBBox(); smallCloud = Boolean(gb0 && gb0.width < 92 && gb0.height < 92); } catch (e) {}
-                                    if (circles.length >= 28 && polys.length <= 2 && paths.length <= 3 && lines.length < 6 && !hasRadGrad && !smallCloud) {
+                                    let collinearLegend = false;
+                                    if (circles.length >= 28) {
+                                        const cxs = circles.map((c) => parseFloat(c.getAttribute("cx") || "0")).filter(Number.isFinite);
+                                        if (cxs.length >= 28 && (Math.max(...cxs) - Math.min(...cxs)) <= 3.0) collinearLegend = true;
+                                    }
+                                    if (circles.length >= 28 && polys.length <= 2 && paths.length <= 3 && lines.length < 6 && !hasRadGrad && !smallCloud && !collinearLegend) {
                                         placeholderDotWarnings.push({ id: bid, circleCount: circles.length, hint: "High-count raw SVG circle spam; replace with real open-licensed photo via search --mode asset --kind photo." });
                                     }
                                     // Detect stick-figure human (tiny head circle + >=4 bare stroke lines, zero filled body polygons/paths)

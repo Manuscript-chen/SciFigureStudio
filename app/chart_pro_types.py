@@ -93,6 +93,12 @@ def _apply_common_axes(ax: Any, title: str, xlabel: str, ylabel: str, spec: Dict
             ax.axvline(float(vl["x"]), color=vl.get("color", "#475569"), linestyle=vl.get("ls", "--"), linewidth=float(vl.get("lw", 1.3)), alpha=float(vl.get("alpha", 1.0)), zorder=float(vl.get("zorder", 5)))
         for hl in spec.get("hlines") or []:
             ax.axhline(float(hl["y"]), color=hl.get("color", "#475569"), linestyle=hl.get("ls", "--"), linewidth=float(hl.get("lw", 1.2)), alpha=float(hl.get("alpha", 1.0)), zorder=float(hl.get("zorder", 5)))
+        for ann in spec.get("annotations") or []:
+            txt = str(ann.get("text", ""))
+            xy = ann.get("xy") or [0, 0]
+            xytext = ann.get("xytext") or xy
+            arrow_p = dict(arrowstyle=ann.get("arrowstyle", "-|>"), color=ann.get("arrowColor", "#111827"), lw=float(ann.get("arrowLw", 1.3))) if ann.get("arrow") else None
+            ax.annotate(txt, xy=(float(xy[0]), float(xy[1])), xytext=(float(xytext[0]), float(xytext[1])), fontsize=float(ann.get("fontSize", fs)), fontweight=ann.get("weight", "normal"), color=ann.get("color", "#111827"), ha=ann.get("ha", "center"), va=ann.get("va", "center"), arrowprops=arrow_p, **kw_f)
         if spec.get("xlim") and len(spec["xlim"]) == 2:
             ax.set_xlim(float(spec["xlim"][0]), float(spec["xlim"][1]))
         if spec.get("ylim") and len(spec["ylim"]) == 2:
