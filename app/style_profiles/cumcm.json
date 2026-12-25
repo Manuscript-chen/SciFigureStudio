@@ -3,7 +3,7 @@
   "label": "国赛 CUMCM",
   "shortLabel": "国赛",
   "language": "zh-en",
-  "description": "全国大学生数学建模竞赛国奖风格：中文华文宋体/中宋混排、MATLAB parula 三维曲面与精细等高线、物理几何机理图与递进建模路线图。",
+  "description": "全国大学生数学建模竞赛国奖风格：真矢量华文宋体/中宋混排、parula 曲面等高线与 CAD 级物理机理图。",
   "preferredFonts": {
     "heading": "STZhongsong",
     "body": "STSong",
@@ -15,23 +15,23 @@
     "accent": "#d95f02",
     "neutral": "#3a3636",
     "bgTint": "#f8fafc",
-    "ratio": "72% 纯白与浅灰底面，20% 主辅工程色，8% 关键极值/约束高亮色"
+    "ratio": "72% 纯白与浅灰底面，20% 主辅工程色，8% 关键极值高亮"
   },
   "preferredAspect": "1.35:1 ~ 1.75:1",
   "densityLimit": {
-    "maxWordsPerBox": 16,
+    "maxWordsPerBox": 14,
     "minWhitespacePct": 22,
-    "maxBorderedBoxes": 9
+    "maxBorderedBoxes": 6
   },
   "searchJournalHints": ["Scientific Reports", "Nature Communications", "Optics Express", "Applied Energy"],
   "rules": [
-    "中文正文与标注优先采用真矢量华文宋体 STSong 或中宋 STZhongsong（暖炭墨 #3A3636，避开 SimSun 点阵锯齿），数学变量与公式用 Times New Roman 斜体或 add_formula 原生 LaTeX。",
-    "三维曲面、等高线寻优与空间场图优先使用 MATLAB parula 色阶（深蓝→青绿→明黄）配红色阈值等值线 highlightLevels，严禁色带方向颠倒；构造示意等高线/曲面时严禁画规则对称同心圆/同心椭圆，必须用多峰偏态各向异性梯度与高密精细线网还原真实数模求解场质感。",
-    "共处同一物理空间的工程与光学/力学机理图必须具备 45%~60% 充实饱满的主视觉体量（严禁缩成小缩略图导致画布大片发空）、可信比例、精细 CAD 工程质感与极简去框版式：外层 (a)/(b) 分区、坐标系、物理剖面与公式一律直落纯白画布不套描边外框（杜绝框套框与重复公式盒，裁剪多余灰小字）；当宏观设施（百米级）与局部几何（米级）尺度差 >10x 时，宏观设施交由大幅清晰实景照或 Python 3D 仿真，局部放大剖面用 0.7~1.0px 精细 CAD 构件与精确三角函数画局部构件和平行光束/出射方向标，严禁在同一地平线上硬塞袖珍玩具宏观设施/贴纸光源或粗黑边简笔画。",
-    "正文下方已有图题时，图内顶部不重复大横幅标题，确保黑白灰度打印仍清晰可辨。"
+    "中文正文用真矢量 STSong/STZhongsong（暖炭墨 #3A3636），数学符号用 Times New Roman 斜体或 add_formula；正文已有图题时省略图内顶栏总标题。",
+    "三维曲面、等高线寻优与物理标量场优先用 MATLAB parula 色阶配 highlightLevels 关键等值线，并检查三维视角避免遮挡主峰。",
+    "共处同一物理空间的光学/力学/工程机理图，宏观场景与局部剖面分面板呈现：局部剖面用 add_optics/add_geometry 细线 CAD 构件表达精准几何与光路。",
+    "通过线型、明度与标注双编码确保黑白灰度打印清晰可辨。"
   ],
   "pitfalls": [
-    "避免三维图视角遮挡主峰或轴标签压住刻度数字。",
-    "避免用泛化装饰图标替代真实物理/几何结构。"
+    "三维视角应避开主峰遮挡与轴标挤叠。",
+    "宏观设施与局部剖面比例悬殊时分面板展示。"
   ]
 }

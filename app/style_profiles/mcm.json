@@ -3,7 +3,7 @@
   "label": "美赛 MCM/ICM",
   "shortLabel": "美赛",
   "language": "en",
-  "description": "Outstanding-level English mathematical modeling figures: crisp serif/sans hierarchy, 2-3 muted track inks, composite data/sensitivity plots & clean workflows.",
+  "description": "Outstanding MCM/ICM English figures: serif/sans hierarchy, 2-3 muted inks, composite data/maps.",
   "preferredFonts": {
     "heading": "Times New Roman",
     "body": "Arial",
@@ -15,23 +15,23 @@
     "accent": "#c05621",
     "neutral": "#475569",
     "bgTint": "#f8fafc",
-    "ratio": "76% white/neutral canvas, 16% primary+secondary ink, 8% accent highlight"
+    "ratio": "76% white/neutral, 16% primary+secondary, 8% accent"
   },
   "preferredAspect": "1.45:1 ~ 1.80:1",
   "densityLimit": {
     "maxWordsPerBox": 14,
     "minWhitespacePct": 24,
-    "maxBorderedBoxes": 10
+    "maxBorderedBoxes": 6
   },
-  "searchJournalHints": ["Nature Communications", "Science Advances", "PLOS ONE", "Proceedings of the National Academy of Sciences"],
+  "searchJournalHints": ["Nature Communications", "Science Advances", "PLOS ONE", "PNAS"],
   "rules": [
-    "ALL text, axis labels, legends, and annotations MUST be in natural, concise academic English (zero Chinese).",
-    "Omit duplicate top title banners inside the figure when the LaTeX caption already carries the figure title; use crisp panel letters (a), (b), (c) for multi-panel composites.",
-    "Anchor every framework with ONE dominant asymmetric centerpiece visual (45-60% canvas area, e.g., a large georeferenced map_tile watershed/coastline or rich quantitative core panel) paired with compact supporting tracks; NEVER default to three equal pastel rounded boxes + a bottom orange dashed feedback loop, NEVER dump bullet-point text into Notion cards, and prune excess small gray sub-captions.",
-    "Distinguish empirical measurements, calibrated simulations, and policy scenarios explicitly via line style (solid vs dashed), realistic non-trivial distributions, and concise legend keys; keep photographic inserts unified in aspect, framing, and tonal restraint."
+    "Use concise academic English (Sentence case); omit top titles already in the LaTeX caption.",
+    "Mark composite panels with (a), (b), (c) and align paired panels on shared baselines.",
+    "Distinguish observations, simulations, and policy scenarios via line style, markers, and grayscale contrast.",
+    "Use real map_tile basemaps for spatial problems and unify crop/tone across photo insets."
   ],
   "pitfalls": [
-    "Avoid crowded rainbow palettes or heavy dark drop-shadows that turn muddy in grayscale PDF review.",
-    "Never draw fake hand-sketched maps when map_tile provides real georeferenced basemaps."
+    "Keep palettes muted and grayscale-clear.",
+    "Use map_tile for geographic basemaps."
   ]
 }

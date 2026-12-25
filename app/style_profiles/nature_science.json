@@ -3,7 +3,7 @@
   "label": "Nature · Science 顶刊",
   "shortLabel": "顶刊 N/S",
   "language": "en",
-  "description": "Nature / Science / Cell / npj flagship publication style: clean sans-serif typography, bold lowercase a/b/c panel markers, borderless soft-tinted lanes, colorblind-safe Okabe-Ito/NPG inks, generous whitespace.",
+  "description": "Nature/Science/Cell/npj style: Arial Sentence case, bold a/b/c markers, borderless soft lanes.",
   "preferredFonts": {
     "heading": "Arial",
     "body": "Arial",
@@ -15,24 +15,23 @@
     "accent": "#e64b35",
     "neutral": "#1f2937",
     "bgTint": "#f4f6f9",
-    "ratio": "78% crisp white & whisper-soft tinted lanes, 16% muted primary/secondary, 6% focal accent"
+    "ratio": "78% white & soft bands, 16% muted inks, 6% accent"
   },
   "preferredAspect": "1.30:1 ~ 2.10:1",
   "densityLimit": {
     "maxWordsPerBox": 10,
-    "minWhitespacePct": 28,
-    "maxBorderedBoxes": 6
+    "minWhitespacePct": 26,
+    "maxBorderedBoxes": 4
   },
-  "searchJournalHints": ["Nature", "Nature Methods", "Nature Machine Intelligence", "Nature Protocols", "Science Advances", "Cell Reports"],
+  "searchJournalHints": ["Nature", "Nature Methods", "Nature Machine Intelligence", "Science Advances", "Cell Reports"],
   "rules": [
-    "Use clean Helvetica/Arial sans-serif throughout; mark every panel top-left with bold lowercase a, b, c, d (13-15pt bold, dark charcoal #111827, no parentheses or boxes).",
-    "Use borderless soft-tinted background lanes (stroke_mode: none, fill_opacity 0.12-0.22) and hairline 0.9-1.2px arrows with compact tips; eliminate heavy dark card frames and decorative gradients.",
-    "Strictly enforce colorblind-safe restrained palettes (NPG / Okabe-Ito muted steel blue, sage teal, warm terracotta, soft ochre) and generous breathing whitespace (>= 28%).",
-    "Establish ONE dominant scientific focal panel (45-60% visual weight, e.g. rich tissue/molecular/anatomical assembly or dense multi-track data figure) instead of three equal pastel rounded columns + orange dashed feedback arrows; ruthlessly prune micro gray sub-captions so crisp graphics dominate text.",
-    "For histology, microscopy, molecules, or cellular mechanisms, fetch authentic CC/PD photography via search --mode asset --kind photo (use tone:grayscale when reference histology is monochrome) AND Illustrator-grade scientific vectors via --kind sci_vector (Bioicons 2,829 SVGs); for UMAP/heatmaps/contours generate realistic dense multi-cluster distributions rather than sparse 4-dot toy clouds or concentric ellipses."
+    "Use Arial Sentence case; place bold lowercase a, b, c markers (13-15pt, #111827, bare) top-left.",
+    "Group zones via borderless soft bands (stroke_mode: none, fill_opacity 0.12-0.20) or hairlines and 0.9-1.2px arrows.",
+    "Use colorblind-safe NPG/Okabe-Ito inks bound consistently across panels with >= 26% whitespace.",
+    "Combine real microscopy/photos (tone:grayscale if monochrome), Bioicons sci_vector, and dense data panels."
   ],
   "pitfalls": [
-    "Never put heavy PPT rounded boxes around every text phrase or duplicate panel captions inside the artwork.",
-    "Keep legends integrated or minimal with ample margin so labels never clip or crowd data."
+    "Place minimal legends inside open quadrants.",
+    "Keep text phrases and plots borderless."
   ]
 }
