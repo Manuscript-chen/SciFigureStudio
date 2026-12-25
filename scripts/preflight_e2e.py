@@ -378,6 +378,19 @@ def run_playwright_probes(
             page.click('#pickBar [data-pick-act="done"]')
             page.wait_for_timeout(100)
 
+            # SCI-6: Multi-panel composite figure grid preset (2x2 with auto a-d labels on fresh canvas)
+            tabs_pre_grid = page.locator("#wpsDocTabs .doc-tab").count()
+            page.click("#btnAlignMenu")
+            page.wait_for_selector("#alignMenu.open", state="visible", timeout=3000)
+            page.click('#alignMenu [data-comp-layout="grid_2x2"]')
+            page.wait_for_timeout(280)
+            panel_boxes = page.locator('#mainSvg [data-bid^="add_panel_box_"]').count()
+            panel_lbls = page.locator('#mainSvg [data-bid^="add_panel_lbl_"]').count()
+            if page.locator("#wpsDocTabs .doc-tab").count() != tabs_pre_grid + 1 or panel_boxes != 4 or panel_lbls != 4:
+                errs.append(f"SCI-6 composite 2x2 grid failed: boxes={panel_boxes}, labels={panel_lbls}")
+            page.locator("#wpsDocTabs .doc-tab").first.click()
+            page.wait_for_timeout(220)
+
             # U14: 4-Tab Instant-Save Settings Modal (Canvas / Vision / AI / Mobile & Shortcuts)
             page.click("#btnOpenSettings")
             page.wait_for_selector("#settingsModal.open", state="visible", timeout=4000)

@@ -29,7 +29,7 @@ import {
   closePairModal, initMobileUI, isPairModalOpen, openPairModal,
   registerMobileUiCallbacks, setMobileSheetOpen, updateMobilePairBanner, updateMobileSelectionBar,
 } from "/js/mobile-ui.js";
-import { registerOnboardingCallbacks, syncOnboardingCard } from "/js/onboarding.js";
+import { applyCompositePanelLayout, registerOnboardingCallbacks, syncOnboardingCard } from "/js/onboarding.js";
 import { registerPickModeCallbacks, syncPickBar, togglePickMode } from "/js/pick-mode.js";
 import { initGlobalShortcuts, registerShortcutCallbacks } from "/js/shortcuts.js";
 import {
@@ -202,6 +202,7 @@ registerOnboardingCallbacks({
   renderCanvas,
   renderSidebar: renderSidebarAll,
   fitViewport,
+  createBlankFigure,
 });
 registerCollabUiCallbacks({ switchRightTab, serializeCleanSvg });
 
@@ -314,6 +315,10 @@ function initUI() {
   document.getElementById("btnInsSubfig").onclick = () => { closeAllPopovers(); insertAutoSubfigBadge(); };
 
   document.querySelectorAll("[data-ral]").forEach((b) => b.onclick = () => { closeAllPopovers(); alignDistributeSelected(b.dataset.ral); });
+  document.querySelectorAll("[data-comp-layout]").forEach((b) => b.onclick = () => {
+    closeAllPopovers();
+    applyCompositePanelLayout(b.dataset.compLayout, { preferNewCanvas: true });
+  });
 
   document.getElementById("btnEyedropTool").onclick = () => {
     pickColorWithEyedropper((hex) => {
@@ -489,7 +494,15 @@ function initUI() {
     if (APP.dirtySync) {
       const fig = getCurFig();
       if (fig && navigator.sendBeacon) {
-        navigator.sendBeacon("/api/scene", new Blob([JSON.stringify({ figId: fig.id, scene: getScene(fig.id), bump: true })], { type: "application/json" }));
+        const sc = getScene(fig.id);
+        navigator.sendBeacon("/api/scene", new Blob([JSON.stringify({
+          figId: fig.id,
+          scene: sc,
+          bump: true,
+          baseVersion: sc.version || 1,
+          broadcast: true,
+          senderId: APP.clientId,
+        })], { type: "application/json" }));
       }
     }
   });

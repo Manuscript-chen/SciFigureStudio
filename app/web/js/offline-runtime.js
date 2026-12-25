@@ -273,6 +273,22 @@ export async function offlineApiGet(path) {
       sessionId: "",
     };
   }
+  if (cleanPath === "/api/templates") {
+    await _hydrateFromIdbOnce();
+    const list = readJson(KEY_TPLS, []);
+    const isSummary = String(path || "").includes("summary=1");
+    const templates = isSummary
+      ? list.map((t) => ({ ...t, items: undefined, itemCount: Array.isArray(t.items) ? t.items.length : 0, summaryOnly: true }))
+      : list;
+    return { ok: true, templates, favorites: readJson(KEY_FAVS, []) };
+  }
+  if (cleanPath === "/api/templates/item") {
+    await _hydrateFromIdbOnce();
+    const qStr = String(path || "").split("?")[1] || "";
+    const tid = new URLSearchParams(qStr).get("id") || "";
+    const hit = readJson(KEY_TPLS, []).find((t) => t.id === tid);
+    return hit ? { ok: true, template: hit } : { ok: false, code: "ERR_NOT_FOUND", error: "未找到该模板" };
+  }
   if (cleanPath === "/api/trace") {
     return { ok: true, lessons: [] };
   }

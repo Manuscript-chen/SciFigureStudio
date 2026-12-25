@@ -18,152 +18,28 @@ Usage:
 """
 
 import argparse
-import colorsys
 import os
-import re
 import sys
-import xml.etree.ElementTree as ET
-import numpy as np
-from PIL import Image
 from playwright.sync_api import sync_playwright
+
+_EXP_DIR = os.path.dirname(os.path.abspath(__file__))
+if _EXP_DIR not in sys.path:
+    sys.path.insert(0, _EXP_DIR)
+
+from render_svg_audit import (
+    ALLOWED_SLASH,
+    DIR_LAYOUT_WORD_RE,
+    _cjk_equiv_len,
+    _is_chromatic_hex,
+    audit_svg_source,
+    evaluate_and_report_gates,
+)
 
 CHROME_CANDIDATES = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
 ]
-
-ALLOWED_SLASH = re.compile(
-    r"(TCP/IP|HTTP/HTTPS|I/O|RGB/IR|[A-Za-z0-9α-ωΑ-Ωμ°²³\u4e00-\u9fff]{1,8}\s*/\s*[A-Za-z0-9α-ωΑ-Ωμ°²³\u4e00-\u9fff]{1,8})",
-    re.I,
-)
-DIR_LAYOUT_WORD_RE = re.compile(r"(左翼|右翼|左侧|右侧|左边|右边|上方|下方)")
-
-
-def _is_chromatic_hex(color: str) -> bool:
-    c = (color or "").strip().lower()
-    if not re.match(r"^#[0-9a-f]{6}$", c):
-        return False
-    r, g, b = int(c[1:3], 16) / 255.0, int(c[3:5], 16) / 255.0, int(c[5:7], 16) / 255.0
-    _, s, v = colorsys.rgb_to_hsv(r, g, b)
-    # Near-white (#F9F9F9..#FFFFFF) and neutral grays (s <= 0.10) are clean structural boxes
-    return s > 0.12 and v < 0.985
-
-
-def _cjk_equiv_len(text: str) -> float:
-    total = 0.0
-    for ch in text.strip():
-        if ord(ch) > 127:
-            total += 1.0
-        elif not ch.isspace():
-            total += 0.5
-        else:
-            total += 0.25
-    return total
-
-
-def audit_svg_source(svg_content: str, max_chars_per_node: int = 16, max_arrow_chars: int = 5, style: str = "classic"):
-    """Static XML inspection for gloss gradients, drop shadows, pill spam, colored shape spam, long text/arrow labels, and text punctuation."""
-    root = ET.fromstring(svg_content)
-    is_composite = (style == "composite")
-    gloss_hits = []
-    pill_hits = []
-    punct_hits = []
-    color_boxes = []
-    stripe_hits = []
-    dashed_boxes = []
-    long_text_hits = []
-    long_arrow_hits = []
-    dir_word_hits = []
-    verbose_label_hits = []
-
-    def walk(elem, in_graphic=False):
-        tag = elem.tag.split("}")[-1]
-        role = elem.attrib.get("data-role", "")
-        is_graphic = in_graphic or (role in ("graphic", "mesh"))
-        if tag in ("radialGradient", "linearGradient", "feDropShadow"):
-            if not is_composite:
-                gloss_hits.append(f"<{tag} id='{elem.attrib.get('id', '')}'>")
-        elif tag == "rect":
-            try:
-                rx = float(elem.attrib.get("rx", "0"))
-                w = float(elem.attrib.get("width", "0"))
-                h = float(elem.attrib.get("height", "999"))
-                fill_val = elem.attrib.get("fill", "none").strip().lower()
-                if (not is_composite) and rx >= 10.0 and h <= 52.0:
-                    pill_hits.append(f"rect(rx={rx:g}, h={h:g})")
-                if not is_graphic and elem.attrib.get("stroke-dasharray", "").strip():
-                    dashed_boxes.append(f"dashed({w:g}x{h:g})")
-                if fill_val not in ("none", "#ffffff", "white", "transparent"):
-                    if (not is_graphic and 1.5 <= w <= 16.0 and h >= 28.0) or (1.5 <= w <= 12.0 and h >= 56.0):
-                        stripe_hits.append(f"v-stripe({w:g}x{h:g}, fill={elem.attrib.get('fill')})")
-                    elif (not is_graphic and 1.5 <= h <= 16.0 and w >= 28.0) or (1.5 <= h <= 12.0 and w >= 60.0):
-                        stripe_hits.append(f"h-stripe({w:g}x{h:g}, fill={elem.attrib.get('fill')})")
-                if not is_graphic and w >= 52.0 and h >= 18.0 and _is_chromatic_hex(elem.attrib.get("fill", "")):
-                    color_boxes.append(f"rect({w:g}x{h:g}, fill={elem.attrib.get('fill')})")
-            except ValueError:
-                pass
-        elif tag == "line":
-            try:
-                if (
-                    not is_graphic
-                    and not elem.attrib.get("marker-end")
-                    and not elem.attrib.get("marker-start")
-                ):
-                    sw = float(elem.attrib.get("stroke-width", "1"))
-                    x1 = float(elem.attrib.get("x1", "0"))
-                    y1 = float(elem.attrib.get("y1", "0"))
-                    x2 = float(elem.attrib.get("x2", "0"))
-                    y2 = float(elem.attrib.get("y2", "0"))
-                    seg_len = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
-                    if sw >= 3.2 and seg_len >= 24.0:
-                        stripe_hits.append(f"edge-line(sw={sw:g}, len={seg_len:.0f})")
-            except ValueError:
-                pass
-        elif tag in ("ellipse", "circle"):
-            try:
-                if not is_graphic and _is_chromatic_hex(elem.attrib.get("fill", "")):
-                    r_val = float(elem.attrib.get("r", elem.attrib.get("rx", "0")))
-                    if r_val >= 20.0:
-                        color_boxes.append(f"{tag}(r={r_val:g}, fill={elem.attrib.get('fill')})")
-            except ValueError:
-                pass
-        elif tag == "text":
-            txt = "".join(elem.itertext()).strip()
-            if (not is_composite) and ("·" in txt or "・" in txt):
-                punct_hits.append(f"middot:'{txt}'")
-            if "/" in ALLOWED_SLASH.sub("", txt):
-                punct_hits.append(f"slash:'{txt}'")
-            if "•" in txt or "？" in txt or "。" in txt:
-                punct_hits.append(f"prose-punct:'{txt}'")
-            if any(ch in txt for ch in ("「", "」", "『", "』")):
-                punct_hits.append(f"corner-bracket:'{txt}'")
-            if DIR_LAYOUT_WORD_RE.search(txt):
-                dir_word_hits.append(f"dir-word:'{txt}'")
-            if (
-                max_arrow_chars is not None
-                and elem.attrib.get("data-role") == "arrow-label"
-                and _cjk_equiv_len(txt) > max_arrow_chars
-            ):
-                long_arrow_hits.append(f"'{txt}'({_cjk_equiv_len(txt):.1f}>{max_arrow_chars})")
-            if (
-                max_chars_per_node is not None
-                and not is_graphic
-                and elem.attrib.get("data-role") != "caption"
-                and _cjk_equiv_len(txt) > max_chars_per_node
-            ):
-                long_text_hits.append(f"'{txt[:22]}'({_cjk_equiv_len(txt):.1f}>{max_chars_per_node})")
-            if is_composite and not is_graphic and elem.attrib.get("data-role") != "caption":
-                cjk_len = _cjk_equiv_len(txt)
-                if ("：" in txt and not re.match(r"^(Step\s*\d+|步骤\s*\d+|环境信息)", txt, re.I) and cjk_len > 11.0):
-                    verbose_label_hits.append(f"colon-prose:'{txt[:20]}'")
-                elif ("（" in txt and "）" in txt and cjk_len > 13.0):
-                    verbose_label_hits.append(f"paren-prose:'{txt[:20]}'")
-        for child in elem:
-            walk(child, is_graphic)
-
-    walk(root, False)
-    return gloss_hits, pill_hits, punct_hits, color_boxes, stripe_hits, dashed_boxes, long_text_hits, long_arrow_hits, dir_word_hits, verbose_label_hits
 
 
 def find_browser_exe():
@@ -743,208 +619,27 @@ def render_svg(svg_path: str, png_path: str, print_cm: float = 15.4, gray_out: s
         page2.locator("svg").first.screenshot(path=png_abs)
         browser.close()
 
-    im = Image.open(png_abs).convert("RGB")
-    gray = im.convert("L")
-    if gray_out:
-        os.makedirs(os.path.dirname(os.path.abspath(gray_out)), exist_ok=True)
-        gray.save(gray_out)
-
-    garr = np.array(gray)
-    hsv = np.array(im.convert("HSV"))
-    ink_mask = garr < 245
-    non_white = float(np.mean(ink_mask)) * 100.0
-    dark_ink = float(np.mean(garr < 100)) * 100.0
-    harsh_black = float(np.mean(garr < 60)) * 100.0
-    aspect_ratio = dims["w"] / max(dims["h"], 1.0)
-    ys, xs = np.where(ink_mask)
-    if len(xs) > 0:
-        bx_cov = float(xs.max() - xs.min() + 1) / max(im.width, 1) * 100.0
-        by_cov = float(ys.max() - ys.min() + 1) / max(im.height, 1) * 100.0
-    else:
-        bx_cov, by_cov = 0.0, 0.0
-    cell_thr = 0.03 if is_composite else 0.015
-    h_px, w_px = ink_mask.shape
-    grid_occ = 0
-    for gr in range(3):
-        for gc in range(4):
-            sub = ink_mask[gr * h_px // 3 : (gr + 1) * h_px // 3, gc * w_px // 4 : (gc + 1) * w_px // 4]
-            if sub.size > 0 and float(np.mean(sub)) >= cell_thr:
-                grid_occ += 1
-    # Blinding neon = extreme saturation AND very high brightness; clean academic sapphire/emerald/coral/gold accents are crisp, not neon!
-    neon_s = 205 if is_composite else 170
-    neon_v = 200 if is_composite else 165
-    neon_cap = 2.0 if is_composite else 1.5
-    hi_sat = float(np.mean((hsv[:, :, 1] > neon_s) & (hsv[:, :, 2] > neon_v))) * 100.0
-    g_std = float(np.std(garr[ink_mask])) if np.any(ink_mask) else 0.0
-    eq_dpi = im.width / (print_cm / 2.54)
-    printed_min_pt = dims["minFs"] * 0.75 * ((print_cm / 2.54) * 96.0 / max(dims["w"], 1.0))
-
-    eff_min_nw = min_nonwhite if min_nonwhite is not None else (16.0 if is_composite else 8.0)
-    eff_min_nodes = min_text_nodes if min_text_nodes is not None else (16 if is_composite else 8)
-    portrait_fail = (min_aspect is not None and aspect_ratio < min_aspect)
-    sparse_canvas_fail = (bx_cov < 72.0 or by_cov < 68.0)
-    hollow_layout_fail = (grid_occ < 8)
-    sparse_content_fail = (non_white < eff_min_nw or dims["textCount"] < eff_min_nodes)
-
-    box_spam = (max_color_boxes is not None and len(color_boxes) > max_color_boxes)
-    node_spam = (max_text_nodes is not None and dims["textCount"] > max_text_nodes)
-    font_small = (min_print_pt is not None and printed_min_pt < min_print_pt)
-    dashed_spam = (eff_max_dashed is not None and len(dashed_boxes) > eff_max_dashed)
-    box_overflow = [
-        f"'{b['title']}'({b['lines']}L,{b['chars']}ch)"
-        for b in dims.get("boxDensityHits", [])
-        if (max_box_lines is not None and b["lines"] > max_box_lines)
-        or (max_box_chars is not None and b["chars"] > max_box_chars)
-    ]
-    all_stripes = [] if is_composite else (stripe_hits + dims.get("domStripes", []))
-    bad_dashed = dims.get("isolatedDashed", []) + ([] if is_composite else dims.get("nestedDashed", []))
-    unlanded_arrows = [] if is_composite else dims.get("unlandedArrows", [])
-    isolated_nodes = [] if is_composite else dims.get("isolatedNodes", [])
-    collinear_overlaps = dims.get("collinearOverlaps", [])
-    floating_icons = [] if is_composite else dims.get("floatingIcons", [])
-    icon_label_hits = dims.get("iconLabelHits", [])
-    tight_pads = [] if is_composite else dims.get("tightPads", [])
-    skew_arrows = [] if is_composite else dims.get("skewArrows", [])
-    eff_max_text_boxes = max_text_boxes if max_text_boxes is not None else 6
-    box_soup_hits = dims.get("nestedSamples", []) if (is_composite and dims.get("nestedCardCount", 0) > 6) else []
-    text_box_soup = dims.get("allSmallTextBoxes", []) if (is_composite and len(dims.get("allSmallTextBoxes", [])) > eff_max_text_boxes) else []
-    rounded_box_soup = dims.get("roundedTextRects", []) if (is_composite and len(dims.get("roundedTextRects", [])) > 5) else []
-    box_hue_clutter = dims.get("boxHueFamilies", []) if (is_composite and len(dims.get("boxHueFamilies", [])) >= 2) else []
-    skel_hue_clutter = dims.get("skelHueFamilies", []) if (is_composite and len(dims.get("skelHueFamilies", [])) >= 3) else []
-    chrom_text_ratio = float(dims.get("chromTextRatio", 0.0))
-    text_hue_families = dims.get("textHueFamilies", [])
-    text_color_rainbow = is_composite and (chrom_text_ratio > 0.15 or len(text_hue_families) >= 2)
-    broken_images = dims.get("brokenImages", [])
-    fat_slab_hits = dims.get("fatSlabs", []) if is_composite else []
-    outlined_text = bool(dims.get("outlinedText", False))
-    print(f"Rendered: {os.path.basename(png_abs)} [style={style}]")
-    print(f"  Pixels: {im.width}x{im.height} | Aspect: {aspect_ratio:.2f} | eqDPI@{print_cm}cm: {eq_dpi:.0f} | TextNodes: {dims['textCount']} | MinPt: {printed_min_pt:.1f}")
-    print(f"  NonWhite: {non_white:.1f}% | BBox: {bx_cov:.0f}%x{by_cov:.0f}% | GridOcc: {grid_occ}/12 | InkDark: {dark_ink:.2f}% | HarshBlk: {harsh_black:.2f}% | NeonSat: {hi_sat:.2f}% | GrayStd: {g_std:.1f} | ColorBoxes: {len(color_boxes)} | DashedBoxes: {len(dashed_boxes)} | NestedCards: {dims.get('nestedCardCount', 0)} | TextBoxes: {len(dims.get('allSmallTextBoxes', []))} | RoundedTextBoxes: {len(dims.get('roundedTextRects', []))} | ChromText: {chrom_text_ratio*100:.1f}%({len(text_hue_families)}h) | BoxHues: {len(dims.get('boxHueFamilies', []))} | SkelHues: {len(dims.get('skelHueFamilies', []))} | BrokenImgs: {len(broken_images)}")
-    if is_composite and dark_ink > 7.5:
-        print(f"    [WARN INK-HEAVY] Dark-ink pixels (L<100) = {dark_ink:.2f}% > 7.5% (reserve dark ink for readable typography & primary curves; remove heavy cartoon black outlines on icons/plates!)")
-    elif is_composite and dark_ink < 1.1:
-        print(f"    [WARN INK-WASHED] Dark-ink pixels (L<100) = {dark_ink:.2f}% < 1.1% (global over-softening weakens print authority; restore crisp charcoal typography & mesh clarity!)")
-    if min_aspect is not None and not portrait_fail and aspect_ratio < 1.40:
-        print(f"    [WARN NARROW-ASPECT] Aspect ratio {aspect_ratio:.2f} is below recommended landscape range 1.45-1.90 for single-column proposals.")
-    if is_composite and not sparse_content_fail and (non_white < 22.0 or dims["textCount"] < 26):
-        print(f"    [WARN SPARSE-COMPOSITE] Composite figure looks light (NonWhite={non_white:.1f}%, TextNodes={dims['textCount']}); enrich concrete modules, variables, conditions, or 1:1 microplots for DaChuang proposals.")
-    print(f"  Gates -> Portrait: {int(portrait_fail)}, SparseCanvas: {int(sparse_canvas_fail)}, HollowLayout: {int(hollow_layout_fail)}, SparseContent: {int(sparse_content_fail)}, BrokenImg: {len(broken_images)}, Clipped: {len(dims['clipped'])}, Overlaps: {len(dims['overlaps'])}, LineTextHits: {len(dims['lineTextHits'])}, LineOverlap: {len(collinear_overlaps)}, SkewArrows: {len(skew_arrows)}, UnlandedArrows: {len(unlanded_arrows)}, IsolatedNodes: {len(isolated_nodes)}, FloatingIcons: {len(floating_icons)}, DirWords: {len(dir_word_hits)}, TightPad: {len(tight_pads)}, LongText: {len(long_text_hits)}, VerboseLabel: {len(verbose_label_hits)}, BoxSoup: {len(box_soup_hits)}, TextBoxSoup: {len(text_box_soup)}, RoundedBoxSoup: {len(rounded_box_soup)}, TextColorRainbow: {int(text_color_rainbow)}, BoxHueClutter: {len(box_hue_clutter)}, SkelHueClutter: {len(skel_hue_clutter)}, FatSlab: {len(fat_slab_hits)}, ArrowLabel: {len(long_arrow_hits)}, BoxOverflow: {len(box_overflow)}, EdgeStripe: {len(all_stripes)}, BadDashed: {len(bad_dashed)}, DashedSpam: {int(dashed_spam)}, Gloss/Shadow: {len(gloss_hits)}, PillSpam: {len(pill_hits)}, Punct: {len(punct_hits)}, OutlinedText: {int(outlined_text)}, ColorBoxSpam: {int(box_spam)}, FontSmall: {int(font_small)}")
-    if broken_images:
-        print(f"    [FAIL BROKEN-IMAGE] {len(broken_images)} <image> element(s) failed to load in Chromium (embed as base64 data URI via add_cutout_asset()/add_embedded_microplot() instead of relative href!): {broken_images[:5]}")
-    if portrait_fail:
-        print(f"    [FAIL PORTRAIT] Aspect ratio {aspect_ratio:.2f} ({dims['w']:.0f}x{dims['h']:.0f}) is below --min-aspect {min_aspect:.2f} (DaChuang/fund proposals forbid portrait/square figures; use landscape 1.45-1.90!)")
-    if sparse_canvas_fail:
-        print(f"    [FAIL SPARSE-CANVAS] Effective content bounding box {bx_cov:.0f}%W x {by_cov:.0f}%H leaves excessive blank dead margins (requires >=72% W and >=68% H)!")
-    if hollow_layout_fail:
-        print(f"    [FAIL HOLLOW-LAYOUT] Only {grid_occ}/12 canvas grid zones carry substantive visual content (requires >=8/12 balanced zones; eliminate large hollow white voids!)")
-    if sparse_content_fail:
-        print(f"    [FAIL SPARSE-CONTENT] Figure content is too thin (NonWhite={non_white:.1f}% vs >={eff_min_nw:.1f}%, TextNodes={dims['textCount']} vs >={eff_min_nodes}); enrich substantive domain details for proposals!")
-    if box_soup_hits:
-        print(f"    [FAIL BOX-SOUP] {dims.get('nestedCardCount', 0)} solid bordered cards nested inside cards (strip outer white cards; let unframed visual sculptures stand in open white air!): {box_soup_hits[:5]}")
-    if text_box_soup:
-        print(f"    [FAIL TEXT-BOX-SOUP] {len(text_box_soup)} stroked text-enclosing rectangles (sharp OR rounded) exceed --max-text-boxes {eff_max_text_boxes} (replace text-box chains with real visual graphics/icons/specimens + bare black labels!): {text_box_soup[:8]}")
-    if rounded_box_soup:
-        print(f"    [FAIL ROUNDED-BOX-SOUP] {len(rounded_box_soup)} stroked rounded text boxes (>5) turn composite architecture into PPT pill-box soup (use bare labels + real physical entities/specimens instead!): {rounded_box_soup[:6]}")
-    if text_color_rainbow:
-        print(f"    [FAIL TEXT-COLOR-RAINBOW] {chrom_text_ratio*100:.1f}% chromatic text across {len(text_hue_families)} hue(s) ({text_hue_families}) exceeds limits (keep >=85% text pure black/charcoal and <=1 chromatic text hue; put rich color inside images/graphics, NOT text!)")
-    if box_hue_clutter:
-        print(f"    [FAIL BOX-HUE-CLUTTER] Structural text boxes/tables use {len(box_hue_clutter)} chromatic hue families ({box_hue_clutter}) >= 2 (keep rich colors inside <image> entities/specimens/illustrations; keep structural boxes & tables neutral or at most 1 muted hue!)")
-    if skel_hue_clutter:
-        print(f"    [FAIL SKEL-HUE-CLUTTER] Structural skeleton (boxes + connector lines + layer slabs) uses {len(skel_hue_clutter)} chromatic hues ({skel_hue_clutter}) >= 3 (keep slabs neutral/uniform pale tone and connectors <=2 hues; reserve rich color strictly for images & visual specimens!)")
-    if fat_slab_hits:
-        print(f"    [FAIL FAT-SLAB] 2.5D atmospheric slab is drawn like a tall box wall instead of a sleek thin floor pedestal (48-75px): {fat_slab_hits[:5]}")
-    if verbose_label_hits:
-        print(f"    [FAIL VERBOSE-LABEL] Prose colon/parenthesis clause inside diagram node (use concise 2-8 char noun phrases): {verbose_label_hits[:5]}")
-    if skew_arrows:
-        print(f"    [FAIL SKEW-ARROW] Connector segment is slightly slanted instead of dead-straight H/V: {skew_arrows[:5]}")
-    if collinear_overlaps:
-        print(f"    [FAIL LINE-OVERLAP] Distinct arrows overlap collinearly (separate anchor points!): {collinear_overlaps[:5]}")
-    if floating_icons:
-        print(f"    [FAIL FLOATING-ICON] Decorative icon floats unconnected outside cards: {floating_icons[:5]}")
-    if icon_label_hits:
-        print(f"    [FAIL ICON-LABEL-OVERLAP] Icon graphic strokes overlap its text label: {icon_label_hits[:5]}")
-    if dir_word_hits:
-        print(f"    [FAIL DIR-WORD] Layout-direction word used inside diagram label (use substantive domain name): {dir_word_hits[:5]}")
-    if unlanded_arrows:
-        print(f"    [FAIL UNLANDED-ARROW] Arrow endpoint floats away from shape edges (>18px): {unlanded_arrows[:5]}")
-    if isolated_nodes:
-        print(f"    [FAIL ISOLATED-NODE] Work module has zero connected arrows or bus taps: {isolated_nodes[:5]}")
-    if bad_dashed:
-        print(f"    [FAIL BAD-DASHED] Isolated single-line dashed box or nested dashed frame is forbidden: {bad_dashed[:5]}")
-    if outlined_text:
-        print("    [FAIL OUTLINED-TEXT] SVG contains zero <text> nodes alongside vector paths (curved/outlined text is not editable!)")
-    if long_text_hits:
-        print(f"    [FAIL LONG-TEXT] Split verbose text into a short arrow-linked logic chain: {long_text_hits[:5]}")
-    if long_arrow_hits:
-        print(f"    [FAIL ARROW-LABEL] Arrow label exceeds --max-arrow-chars {max_arrow_chars} (keep arrow labels 2-4 chars): {long_arrow_hits[:5]}")
-    if box_overflow:
-        print(f"    [FAIL BOX-OVERFLOW] Card exceeds --max-box-lines {max_box_lines} or --max-box-chars {max_box_chars} (split into logic chain or trim to <=3 short items): {box_overflow[:5]}")
-    if all_stripes:
-        print(f"    [FAIL EDGE-STRIPE] Decorative accent stripe/bar on any edge (top/bottom/left/right) is forbidden: {all_stripes[:5]}")
-    if dashed_spam:
-        print(f"    [FAIL DASHED] {len(dashed_boxes)} dashed container boxes exceed --max-dashed-boxes {eff_max_dashed} (keep dashed frames restrained!)")
-    if dims["lineTextHits"]:
-        print(f"    [FAIL LINE-TEXT] Connector line crosses text: {dims['lineTextHits'][:5]}")
-    if tight_pads:
-        print(f"    [FAIL PAD]   Text cramped against box border (<9.5px): {tight_pads[:5]}")
-    if gloss_hits:
-        print(f"    [FAIL GLOSS] {gloss_hits[:5]}")
-    if pill_hits:
-        print(f"    [FAIL PILL]  {pill_hits[:5]}")
-    if punct_hits:
-        print(f"    [FAIL PUNCT] {punct_hits[:5]}")
-    if hi_sat > neon_cap:
-        print(f"    [FAIL SAT]   High-saturation pixels {hi_sat:.2f}% exceed {neon_cap:.2f}% academic matte ceiling!")
-    if box_spam:
-        print(f"    [FAIL BOXES] {len(color_boxes)} colored structural boxes exceed --max-color-boxes {max_color_boxes} (keep boxes white, put color in graphics!)")
-    if node_spam:
-        print(f"    [FAIL NODES] {dims['textCount']} text nodes exceed --max-text-nodes {max_text_nodes} (simplify text logic first!)")
-    if font_small:
-        print(f"    [FAIL FONT]  Minimum printed font size {printed_min_pt:.1f}pt is below --min-print-pt {min_print_pt:.1f}pt (tighten canvas aspect ratio or enlarge labels!)")
-
-    layout_ok = (
-        (not portrait_fail)
-        and (not sparse_canvas_fail)
-        and len(broken_images) == 0
-        and len(dims["clipped"]) == 0
-        and len(dims["overlaps"]) == 0
-        and len(dims["lineTextHits"]) == 0
-        and len(collinear_overlaps) == 0
-        and len(skew_arrows) == 0
-        and len(unlanded_arrows) == 0
-        and len(isolated_nodes) == 0
-        and len(floating_icons) == 0
-        and len(icon_label_hits) == 0
-        and len(tight_pads) == 0
-        and (not outlined_text)
-        and (not font_small)
+    return evaluate_and_report_gates(
+        png_abs,
+        dims,
+        (gloss_hits, pill_hits, punct_hits, color_boxes, stripe_hits, dashed_boxes, long_text_hits, long_arrow_hits, dir_word_hits, verbose_label_hits),
+        print_cm=print_cm,
+        gray_out=gray_out,
+        strict=strict,
+        style=style,
+        is_composite=is_composite,
+        max_color_boxes=max_color_boxes,
+        max_text_nodes=max_text_nodes,
+        min_print_pt=min_print_pt,
+        eff_max_dashed=eff_max_dashed,
+        max_box_lines=max_box_lines,
+        max_box_chars=max_box_chars,
+        max_arrow_chars=max_arrow_chars,
+        min_aspect=min_aspect,
+        min_nonwhite=min_nonwhite,
+        min_text_nodes=min_text_nodes,
+        max_text_boxes=max_text_boxes,
     )
-    matte_ok = (
-        (not hollow_layout_fail)
-        and (not sparse_content_fail)
-        and len(gloss_hits) == 0
-        and len(pill_hits) == 0
-        and len(punct_hits) == 0
-        and len(dir_word_hits) == 0
-        and len(all_stripes) == 0
-        and len(bad_dashed) == 0
-        and len(long_text_hits) == 0
-        and len(verbose_label_hits) == 0
-        and len(box_soup_hits) == 0
-        and len(text_box_soup) == 0
-        and len(rounded_box_soup) == 0
-        and (not text_color_rainbow)
-        and len(box_hue_clutter) == 0
-        and len(skel_hue_clutter) == 0
-        and len(fat_slab_hits) == 0
-        and len(long_arrow_hits) == 0
-        and len(box_overflow) == 0
-        and (not dashed_spam)
-        and hi_sat <= neon_cap
-        and (not box_spam)
-        and (not node_spam)
-    )
-    return (layout_ok and matte_ok) if strict else layout_ok
 
 
 def main():

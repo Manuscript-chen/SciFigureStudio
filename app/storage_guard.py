@@ -15,7 +15,7 @@ import os
 import pathlib
 import re
 import uuid
-from typing import Any, Optional, Set, Tuple
+from typing import Any, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
 APP_VERSION = "4.0.0"
@@ -48,6 +48,7 @@ def validate_safe_path(
     must_exist: bool = False,
     expect_dir: Optional[bool] = None,
     allow_extensions: Optional[Set[str]] = None,
+    allowed_roots: Optional[List[pathlib.Path]] = None,
 ) -> Tuple[bool, str, Optional[pathlib.Path]]:
     """Validate a filesystem path against traversal, secret files, symlinks, and OS traps."""
     text = str(raw_path or "").strip()
@@ -98,6 +99,18 @@ def validate_safe_path(
 
     if must_exist and not resolved.exists():
         return False, "ERR_NOT_FOUND", None
+    if allowed_roots:
+        in_allowed = False
+        for root in allowed_roots:
+            try:
+                rr = root.resolve()
+                if resolved == rr or resolved.is_relative_to(rr):
+                    in_allowed = True
+                    break
+            except OSError as exc:
+                LOGGER.debug("Skipping invalid allowed_root %s: %s", root, exc)
+        if not in_allowed:
+            return False, "ERR_PATH_BLOCKED", None
     if expect_dir is True and resolved.exists() and not resolved.is_dir():
         return False, "ERR_DIR_NOT_FOUND", None
     if expect_dir is False and resolved.exists() and resolved.is_dir():

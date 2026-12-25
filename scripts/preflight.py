@@ -123,10 +123,10 @@ def run_static_layers() -> List[str]:
     if not js_files:
         errs.append("No modular JS files found in app/web/js/")
 
-    for pf in APP_DIR.glob("*.py"):
+    for pf in sorted(APP_DIR.rglob("*.py")):
         lines = len(pf.read_text(encoding="utf-8").splitlines())
         if lines > 850:
-            errs.append(f"Backend module {pf.name} has {lines} lines (limit 850)")
+            errs.append(f"Backend module {pf.relative_to(APP_DIR)} has {lines} lines (limit 850)")
 
     for jf in js_files:
         lines = len(jf.read_text(encoding="utf-8").splitlines())
@@ -138,8 +138,8 @@ def run_static_layers() -> List[str]:
             py_compile.compile(str(pf), doraise=True)
         except py_compile.PyCompileError as exc:
             errs.append(f"Python syntax error in {pf.name}: {exc}")
-        if pf.parent == APP_DIR:
-            errs.extend(check_python_silent_except(pf.read_text(encoding="utf-8"), pf.name))
+        if APP_DIR in pf.parents:
+            errs.extend(check_python_silent_except(pf.read_text(encoding="utf-8"), str(pf.relative_to(APP_DIR))))
 
     js_sources: Dict[str, str] = {}
     for jf in js_files:
@@ -410,6 +410,30 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
             st_sw, sw_res = _http_req(f"{srv_url}/api/ops", payload={"figId": fig_id, "actor": "ai", "ops": [{"op": "swap_asset", "id": "fake", "asset_path": "C:\\project\\.env"}]})
             if (sw_res.get("results") or [{}])[0].get("code") != "ERR_PATH_BLOCKED":
                 errs.append("swap_asset failed to block .env")
+            # Strict allowed_roots hard wall: real PNG outside project/app/memory roots must be blocked
+            outside_png = tmp_root / "outside_root_secret.png"
+            outside_png.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc`\x00\x00\x00\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82")
+            _, out_add = _http_req(f"{srv_url}/api/ops", payload={"figId": fig_id, "actor": "ai", "ops": [{"op": "add_image", "path": str(outside_png)}]})
+            _, out_sw = _http_req(f"{srv_url}/api/ops", payload={"figId": fig_id, "actor": "ai", "ops": [{"op": "swap_asset", "id": "fake", "asset_path": str(outside_png)}]})
+            if (out_add.get("results") or [{}])[0].get("code") != "ERR_PATH_BLOCKED" or (out_sw.get("results") or [{}])[0].get("code") != "ERR_PATH_BLOCKED":
+                errs.append(f"allowed_roots asset wall failed on outside PNG: add={out_add} swap={out_sw}")
+            # Template lazy-summary (?summary=1) & on-demand full item (/api/templates/item) contract
+            st_ts, ts_res = _http_req(f"{srv_url}/api/templates", payload={
+                "name": "预检懒加载模板", "category": "custom", "width": 900, "height": 540,
+                "items": [{"id": "t_1", "addType": "shape", "shapeType": "rect", "x": 20, "y": 20, "w": 120, "h": 60}],
+            })
+            tid_t = (ts_res.get("template") or {}).get("id", "")
+            if st_ts != 200 or not tid_t:
+                errs.append(f"POST /api/templates failed: {st_ts} {ts_res}")
+            else:
+                st_ls, ls_res = _http_req(f"{srv_url}/api/templates?summary=1")
+                hit_sum = next((x for x in (ls_res.get("templates") or []) if x.get("id") == tid_t), None)
+                if st_ls != 200 or not hit_sum or not hit_sum.get("summaryOnly") or "items" in hit_sum or hit_sum.get("itemCount") != 1:
+                    errs.append(f"GET /api/templates?summary=1 contract failed: {hit_sum}")
+                st_ti, ti_res = _http_req(f"{srv_url}/api/templates/item?id={tid_t}")
+                if st_ti != 200 or len(((ti_res.get("template") or {}).get("items")) or []) != 1:
+                    errs.append(f"GET /api/templates/item hydration failed: {st_ti} {ti_res}")
+                _http_req(f"{srv_url}/api/templates/delete", payload={"id": tid_t})
             st_xss, xss_res = _http_req(f"{srv_url}/api/ops", payload={"figId": fig_id, "actor": "ai", "ops": [{"op": "add_raw_svg", "svg_markup": '<g onload="alert(1)"><rect width="10" height="10"/></g>'}]})
             if (xss_res.get("results") or [{}])[0].get("ok") is not False:
                 errs.append("add_raw_svg failed to block inline onload XSS")
@@ -472,7 +496,7 @@ def run_negative_probes() -> List[str]:
         errs.append("Negative Probe 6 FAILED: missing qa_persona_lab/audit_qa_lab.py")
 
     # Probe 7: SVG AST sanitizer must reject inline event handlers, foreignObject & javascript: URIs
-    from svg_sanitizer import sanitize_svg_markup
+    from svg_sanitizer import sanitize_loaded_svg_fragment, sanitize_svg_markup
     for bad_svg in (
         '<g onmouseover="fetch(\'/api/shutdown\')"><rect width="8" height="8"/></g>',
         '<foreignObject width="50" height="50"><iframe srcdoc="x"></iframe></foreignObject>',
@@ -481,6 +505,12 @@ def run_negative_probes() -> List[str]:
         ok_s, _ = sanitize_svg_markup(bad_svg)
         if ok_s:
             errs.append(f"Negative Probe 7 FAILED: SVG sanitizer allowed unsafe payload {bad_svg[:32]}")
+    cleaned_frag = sanitize_loaded_svg_fragment(
+        '<g onload="alert(1)"><script>alert(2)</script><foreignObject><div/></foreignObject><use href="javascript:evil()"/><rect width="20" height="10" fill="#1e3a5f"/></g>'
+    )
+    low_frag = cleaned_frag.lower()
+    if any(tok in low_frag for tok in ("onload", "<script", "foreignobject", "javascript:")) or "<rect" not in low_frag:
+        errs.append(f"Negative Probe 7b FAILED: sanitize_loaded_svg_fragment leaked unsafe node or dropped valid rect: {cleaned_frag}")
 
     return errs
 
@@ -507,10 +537,10 @@ def main() -> int:
     print(f"      Runtime & QA gates: {'PASS' if not r_errs else f'FAIL ({len(r_errs)})'}", flush=True)
 
     if args.negative_probes:
-        print("[3/4] Running 6 negative probes (incl. QA lab anti-fake-persona guard)...", flush=True)
+        print("[3/4] Running 7 negative probes (incl. SVG sanitizer & QA lab guards)...", flush=True)
         n_errs = run_negative_probes()
         all_errs.extend(n_errs)
-        print(f"      Negative probes: {'PASS (6/6 caught)' if not n_errs else f'FAIL ({len(n_errs)})'}", flush=True)
+        print(f"      Negative probes: {'PASS (7/7 caught)' if not n_errs else f'FAIL ({len(n_errs)})'}", flush=True)
     else:
         print("[3/4] Negative probes skipped (pass --negative-probes to run)", flush=True)
 

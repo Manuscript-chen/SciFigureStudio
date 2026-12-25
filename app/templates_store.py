@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import pathlib
+import threading
 import time
 import uuid
 from typing import Any, Dict, List
@@ -41,9 +42,30 @@ def _load_json(path: pathlib.Path, default: Any) -> Any:
         return default
 
 
+def _summarize_template(t: Dict[str, Any]) -> Dict[str, Any]:
+    items = t.get("items")
+    return {
+        "id": t.get("id", ""),
+        "name": t.get("name", ""),
+        "category": t.get("category", "custom"),
+        "venue": t.get("venue", "自定义"),
+        "desc": t.get("desc", ""),
+        "sourceRef": t.get("sourceRef", ""),
+        "reusableSlots": t.get("reusableSlots", ""),
+        "tags": t.get("tags") if isinstance(t.get("tags"), list) else [],
+        "width": t.get("width", 900),
+        "height": t.get("height", 540),
+        "thumbSvg": t.get("thumbSvg", ""),
+        "createdAt": t.get("createdAt", 0),
+        "itemCount": len(items) if isinstance(items, list) else int(t.get("itemCount") or 0),
+        "summaryOnly": True,
+    }
+
+
 class TemplatesStore:
     def __init__(self) -> None:
         self._base = _store_dir()
+        self._lock = threading.RLock()
 
     @property
     def _tpl_path(self) -> pathlib.Path:
@@ -53,14 +75,28 @@ class TemplatesStore:
     def _fav_path(self) -> pathlib.Path:
         return self._base / "icon_favorites.json"
 
-    def list_all(self) -> Dict[str, Any]:
-        tpls = _load_json(self._tpl_path, [])
-        favs = _load_json(self._fav_path, [])
-        if not isinstance(tpls, list):
-            tpls = []
-        if not isinstance(favs, list):
-            favs = []
-        return {"ok": True, "templates": tpls, "favorites": favs}
+    def list_all(self, *, summary: bool = False) -> Dict[str, Any]:
+        with self._lock:
+            tpls = _load_json(self._tpl_path, [])
+            favs = _load_json(self._fav_path, [])
+            if not isinstance(tpls, list):
+                tpls = []
+            if not isinstance(favs, list):
+                favs = []
+            out_tpls = [_summarize_template(t) for t in tpls if isinstance(t, dict)] if summary else tpls
+            return {"ok": True, "templates": out_tpls, "favorites": favs}
+
+    def get_item(self, tpl_id: str) -> Dict[str, Any]:
+        tid = str(tpl_id or "").strip()
+        if not tid:
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": "Template ID required."}
+        with self._lock:
+            tpls = _load_json(self._tpl_path, [])
+            if isinstance(tpls, list):
+                for t in tpls:
+                    if isinstance(t, dict) and str(t.get("id") or "") == tid:
+                        return {"ok": True, "template": t}
+        return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Template not found: {tid}"}
 
     def save_template(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         name = str(payload.get("name") or "").strip()[:48]
@@ -77,9 +113,6 @@ class TemplatesStore:
         if len(thumb_svg) > 120_000:
             thumb_svg = ""
 
-        tpls = _load_json(self._tpl_path, [])
-        if not isinstance(tpls, list):
-            tpls = []
         tags = payload.get("tags")
         if isinstance(tags, str):
             tags = [t.strip() for t in tags.split(",") if t.strip()]
@@ -100,34 +133,42 @@ class TemplatesStore:
             "thumbSvg": thumb_svg,
             "createdAt": int(time.time()),
         }
-        tpls = [t for t in tpls if str(t.get("id")) != entry["id"]]
-        tpls.insert(0, entry)
-        tpls = tpls[:MAX_TEMPLATES]
-        atomic_write_text(self._tpl_path, json.dumps(tpls, ensure_ascii=False, indent=2))
-        return {"ok": True, "template": entry, "templates": tpls}
+        with self._lock:
+            tpls = _load_json(self._tpl_path, [])
+            if not isinstance(tpls, list):
+                tpls = []
+            tpls = [t for t in tpls if str(t.get("id")) != entry["id"]]
+            tpls.insert(0, entry)
+            tpls = tpls[:MAX_TEMPLATES]
+            atomic_write_text(self._tpl_path, json.dumps(tpls, ensure_ascii=False, indent=2))
+            summaries = [_summarize_template(t) for t in tpls if isinstance(t, dict)]
+        return {"ok": True, "template": entry, "templates": summaries}
 
     def delete_template(self, tpl_id: str) -> Dict[str, Any]:
         tid = str(tpl_id or "").strip()
-        tpls = _load_json(self._tpl_path, [])
-        if not isinstance(tpls, list):
-            tpls = []
-        new_tpls = [t for t in tpls if str(t.get("id")) != tid]
-        atomic_write_text(self._tpl_path, json.dumps(new_tpls, ensure_ascii=False, indent=2))
-        return {"ok": True, "deleted": len(new_tpls) < len(tpls), "templates": new_tpls}
+        with self._lock:
+            tpls = _load_json(self._tpl_path, [])
+            if not isinstance(tpls, list):
+                tpls = []
+            new_tpls = [t for t in tpls if str(t.get("id")) != tid]
+            atomic_write_text(self._tpl_path, json.dumps(new_tpls, ensure_ascii=False, indent=2))
+            summaries = [_summarize_template(t) for t in new_tpls if isinstance(t, dict)]
+        return {"ok": True, "deleted": len(new_tpls) < len(tpls), "templates": summaries}
 
     def toggle_favorite(self, icon_id: str) -> Dict[str, Any]:
         iid = str(icon_id or "").strip()[:64]
         if not iid:
             return {"ok": False, "code": "ERR_INVALID_ICON", "error": "无效图标编号"}
-        favs: List[str] = _load_json(self._fav_path, [])
-        if not isinstance(favs, list):
-            favs = []
-        if iid in favs:
-            favs = [x for x in favs if x != iid]
-            is_fav = False
-        else:
-            favs.insert(0, iid)
-            favs = favs[:MAX_FAVORITES]
-            is_fav = True
-        atomic_write_text(self._fav_path, json.dumps(favs, ensure_ascii=False, indent=2))
+        with self._lock:
+            favs: List[str] = _load_json(self._fav_path, [])
+            if not isinstance(favs, list):
+                favs = []
+            if iid in favs:
+                favs = [x for x in favs if x != iid]
+                is_fav = False
+            else:
+                favs.insert(0, iid)
+                favs = favs[:MAX_FAVORITES]
+                is_fav = True
+            atomic_write_text(self._fav_path, json.dumps(favs, ensure_ascii=False, indent=2))
         return {"ok": True, "iconId": iid, "favorited": is_fav, "favorites": favs}

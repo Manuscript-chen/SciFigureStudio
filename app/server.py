@@ -37,6 +37,7 @@ from ai_runtime import (
     AIJobTracker, ReferenceRegistry, format_model_label,
     handle_prototypes_request, handle_render_request, handle_search_request, resolve_ref_image_file,
 )
+from browser_pool import shutdown_browser_pool
 from chart_recommender import generate_reproducible_python, import_tabular_file, recommend_charts
 from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
@@ -163,12 +164,11 @@ class AppRuntime:
 
     def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False, model: str = "", effort: str = "", client_bboxes: Optional[Dict[str, Any]] = None, client_overlaps: Optional[List[Any]] = None, style_profile: str = "auto", blind_create: bool = False) -> Dict[str, Any]:
         t_fast = time.monotonic()
-        run_id_pre = f"run_{os.urandom(4).hex()}"
-        self.store.create_turn_checkpoint(fig_id, run_id_pre, f"AI: {instruction[:24]}")
+        pre_snap = self.store.capture_checkpoint_snapshot(fig_id)
         fast = None if blind_create else try_instant_local_command(self.store, fig_id, instruction, selected_ids, ref_image_path=(ref_image_path or self.refs.get_ref(fig_id)), client_bboxes=client_bboxes, client_overlaps=client_overlaps)
         if fast is not None:
             run_id = self.jobs.start(fig_id, instruction, "")
-            self.store.create_turn_checkpoint(fig_id, run_id, f"AI: {instruction[:24]}")
+            self.store.create_turn_checkpoint(fig_id, run_id, f"AI: {instruction[:24]}", pre_state=pre_snap)
             dur = round(max(0.01, time.monotonic() - t_fast), 2)
             self.jobs.finish(run_id, ok=bool(fast.get("ok")), cancelled=False, reply=str(fast.get("reply") or ""), exit_code=0)
             if fast.get("ok") and int(fast.get("changed") or 0) > 0:
@@ -195,7 +195,7 @@ class AppRuntime:
                 self.agy_cfg.clear_session(self.store.project_dir, fig_id)
                 self.agy_pool.cancel(fig_id)
 
-        self.store.create_turn_checkpoint(fig_id, run_id, f"AI: {instruction[:24]}")
+        self.store.create_turn_checkpoint(fig_id, run_id, f"AI: {instruction[:24]}", pre_state=pre_snap)
         warm_worker, used_model, used_effort, is_followup = self.agy_pool.acquire(self.store.project_dir, fig_id, model_override=model, effort_override=effort)
         ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref, is_followup=(is_followup and not eff_ref and not blind_create), style_profile=style_profile, blind_create=blind_create)
         model_lbl = format_model_label(self.agy_cfg, used_model, used_effort)
@@ -427,7 +427,12 @@ def make_handler(rt: AppRuntime):
                 lan_url = rt._lan_url() if rt.lan_mode else ""
                 return self._send_json({"ok": True, "lanMode": rt.lan_mode, "dynamicLan": rt.lan_bridge.active, **rt.pairing.info(lan_url)})
             if path == "/api/templates":
-                return self._send_json(rt.templates.list_all())
+                summary = (qs.get("summary") or [""])[0] == "1"
+                return self._send_json(rt.templates.list_all(summary=summary))
+            if path == "/api/templates/item":
+                tid = (qs.get("id") or [""])[0]
+                res_ti = rt.templates.get_item(tid)
+                return self._send_json(res_ti, 200 if res_ti.get("ok") else 404)
             if path == "/api/inspect":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 if (qs.get("versionOnly") or [""])[0] == "1":
@@ -506,7 +511,7 @@ def make_handler(rt: AppRuntime):
                 fid = body.get("figId") or rt.active_fig_id
                 rt.active_fig_id = fid
                 res = rt.store.apply_ops(fid, body.get("ops") or [], actor=body.get("actor", "ai"), note=body.get("note", "AI 协助修改"), force=bool(body.get("force", False)))
-                rt.hub.broadcast("scene_update", {"figId": fid, "actor": body.get("actor", "ai"), "note": res.get("note", ""), "scene": rt.store.get_scene(fid)})
+                rt.hub.broadcast("scene_update", {"figId": fid, "actor": body.get("actor", "ai"), "senderId": str(body.get("senderId") or ""), "note": res.get("note", ""), "scene": rt.store.get_scene(fid)})
                 return self._send_json(res)
 
             if path == "/api/ai/preview":
@@ -565,7 +570,9 @@ def make_handler(rt: AppRuntime):
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
                 res = run_fast_local_fix(rt.store, fid, action, sel, client_bboxes=body.get("clientBboxes"), client_overlaps=body.get("clientOverlaps"))
                 if res.get("ok") and res.get("changed", 0) > 0:
-                    rt.hub.broadcast("scene_update", {"figId": fid, "actor": "ai", "note": res.get("note", "快捷优化"), "scene": rt.store.get_scene(fid)})
+                    sc_now = rt.store.get_scene(fid)
+                    res["scene"] = sc_now
+                    rt.hub.broadcast("scene_update", {"figId": fid, "actor": "ai", "note": res.get("note", "快捷优化"), "scene": sc_now})
                 return self._send_json(res, 200 if res.get("ok") else 400)
 
             if path == "/api/math/render":
@@ -699,6 +706,7 @@ def make_handler(rt: AppRuntime):
             if path == "/api/shutdown":
                 rt.cancel_in_app_ai()
                 rt.agy_pool.shutdown_all()
+                shutdown_browser_pool()
                 rt.lan_bridge.disable()
                 self._send_json({"ok": True, "shuttingDown": True})
                 if rt.httpd is not None:
@@ -757,6 +765,7 @@ def main() -> int:
     finally:
         rt.cancel_in_app_ai()
         rt.agy_pool.shutdown_all()
+        shutdown_browser_pool()
         rt.lan_bridge.disable()
         httpd.server_close()
     return 0

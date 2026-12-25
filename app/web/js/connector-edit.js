@@ -84,6 +84,16 @@ export function portCoordsForBox(b, side, otherBox = null) {
   return { x: Math.round(cx * 10) / 10, y: Math.round(cy * 10) / 10 };
 }
 
+function _updateOrthoWp(wps, idx, adj, nx, ny) {
+  const ox = Number(wps[idx][0]), oy = Number(wps[idx][1]);
+  const ax = Number(wps[adj][0]), ay = Number(wps[adj][1]);
+  if (wps.length >= 3) {
+    if (Math.abs(ox - ax) <= 1.5 && Math.abs(oy - ay) > 1.5) wps[adj] = [nx, ay];
+    else if (Math.abs(oy - ay) <= 1.5 && Math.abs(ox - ax) > 1.5) wps[adj] = [ax, ny];
+  }
+  wps[idx] = [nx, ny];
+}
+
 export function syncBoundConnectors(addedItems, bboxMap) {
   if (!Array.isArray(addedItems) || !bboxMap) return;
   for (const it of addedItems) {
@@ -93,12 +103,12 @@ export function syncBoundConnectors(addedItems, bboxMap) {
     if (fb && fb.width > 2) {
       const p1 = portCoordsForBox(fb, it.fromBind.side, tb);
       it.x = p1.x; it.y = p1.y;
-      if (Array.isArray(it.waypoints) && it.waypoints.length >= 2) it.waypoints[0] = [p1.x, p1.y];
+      if (Array.isArray(it.waypoints) && it.waypoints.length >= 2) _updateOrthoWp(it.waypoints, 0, 1, p1.x, p1.y);
     }
     if (tb && tb.width > 2) {
       const p2 = portCoordsForBox(tb, it.toBind.side, fb);
       it.x2 = p2.x; it.y2 = p2.y;
-      if (Array.isArray(it.waypoints) && it.waypoints.length >= 2) it.waypoints[it.waypoints.length - 1] = [p2.x, p2.y];
+      if (Array.isArray(it.waypoints) && it.waypoints.length >= 2) _updateOrthoWp(it.waypoints, it.waypoints.length - 1, it.waypoints.length - 2, p2.x, p2.y);
     }
   }
 }

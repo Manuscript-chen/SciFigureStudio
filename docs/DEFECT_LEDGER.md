@@ -9,7 +9,7 @@
 
 | 总条目 | 已修复 | 部分修复 | 未修复 | 复发 >= 2 次（已升级门禁 / 总数） |
 | :-: | :-: | :-: | :-: | :-: |
-| 43 | 43 | 0 | 0 | 0 / 0 |
+| 47 | 47 | 0 | 0 | 0 / 0 |
 
 ## 问题明细
 
@@ -58,3 +58,7 @@
 | `BUG-041` | `app/web/js/svg-render.js` 与 `inspector-swap.js` | P1 | 1 | 原图 SVG 文字执行同型互换仅改字色未渲染真实底框，改字后旧 `rawBb` 框不住新文字 | 同型互换未写入 `boxFill`/`boxStroke`/`rx`/`effect` 且渲染未在改字后重测 `getBBox()` | 同型互换完整写入框色、圆角、虚线、描边与阴影，渲染阶段改字后重测 `tn.getBBox()` 生成贴合底框与选框 | Layer 6 校验原图文字互换后画布真实生成 `<rect>` 底框 | 已修复 |
 | `BUG-042` | `app/web/js/ui-dropdown.js` 与 `css/layout.css`、`mobile.css` | P1 | 1 | 自定义下拉未转义文件名标签；手机 `390×844` 画布偏右、缺少文本框与设置入口且取色器输入字号 `< 16px` | `innerHTML` 直接拼 `o.label`；CSS Grid 居中大宽缩放容器在窄屏发生右偏移 | `ui-dropdown.js` 补全 HTML 转义；画布舞台改为 Flex 居中，手机端补齐文本框、图标、模板与 4 标签设置，全部输入统一 `16px` | Layer 6 手机 390px 居中与全部输入 `>= 16px` 自动化断言 + 实拍复核 | 已修复 |
 | `BUG-043` | `app/server.py` | P0 | 1 | 升级至 v4.0 后桌面打开 `127.0.0.1:8788` 丢失全部样式（整页退化为无样式纯 HTML 与巨大黑框 SVG） | 后台残留旧版 `v3.1.0` 进程（无 `/css/` 路由）占着 8788 端口，且 Windows 下 `allow_reuse_address = True` 允许重复绑端口却仍把浏览器流量路由给旧进程 | 改为 `allow_reuse_address = os.name != "nt"` 并在启动前探测 `/api/health`，发现旧版本常驻进程时自动发送 `/api/shutdown` 平滑替换再监听 | Layer 3 新增禁止无条件 `allow_reuse_address = True` 静态门禁 | 已修复 |
+| `BUG-044` | `app/exporters/` 与 `scripts/preflight.py` | P1 | 1 | 导出器三文件超限（`build_figure_studio.py` 4,097 行、`render_svg_figure.py` 995 行、`svg_to_editable_pptx.py` 946 行）且隐藏 7 处静默 `except: pass` | 静态门禁仅检查 `app/*.py` 顶层目录，漏扫 `app/exporters/` 子目录 | 拆出 `render_svg_audit.py`、`pptx_slide_helpers.py`、`svg_block_parser.py` 与 `studio_standalone.html` 并清零 7 处静默吞错；全目录 48 个后端模块均 `<= 850` 行且零静默异常 | Layer 1–2 升级为递归扫描 `APP_DIR.rglob("*.py")` 的行数与 AST 静默吞错双门禁 | 已修复 |
+| `BUG-045` | `app/storage_guard.py` / `app/svg_sanitizer.py` / `app/scene_engine.py` | P0 | 1 | `swap_asset`/`add_image` 仅拦截敏感文件名但未限制允许根目录，且工程目录读入的既有 SVG 未清洗内联脚本或 `foreignObject` | 缺少基于工程/应用目录的白名单根约束与载入期 SVG 片段二次清洗 | `validate_safe_path` 新增 `allowed_roots` 硬墙并在 `scene_engine.py`/`scene_ops_extra.py` 接入 `allowed_asset_roots()`；`svg_sanitizer.py` 新增 `sanitize_loaded_svg_fragment()` 清洗 `defs`/`passiveUnder`/`passiveOver`/`blocks` | Layer 5 新增越界 PNG 返回 `ERR_PATH_BLOCKED` 实时测试 + 负向探针 #7b 清洗断言 | 已修复 |
+| `BUG-046` | `app/templates_store.py` / `app/server.py` / `template-studio.js` / `offline-runtime.js` | P1 | 1 | 模板列表一次下发全量 `items` 导致大数据卡顿，且 `server.py` 传参 `summary=summary` 与 `get_item()` 在旧 `templates_store.py` 缺失 | 缺少线程安全的摘要投影与按需单条水合接口及离线契约 | `templates_store.py` 新增 `RLock`、`list_all(summary=True)` 与 `get_item(id)`，前端按需拉取 `/api/templates/item` 并预烘焙轻量缩略图，`offline-runtime.js` 同步补全 | Layer 5 新增 `/api/templates?summary=1` 与 `/api/templates/item` 端到端契约校验 | 已修复 |
+| `BUG-047` | `app/server.py` / `onboarding.js` / `template-studio.js` / `inspector-canvas.js` | P1 | 1 | 套用多面板拼版、场景预设、空白画布模板或调整画布尺寸后紧跟保存触发 `409 Conflict` 并清空刚插入的图元 | 前端发 `POST /api/ops`（`set_canvas`）未 `await` 或未同步返回的 `version` 与 `senderId`，导致后续 `POST /api/scene` 带旧 `baseVersion` 撞上乐观锁 | `server.py` 在 `/api/ops` 广播透传 `senderId`；四处 `set_canvas` 调用改为先等结果再回写 `sc.version`，新建画布免重复 `set_canvas` | Layer 6 新增 `SCI-6` 2×2 复合网格实机 E2E 校验（4 面板框 + 4 `a–d` 角标 + 零 409/控制台报错） | 已修复 |

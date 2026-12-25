@@ -9,6 +9,7 @@ import subprocess
 import sys
 from typing import Any, Dict, Optional, Tuple
 
+from browser_pool import render_svg_to_pdf, render_svg_to_png
 from chart_recommender import inspect_exported_png
 from storage_guard import atomic_write_text
 
@@ -39,18 +40,6 @@ def _parse_svg_dims(svg_text: str) -> Tuple[int, int]:
         if len(parts) == 4:
             return max(100, int(round(parts[2]))), max(100, int(round(parts[3])))
     return 900, 540
-
-
-def _sandbox_page(page: Any) -> None:
-    """Block file:// and external network beacons when rendering SVG strings in headless browser."""
-    def _guard_route(route: Any) -> None:
-        url = str(route.request.url or "").lower()
-        if url.startswith(("about:", "data:", "blob:")):
-            route.continue_()
-        else:
-            route.abort()
-
-    page.route("**/*", _guard_route)
 
 
 def export_publication_png(
@@ -115,11 +104,6 @@ def export_publication_pdf(
     fig_id: str = "",
 ) -> Dict[str, Any]:
     """Export an infinite-zoom pure-vector PDF directly usable in LaTeX/Overleaf (\\includegraphics)."""
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError as exc:
-        return {"ok": False, "code": "ERR_EXPORT_FAILED", "error": f"Playwright unavailable: {exc}"}
-
     safe = _safe_name(fig_name, fig_id)
     target_dir = out_dir or (project_dir / "editable" / "studio_exports")
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -129,36 +113,12 @@ def export_publication_pdf(
 
     vw, vh = _parse_svg_dims(svg_text)
     try:
-        if str(EXPORTERS_DIR) not in sys.path:
-            sys.path.insert(0, str(EXPORTERS_DIR))
-        from browser_helper import launch_headless_chromium
-        with sync_playwright() as p:
-            browser = launch_headless_chromium(p)
-            try:
-                page = browser.new_page(viewport={"width": vw, "height": vh})
-                _sandbox_page(page)
-                html = (
-                    f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
-                    f'@page{{size:{vw}px {vh}px;margin:0;}}'
-                    f'html,body{{margin:0;padding:0;width:{vw}px;height:{vh}px;background:#fff;overflow:hidden;}}'
-                    f'svg{{display:block;width:{vw}px;height:{vh}px;}}</style></head><body>{svg_text}</body></html>'
-                )
-                page.set_content(html, wait_until="load")
-                page.wait_for_timeout(80)
-                pdf_bytes = page.pdf(
-                    width=f"{vw}px",
-                    height=f"{vh}px",
-                    print_background=True,
-                    margin={"top": "0px", "right": "0px", "bottom": "0px", "left": "0px"},
-                    page_ranges="1",
-                )
-            finally:
-                browser.close()
+        pdf_bytes = render_svg_to_pdf(svg_text, vw, vh)
         tmp = pdf_path.with_suffix(".pdf.tmp")
         tmp.write_bytes(pdf_bytes)
         tmp.replace(pdf_path)
         return {"ok": True, "pdfPath": str(pdf_path), "svgPath": str(svg_path), "outDir": str(target_dir)}
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
         LOGGER.error("Pure-vector PDF export failed: %s", exc)
         return {"ok": False, "code": "ERR_EXPORT_FAILED", "error": str(exc)}
 
@@ -238,31 +198,11 @@ def save_quick_export(svg_text: str, project_dir: pathlib.Path, fig_name: str, f
 
 
 def export_fast_png_bytes(svg_text: str, scale: float = 3.0) -> Dict[str, Any]:
-    """Render an exact high-DPI PNG in sandboxed headless Chromium matching the live canvas 1:1."""
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError as exc:
-        return {"ok": False, "code": "ERR_EXPORT_FAILED", "error": f"Playwright unavailable: {exc}"}
-
+    """Render an exact high-DPI PNG in a warm sandboxed headless Chromium pool matching the live canvas 1:1."""
     vw, vh = _parse_svg_dims(svg_text)
     try:
-        if str(EXPORTERS_DIR) not in sys.path:
-            sys.path.insert(0, str(EXPORTERS_DIR))
-        from browser_helper import launch_headless_chromium
-        with sync_playwright() as p:
-            browser = launch_headless_chromium(p)
-            try:
-                page = browser.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=max(1.0, min(4.0, scale)))
-                _sandbox_page(page)
-                page.set_content(
-                    f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{{margin:0;padding:0;background:#fff;overflow:hidden;}}svg{{display:block;width:{vw}px;height:{vh}px;}}</style></head><body>{svg_text}</body></html>',
-                    wait_until="load",
-                )
-                page.wait_for_timeout(80)
-                png_bytes = page.locator("svg").first.screenshot(type="png")
-            finally:
-                browser.close()
+        png_bytes = render_svg_to_png(svg_text, vw, vh, scale=scale)
         return {"ok": True, "bytes": png_bytes, "width": vw, "height": vh}
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
         LOGGER.error("Fast PNG headless render failed: %s", exc)
         return {"ok": False, "code": "ERR_EXPORT_FAILED", "error": str(exc)}

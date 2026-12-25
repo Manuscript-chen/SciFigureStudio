@@ -1,7 +1,7 @@
 /* Publication-Grade WYSIWYG Scientific Templates + Persistent User Custom Templates Studio */
 
 import { APP, apiGet, apiPost, commitChange, escAttr, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
-import { hydrateTemplateThumbs } from "/js/template-thumbs.js";
+import { buildTemplateSvgString, hydrateTemplateThumbs } from "/js/template-thumbs.js";
 
 const TPL_CATS = [
   { id: "all", name: "全部视觉模板" },
@@ -83,6 +83,17 @@ async function ensureBuiltinTemplates() {
   } catch (err) { console.warn("Failed loading built-in templates:", err); }
 }
 
+async function _hydrateCustomTemplate(tpl) {
+  if (!tpl) return null;
+  if (Array.isArray(tpl.items) && !tpl.summaryOnly) return tpl;
+  const res = await apiGet(`/api/templates/item?id=${encodeURIComponent(tpl.id)}`);
+  if (res.ok && res.template) {
+    Object.assign(tpl, res.template, { summaryOnly: false });
+    return tpl;
+  }
+  return null;
+}
+
 export async function openTemplateStudio(initialCat = "all", opts = {}) {
   _curCat = initialCat || "all";
   const m = document.getElementById("templateModal");
@@ -97,7 +108,7 @@ export async function openTemplateStudio(initialCat = "all", opts = {}) {
   await ensureBuiltinTemplates();
   renderTemplateStudio();
   try {
-    const res = await apiGet("/api/templates");
+    const res = await apiGet("/api/templates?summary=1");
     if (res.ok && Array.isArray(res.templates)) {
       _customTemplates = res.templates;
       renderTemplateStudio();
@@ -159,7 +170,7 @@ function renderTemplateStudio() {
         <button type="button" class="tpl-card-main" data-apply-utpl="${escAttr(t.id)}">
           <div class="tpl-thumb"><img class="tpl-thumb-img" data-tpl-thumb="${escAttr(t.id)}" alt="${escAttr(t.name)}"/></div>
           <div class="tpl-card-head"><strong>${escAttr(t.name)}</strong><span class="tpl-venue-tag">${escAttr(t.venue || "复现模板")}</span></div>
-          <span class="tpl-desc">${escAttr(t.desc || `${(t.items || []).length} 个可拆改矢量组件`)}</span>
+          <span class="tpl-desc">${escAttr(t.desc || `${t.itemCount ?? (t.items || []).length} 个可拆改矢量组件`)}</span>
         </button>
         <button type="button" class="tpl-del-btn" data-del-utpl="${escAttr(t.id)}" aria-label="删除模板">删除</button>
       </div>`),
@@ -177,7 +188,7 @@ function renderTemplateStudio() {
     ? "暂无自定义模板，点上方“保存当前图为模板”即可复用你的版式"
     : (!_loadedBuiltins && !q ? "正在加载模板库..." : `没有找到与“${escAttr(q)}”相关的模板，可以换个词试试，比如 流程、架构、路线、循环、国自然、美赛`);
   gridHost.innerHTML = cardsHtml || `<div class="wps-empty-hint" style="grid-column:1/-1;padding:28px;">${emptyMsg}</div>`;
-  hydrateTemplateThumbs(gridHost, (tid) => _builtinTemplates.find((x) => x.id === tid) || _customTemplates.find((x) => x.id === tid));
+  hydrateTemplateThumbs(gridHost, (tid) => _builtinTemplates.find((x) => x.id === tid) || _customTemplates.find((x) => x.id === tid), _hydrateCustomTemplate);
 
   gridHost.querySelectorAll("[data-apply-btpl]").forEach((b) => {
     b.onclick = () => {
@@ -186,9 +197,15 @@ function renderTemplateStudio() {
     };
   });
   gridHost.querySelectorAll("[data-apply-utpl]").forEach((b) => {
-    b.onclick = () => {
+    b.onclick = async () => {
       const tpl = _customTemplates.find((x) => x.id === b.dataset.applyUtpl);
-      if (tpl) applyTemplateItems(JSON.parse(JSON.stringify(tpl.items || [])), tpl.name, tpl.width, tpl.height);
+      if (!tpl) return;
+      const full = await _hydrateCustomTemplate(tpl);
+      if (full && Array.isArray(full.items) && full.items.length) {
+        applyTemplateItems(JSON.parse(JSON.stringify(full.items)), full.name, full.width, full.height);
+      } else {
+        showToast("加载自定义模板内容失败，请重试");
+      }
     };
   });
   gridHost.querySelectorAll("[data-del-utpl]").forEach((b) => {
@@ -215,7 +232,11 @@ async function applyTemplateItems(rawItems, title, tplW = 900, tplH = 540) {
     fig.height = th;
     fig.viewBox = `0 0 ${tw} ${th}`;
     if (rename) fig.name = rename;
-    apiPost("/api/ops", { figId: fig.id, actor: "human", note: `套用模板 ${title}`, ops: [{ op: "set_canvas", width: tw, height: th, name: rename }] }).catch((err) => { console.warn("template set_canvas skipped:", err); });
+    const opRes = await apiPost("/api/ops", {
+      figId: fig.id, actor: "human", senderId: APP.clientId, note: `套用模板 ${title}`,
+      ops: [{ op: "set_canvas", width: tw, height: th, name: rename }],
+    }).catch((err) => { console.warn("template set_canvas skipped:", err); return null; });
+    if (opRes?.version) getScene(fig.id).version = opRes.version;
   }
   if (!fig) return;
   const sc = getScene(fig.id);
@@ -269,7 +290,12 @@ export function initTemplateStudio() {
         fillMode: "solid", fillHex: "#f8fafc", fillOpacity: 0.96, strokeMode: "solid", strokeHex: "#94a3b8", strokeWidth: 1.2, rx: 6, fontSize: 12,
       }));
     }
-    const res = await apiPost("/api/templates", { name, category: "custom", width: fig.width || 900, height: fig.height || 540, items, thumbSvg: "" });
+    let bakedThumb = "";
+    try {
+      const rawXml = buildTemplateSvgString({ id: "save_preview", width: fig.width || 900, height: fig.height || 540, items }, "sv");
+      if (rawXml.length <= 115000) bakedThumb = rawXml;
+    } catch (err) { void err; }
+    const res = await apiPost("/api/templates", { name, category: "custom", width: fig.width || 900, height: fig.height || 540, items, thumbSvg: bakedThumb });
     if (res.ok) {
       _customTemplates = res.templates || [];
       document.getElementById("tplSaveBar")?.classList.add("is-hidden");

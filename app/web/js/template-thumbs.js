@@ -51,14 +51,16 @@ export function buildTemplateSvgString(tpl, key = "t") {
 }
 
 export function templateThumbUrl(tpl) {
-  const key = `${tpl.id || "custom"}_${(tpl.items || []).length}_${tpl.width || 0}x${tpl.height || 0}`;
+  const count = Array.isArray(tpl.items) ? tpl.items.length : (tpl.itemCount || 0);
+  const key = `${tpl.id || "custom"}_${count}_${tpl.width || 0}x${tpl.height || 0}_${tpl.thumbSvg ? "s" : "r"}`;
   if (_cache.has(key)) {
     const hit = _cache.get(key);
     _cache.delete(key);
     _cache.set(key, hit);
     return hit;
   }
-  const xml = buildTemplateSvgString(tpl, `th${_cache.size}`);
+  const hasBaked = typeof tpl.thumbSvg === "string" && tpl.thumbSvg.includes("<svg");
+  const xml = hasBaked ? tpl.thumbSvg : buildTemplateSvgString(tpl, `th${_cache.size}`);
   const url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
   if (_cache.size >= MAX_THUMB_CACHE) {
     const oldestKey = _cache.keys().next().value;
@@ -75,11 +77,19 @@ function _pump() {
   const job = _queue.shift();
   if (!job) return;
   _busy = true;
-  const run = () => {
+  const run = async () => {
     try {
       if (job.img.isConnected) {
-        job.img.src = templateThumbUrl(job.tpl);
-        job.img.closest(".tpl-thumb")?.classList.add("is-ready");
+        let tpl = job.tpl;
+        const needsHydrate = tpl.summaryOnly && !(typeof tpl.thumbSvg === "string" && tpl.thumbSvg.includes("<svg")) && !Array.isArray(tpl.items);
+        if (needsHydrate && typeof job.ensureFull === "function") {
+          const loaded = await job.ensureFull(tpl);
+          if (loaded) tpl = loaded;
+        }
+        if (job.img.isConnected) {
+          job.img.src = templateThumbUrl(tpl);
+          job.img.closest(".tpl-thumb")?.classList.add("is-ready");
+        }
       }
     } catch (err) {
       console.warn("template thumb render failed:", err);
@@ -87,18 +97,18 @@ function _pump() {
     _busy = false;
     _pump();
   };
-  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(run, { timeout: 120 });
-  else setTimeout(run, 16);
+  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(() => { run(); }, { timeout: 120 });
+  else setTimeout(() => { run(); }, 16);
 }
 
 // Lazily renders thumbnails as cards scroll into view so opening the gallery stays instant
-export function hydrateTemplateThumbs(gridHost, lookup) {
+export function hydrateTemplateThumbs(gridHost, lookup, ensureFull = null) {
   if (_observer) _observer.disconnect();
   _queue.length = 0;
   const imgs = Array.from(gridHost.querySelectorAll("img[data-tpl-thumb]"));
   const enqueue = (img) => {
     const tpl = lookup(img.dataset.tplThumb);
-    if (tpl && !img.dataset.queued) { img.dataset.queued = "1"; _queue.push({ img, tpl }); _pump(); }
+    if (tpl && !img.dataset.queued) { img.dataset.queued = "1"; _queue.push({ img, tpl, ensureFull }); _pump(); }
   };
   if (typeof IntersectionObserver !== "function") { imgs.forEach(enqueue); return; }
   _observer = new IntersectionObserver((entries) => {

@@ -222,7 +222,10 @@ def exec_extra_op(
         raw_vb = str(op.get("raw_viewbox") or op.get("rawViewBox") or "")
         svg_file = str(op.get("svg_file") or op.get("svgFile") or "").strip()
         if svg_file and not raw_markup:
-            ok_sf, code_sf, sfp = validate_safe_path(svg_file, must_exist=True, expect_dir=False, allow_extensions={".svg"})
+            ok_sf, code_sf, sfp = validate_safe_path(
+                svg_file, must_exist=True, expect_dir=False, allow_extensions={".svg"},
+                allowed_roots=store.allowed_asset_roots(),
+            )
             if not ok_sf or sfp is None:
                 return {"ok": False, "code": code_sf, "error": f"Invalid svg_file: {svg_file}"}
             raw_markup = sfp.read_text(encoding="utf-8", errors="replace")
@@ -374,7 +377,10 @@ def exec_extra_op(
         raw_path = str(op.get("path") or op.get("asset_path") or "").strip()
         if not raw_path:
             return {"ok": False, "code": "ERR_INVALID_OP", "error": "add_image requires path"}
-        ok_p, code_p, ap = validate_safe_path(raw_path, must_exist=True, expect_dir=False, allow_extensions=ALLOWED_ASSET_EXTS)
+        ok_p, code_p, ap = validate_safe_path(
+            raw_path, must_exist=True, expect_dir=False, allow_extensions=ALLOWED_ASSET_EXTS,
+            allowed_roots=store.allowed_asset_roots(),
+        )
         if not ok_p or ap is None:
             return {"ok": False, "code": code_p, "error": f"Blocked or invalid image path: {raw_path}"}
         raw_bytes = ap.read_bytes()

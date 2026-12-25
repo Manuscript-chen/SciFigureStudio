@@ -23,8 +23,9 @@ from learning_memory import (
     save_learning_decisions as _save_learning_decisions,
 )
 from math_renderer import render_latex_svg
-from scene_inspector import inspect_scene_impl, save_back_original_svg_impl
+from scene_inspector import inspect_scene_impl, save_back_original_svg_impl, sync_bound_connectors_impl
 from scene_ops_extra import _prune_groups, exec_extra_op
+from svg_sanitizer import sanitize_loaded_svg_fragment
 from storage_guard import (
     append_custom_figure,
     atomic_write_json,
@@ -134,11 +135,27 @@ class SceneStore:
             self.scenes = {}
             for fig in self.payload["figures"]:
                 fid = fig["id"]
+                for key in ("defs", "passiveUnder", "passiveOver"):
+                    if fig.get(key):
+                        fig[key] = sanitize_loaded_svg_fragment(str(fig[key]))
+                for blk in fig.get("blocks") or []:
+                    if isinstance(blk, dict) and blk.get("svg"):
+                        blk["svg"] = sanitize_loaded_svg_fragment(str(blk["svg"]))
                 src_p = self.project_dir / "editable" / str(fig.get("fileName") or "")
                 if src_p.is_file():
                     fig["sourceSha256"] = hashlib.sha256(src_p.read_bytes()).hexdigest()[:16]
                 self.scenes[fid] = self._load_scene(fid)
             return self.payload
+
+    def allowed_asset_roots(self) -> List[pathlib.Path]:
+        roots = [self.project_dir, APP_ROOT]
+        env_mem = os.environ.get("SCIFIGURE_MEMORY_DIR", "").strip()
+        if env_mem:
+            roots.append(pathlib.Path(env_mem))
+        env_data = os.environ.get("SCIFIGURE_DATA_DIR", "").strip()
+        if env_data:
+            roots.append(pathlib.Path(env_data))
+        return roots
 
     def create_blank_figure(self, name: str = "新建科研画布", width: int = 900, height: int = 540) -> Dict[str, Any]:
         with self._lock:
@@ -188,10 +205,15 @@ class SceneStore:
             atomic_write_json(self._scene_path(fig_id), merged)
             return merged
 
-    def create_turn_checkpoint(self, fig_id: str, run_id: str, note: str = "AI 修改前快照") -> str:
+    def capture_checkpoint_snapshot(self, fig_id: str) -> Dict[str, Any]:
         with self._lock:
             sc = self.get_scene(fig_id)
-            snap = copy.deepcopy({k: sc.get(k) for k in ("paletteId", "canvasBgId", "blocks", "addedItems", "groups", "aiRegions")})
+            return copy.deepcopy({k: sc.get(k) for k in ("paletteId", "canvasBgId", "blocks", "addedItems", "groups", "aiRegions")})
+
+    def create_turn_checkpoint(self, fig_id: str, run_id: str, note: str = "AI 修改前快照", pre_state: Optional[Dict[str, Any]] = None) -> str:
+        with self._lock:
+            sc = self.get_scene(fig_id)
+            snap = copy.deepcopy(pre_state) if isinstance(pre_state, dict) else self.capture_checkpoint_snapshot(fig_id)
             cps = sc.setdefault("checkpoints", [])
             cps.append({"ts": _now_iso(), "actor": "turn", "runId": run_id, "version": sc.get("version", 1), "note": note, "state": snap})
             if len(cps) > 30:
@@ -289,6 +311,8 @@ class SceneStore:
                     LOGGER.warning("Op %s failed at index %d: %s", act, idx, exc)
                     results.append({"index": idx, "op": act, "ok": False, "code": "ERR_INVALID_OP", "error": str(exc)})
 
+            if not is_pure_rollback and any(r.get("ok") for r in results):
+                sync_bound_connectors_impl(self, sc)
             sc.setdefault("aiHistory", []).append({
                 "ts": _now_iso(), "actor": actor, "note": note or f"{len(ops)} 项操作", "opsCount": len(ops),
             })
@@ -689,6 +713,7 @@ class SceneStore:
                     must_exist=True,
                     expect_dir=False,
                     allow_extensions=ALLOWED_ASSET_EXTS,
+                    allowed_roots=self.allowed_asset_roots(),
                 )
                 if not ok_p or ap is None:
                     return {"ok": False, "code": code_p, "error": f"Blocked or invalid asset path: {op['asset_path']}"}

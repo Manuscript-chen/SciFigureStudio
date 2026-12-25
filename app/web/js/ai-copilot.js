@@ -357,11 +357,17 @@ export async function runQuickLocalFix(action) {
     return;
   }
   if (r.changed > 0) {
-    await _bootApp();
+    if (r.scene) {
+      pushHistory(true);
+      applyLiveRemoteScene(APP.figId, r.scene);
+    } else {
+      await _bootApp();
+    }
     appendChatMsg("ai", r.summary || `已完成：${r.note || "画布优化"}（共调整 ${r.changed} 处）。`, {
       title: "整理完成",
       bullets: Array.isArray(r.details) ? r.details.slice(0, 6) : [],
       canRollback: true,
+      sceneVer: Number(r.scene?.version || getScene(APP.figId)?.version || 0),
     });
     showToast(r.summary || r.note || "已优化");
   } else {
@@ -413,7 +419,24 @@ export async function cancelInAppAi() {
   if (r.ok) showToast("正在停止当前画布的 AI 操作...");
 }
 
+let _mobilePollTimer = null;
+
+function _stopMobilePoll() {
+  if (_mobilePollTimer) { clearInterval(_mobilePollTimer); _mobilePollTimer = null; }
+}
+
+function _startMobilePoll() {
+  if (_mobilePollTimer || !isOfflineApp() || !getRemoteHost()) return;
+  _mobilePollTimer = setInterval(async () => {
+    if (!APP.figId || APP.dirtySync) return;
+    const curVer = Number(getScene(APP.figId)?.version || 0);
+    const r = await apiGet(`/api/inspect?fig=${encodeURIComponent(APP.figId)}&versionOnly=1&includeScene=1`);
+    if (r.ok && r.scene && Number(r.version || 0) > curVer) applyLiveRemoteScene(APP.figId, r.scene);
+  }, 2500);
+}
+
 export function connectLiveEvents() {
+  _stopMobilePoll();
   if (_sseSource) _sseSource.close();
   if (isOfflineApp() && !getRemoteHost()) {
     const live = document.getElementById("sbLiveStatus");
@@ -426,8 +449,16 @@ export function connectLiveEvents() {
   const sseQs = (host && sidMatch) ? `?pair_session=${encodeURIComponent(sidMatch[1])}` : "";
   _sseSource = new EventSource(`${host}/api/events${sseQs}`);
   const live = document.getElementById("sbLiveStatus");
-  _sseSource.onopen = () => { if (live) live.classList.add("is-hidden"); };
-  _sseSource.onerror = () => { if (live) { live.textContent = "连接中断"; live.classList.remove("is-hidden"); } };
+  _sseSource.onopen = () => { _stopMobilePoll(); if (live) live.classList.add("is-hidden"); };
+  _sseSource.onerror = () => {
+    if (isOfflineApp() && host) {
+      _startMobilePoll();
+      if (live) { live.textContent = "轮询同步"; live.classList.remove("is-hidden"); }
+    } else if (live) {
+      live.textContent = "连接中断";
+      live.classList.remove("is-hidden");
+    }
+  };
   _sseSource.addEventListener("project_changed", () => {
     _bootApp();
   });
@@ -502,6 +533,7 @@ export function connectLiveEvents() {
 }
 
 export function disconnectLiveEvents() {
+  _stopMobilePoll();
   if (_sseSource) { _sseSource.close(); _sseSource = null; }
 }
 

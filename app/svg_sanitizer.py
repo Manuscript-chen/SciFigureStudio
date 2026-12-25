@@ -76,3 +76,66 @@ def sanitize_svg_markup(markup: str, *, allow_image: bool = False) -> Tuple[bool
         cleaned_inner = re.sub(r"^<svg[^>]*>", "", cleaned_inner, count=1, flags=re.I)
         cleaned_inner = re.sub(r"</svg>\s*$", "", cleaned_inner, count=1, flags=re.I)
     return True, cleaned_inner.strip()
+
+
+def _strip_ns_attrs(el: ET.Element) -> None:
+    if "}" in el.tag:
+        el.tag = el.tag.rsplit("}", 1)[-1]
+    clean_attrib = {}
+    lname = _local_name(el.tag)
+    for k, v in list(el.attrib.items()):
+        akey = _local_name(k)
+        aval = str(v or "").strip()
+        if akey.startswith("on"):
+            continue
+        if akey in ("href", "src"):
+            low = aval.lower()
+            if low.startswith(("javascript:", "vbscript:", "data:text/", "file:", "http:", "https:", "//")):
+                continue
+            if lname != "image" and low and not low.startswith("#"):
+                continue
+            if lname == "image" and low and not (low.startswith("data:image/") or low.startswith("#")):
+                continue
+            clean_attrib["href"] = aval
+            continue
+        if akey == "style" and FORBIDDEN_STYLE_PAT.search(aval):
+            continue
+        out_key = k.rsplit("}", 1)[-1] if "}" in k else k
+        clean_attrib[out_key] = v
+    el.attrib.clear()
+    el.attrib.update(clean_attrib)
+
+
+def _prune_element(parent: ET.Element, allowed: Set[str]) -> None:
+    for child in list(parent):
+        lname = _local_name(child.tag)
+        if lname not in allowed:
+            parent.remove(child)
+            continue
+        if lname == "style" and child.text and FORBIDDEN_STYLE_PAT.search(child.text):
+            parent.remove(child)
+            continue
+        _strip_ns_attrs(child)
+        _prune_element(child, allowed)
+
+
+def sanitize_loaded_svg_fragment(markup: str) -> str:
+    """Defensively strip forbidden tags/events/external URIs from loaded project SVG fragments."""
+    raw = str(markup or "").strip()
+    if not raw:
+        return ""
+    raw = re.sub(r"^<\?xml[^>]*\?>\s*", "", raw, flags=re.I)
+    raw = re.sub(r"<!DOCTYPE[^>]*>", "", raw, flags=re.I)
+    raw = re.sub(r"<!ENTITY[^>]*>", "", raw, flags=re.I)
+    wrapped = f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">{raw}</svg>'
+    try:
+        root = ET.fromstring(wrapped)
+    except ET.ParseError:
+        safe = re.sub(r"<\s*(?:script|foreignObject|iframe|object|embed)\b[^>]*>[\s\S]*?<\s*/\s*(?:script|foreignObject|iframe|object|embed)\s*>", "", raw, flags=re.I)
+        safe = re.sub(r"\son[a-z]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", "", safe, flags=re.I)
+        safe = re.sub(r"\b(?:xlink:)?href\s*=\s*(?:\"javascript:[^\"]*\"|'javascript:[^']*')", "", safe, flags=re.I)
+        return safe.strip()
+    allowed = ALLOWED_SVG_TAGS | {"image"}
+    _prune_element(root, allowed)
+    parts = [ET.tostring(ch, encoding="unicode") for ch in list(root)]
+    return "".join(parts).strip()

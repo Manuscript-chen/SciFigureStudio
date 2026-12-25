@@ -2,7 +2,7 @@
 
 import { renderColorChipHtml, openColorStudio } from "/js/color-studio.js";
 import { cropRealPixelRoiCallout, togglePhotoCutout } from "/js/specimen-tools.js";
-import { APP, apiPost, bindImeGuard, commitChange, escAttr, getBc, pushHistory, showToast } from "/js/state.js";
+import { APP, apiPost, bindImeGuard, commitChange, escAttr, getBc, getScene, pushHistory, showToast } from "/js/state.js";
 import { renderCanvas } from "/js/svg-render.js";
 
 const QUICK_SWATCHES = ["#1F3C63", "#2D7268", "#B85D3B", "#3B4992", "#8C6428", "#475569", "#DC2626", "#FFFFFF"];
@@ -49,10 +49,11 @@ async function applyCanvasSize(fig, w, h) {
   fig.height = nh;
   fig.viewBox = `0 0 ${nw} ${nh}`;
   renderCanvas();
-  await apiPost("/api/ops", {
-    figId: fig.id, actor: "human", note: `调整画布尺寸 ${nw}×${nh}`,
+  const opRes = await apiPost("/api/ops", {
+    figId: fig.id, actor: "human", senderId: APP.clientId, note: `调整画布尺寸 ${nw}×${nh}`,
     ops: [{ op: "set_canvas", width: nw, height: nh }],
-  }).catch((err) => { console.warn("set_canvas sync skipped:", err); });
+  }).catch((err) => { console.warn("set_canvas sync skipped:", err); return null; });
+  if (opRes?.version) getScene(fig.id).version = opRes.version;
   window.dispatchEvent(new CustomEvent("sfs:fit-viewport"));
   showToast(`画布已调整为 ${nw} × ${nh} px`);
 }
