@@ -33,9 +33,11 @@ USER_AGENT = "SciFigureStudio/4.4 (Desktop Academic Diagram Workbench; https://g
 _PHOTO_JUNK_RE = re.compile(
     r"(?:flag_of|coat_of_arms|(?:^|[\s_\-.])(?:logo|wordmark|trademark|favicon)(?:$|[\s_\-.])|"
     r"emblem|seal_of|signature|pictogram|button|arrow_icon|commons-logo|"
-    r"wikisource|wiktionary|edit-clear|ambox|padlock|nuvola|crystal_clear|question_book|stub_icon)",
+    r"wikisource|wiktionary|edit-clear|ambox|padlock|nuvola|crystal_clear|question_book|stub_icon|"
+    r"DPLA|\(page[\s_]\d+\)|_page_\d+|front_cover|title_page|book_cover|text_book|manuscript)",
     re.I,
 )
+_WP_STOP_ADJ = {"black", "white", "red", "blue", "green", "yellow", "gray", "grey", "dark", "light", "small", "large", "big", "thin", "thick", "high", "low", "on", "in", "of", "the", "with", "for", "and"}
 _ICONIFY_BLOCKED_PREFIXES = {
     "token", "token-branded", "cryptocurrency", "cryptocurrency-color",
     "flag", "flagpack", "circle-flags", "cif", "twemoji", "emojione",
@@ -310,10 +312,12 @@ def _search_wikipedia_media(
         LOGGER.warning("Wikipedia opensearch failed (%s): %s", query, exc)
         return []
     if not titles:
-        # Retry with the first 2 specific tokens if full query returned no article
-        toks = [t for t in query.split() if len(t) >= 3]
-        if len(toks) >= 3:
-            return _search_wikipedia_media(cache_dir, " ".join(toks[:2]), kind=kind, max_results=max_results, download=download)
+        # Retry with core nouns (drop leading color/preposition modifiers so "black smart ring on finger" != "black smart")
+        toks = [t for t in query.split() if len(t) >= 3 and t.lower() not in _WP_STOP_ADJ]
+        if len(toks) >= 2:
+            shorter = " ".join(toks[:2]) if len(toks) == 2 else " ".join(toks[-2:])
+            if shorter.lower() != query.lower():
+                return _search_wikipedia_media(cache_dir, shorter, kind=kind, max_results=max_results, download=download)
         return []
     out: List[Dict[str, Any]] = []
     seen_titles: set = set()

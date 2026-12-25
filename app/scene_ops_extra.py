@@ -327,10 +327,17 @@ def exec_extra_op(
         query = str(op.get("query") or op.get("specimen_id") or op.get("id_query") or "").strip().lower()
         x, y = round(float(op.get("x", 160)), 1), round(float(op.get("y", 140)), 1)
         w, h = round(max(16.0, float(op.get("w", 72))), 1), round(max(16.0, float(op.get("h", 72))), 1)
-        specs = _load_specimens()
+        specs, bios, lucs, photos = _load_specimens(), _load_bioicons(), _load_lucide(), _load_photos()
+        tokens = [t for t in re.split(r"[\s,/_-]+", query) if t]
+
+        # 1. Exact ID lookup across ALL 4 built-in packs first (prevents fuzzy specimens hijacking lu_*/bio_*/ph_* exact IDs)
         hit = next((s for s in specs if str(s.get("id", "")).lower() == query), None)
-        if hit is None and query:
-            tokens = [t for t in re.split(r"[\s,/_-]+", query) if t]
+        bio_hit = None if hit else next((b for b in bios if str(b.get("id", "")).lower() == query), None)
+        luc_hit = None if (hit or bio_hit) else next((b for b in lucs if str(b.get("id", "")).lower() == query), None)
+        ph_hit = None if (hit or bio_hit or luc_hit) else next((p for p in photos if str(p.get("id", "")).lower() == query), None)
+
+        # 2. Fuzzy keyword fallback only when no exact ID matched any pack
+        if not (hit or bio_hit or luc_hit or ph_hit) and tokens:
             best_score, best_item = 0, None
             for s in specs:
                 hay = f"{s.get('id','')} {s.get('name', s.get('n',''))} {s.get('tags', s.get('k',''))} {s.get('cat', s.get('c',''))}".lower()
@@ -338,6 +345,13 @@ def exec_extra_op(
                 if sc_val > best_score:
                     best_score, best_item = sc_val, s
             hit = best_item
+            if hit is None:
+                bh = max(((sum(2 for t in tokens if t in f"{b.get('id','')} {b.get('n','')} {b.get('k','')} {b.get('c','')}".lower()), b) for b in bios), key=lambda pair: pair[0], default=(0, None))
+                bio_hit = bh[1] if bh[0] > 0 else None
+            if hit is None and bio_hit is None:
+                lh = max(((sum(2 for t in tokens if t in f"{b.get('id','')} {b.get('n','')} {b.get('k','')} {b.get('c','')}".lower()), b) for b in lucs), key=lambda pair: pair[0], default=(0, None))
+                luc_hit = lh[1] if lh[0] > 0 else None
+
         if hit is not None:
             uid_pref = f"sp_{uuid.uuid4().hex[:6]}_"
             raw_svg = str(hit.get("svg") or hit.get("b") or "").replace("__P__", uid_pref)
@@ -359,15 +373,6 @@ def exec_extra_op(
                     item["colorHex"] = str(op["color"])
                 sc.setdefault("addedItems", []).append(item)
                 return {"ok": True, "id": nid, "specimenId": hit.get("id"), "name": sp_name}
-        # Check Bioicons (40 multi-color scientific vectors)
-        tokens = [t for t in re.split(r"[\s,/_-]+", query) if t]
-        bio_hit = next((b for b in _load_bioicons() if str(b.get("id", "")).lower() == query), None)
-        if bio_hit is None and tokens:
-            bio_hit = max(
-                ((sum(2 for t in tokens if t in f"{b.get('id','')} {b.get('n','')} {b.get('k','')} {b.get('c','')}".lower()), b) for b in _load_bioicons()),
-                key=lambda pair: pair[0], default=(0, None),
-            )
-            bio_hit = bio_hit[1] if bio_hit[0] > 0 else None
         if bio_hit and bio_hit.get("b"):
             nid = f"add_bio_{uuid.uuid4().hex[:7]}"
             item = {
@@ -380,14 +385,17 @@ def exec_extra_op(
             }
             sc.setdefault("addedItems", []).append(item)
             return {"ok": True, "id": nid, "bioiconId": bio_hit.get("id"), "name": bio_hit.get("n")}
-        # Check Lucide (211 crisp clean vector icons)
-        luc_hit = next((b for b in _load_lucide() if str(b.get("id", "")).lower() == query), None)
-        if luc_hit is None and tokens:
-            luc_hit = max(
-                ((sum(2 for t in tokens if t in f"{b.get('id','')} {b.get('n','')} {b.get('k','')} {b.get('c','')}".lower()), b) for b in _load_lucide()),
-                key=lambda pair: pair[0], default=(0, None),
-            )
-            luc_hit = luc_hit[1] if luc_hit[0] > 0 else None
+        if luc_hit is None and ph_hit is not None:
+            nid = f"add_ph_{uuid.uuid4().hex[:7]}"
+            item = {
+                "id": nid, "isAdded": True, "addType": "image", "kind": "asset3d",
+                "label": str(op.get("label") or ph_hit.get("name") or "实景素材")[:28],
+                "dataUri": ph_hit["dataUri"], "x": x, "y": y, "w": w, "h": h,
+                "clipRx": float(op.get("clip_rx", 4)), "shadow": bool(op.get("shadow", True)),
+                "zOffset": int(op.get("z_offset", 16)), "locked": False,
+            }
+            sc.setdefault("addedItems", []).append(item)
+            return {"ok": True, "id": nid, "photoId": ph_hit.get("id"), "name": ph_hit.get("name")}
         if luc_hit and luc_hit.get("p"):
             nid = f"add_ico_{uuid.uuid4().hex[:7]}"
             col_l = str(op.get("color") or "#1e3a5f")

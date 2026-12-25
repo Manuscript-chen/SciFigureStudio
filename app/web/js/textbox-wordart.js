@@ -159,7 +159,8 @@ export function renderEnhancedTextMarkup(it, svgRoot) {
   const decs = [it.underline ? "underline" : "", it.strike ? "line-through" : ""].filter(Boolean).join(" ") || "none";
   const strokeCol = it.whiteHalo ? "#ffffff" : (it.textStrokeHex || "none");
   const strokeW = it.whiteHalo ? 3.2 : (it.textStrokeHex ? (Number(it.textStrokeWidth) || 1.6) : 0);
-  const paintOrder = strokeW > 0 ? `stroke="${strokeCol}" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke fill"` : "";
+  const haloAttr = it.whiteHalo ? 'data-halo="true"' : "";
+  const paintOrder = strokeW > 0 ? `${haloAttr} stroke="${strokeCol}" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke fill"` : haloAttr;
   const lsAttr = ls ? `letter-spacing="${ls}"` : "";
 
   let textSvg = "";

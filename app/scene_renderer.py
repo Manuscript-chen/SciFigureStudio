@@ -200,7 +200,7 @@ def render_live_figure(
                                 for (const g of textEls) {
                                     if (g.getAttribute("data-hidden") === "1") continue;
                                     const bid = g.getAttribute("data-bid") || "";
-                                    const hasBg = Boolean(g.querySelector("rect:not([data-hit-pad='1'])") || g.querySelector("text[data-halo='true']") || g.querySelector("text[paint-order='stroke']"));
+                                    const hasBg = Boolean(g.querySelector("rect:not([data-hit-pad='1'])") || g.querySelector("text[data-halo='true']") || g.querySelector("text[paint-order^='stroke']"));
                                     const tNode = g.querySelector("text") || g;
                                     try {
                                         const b0 = tNode.getBBox();
