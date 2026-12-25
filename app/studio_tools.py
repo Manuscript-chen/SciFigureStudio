@@ -216,7 +216,17 @@ def main() -> int:
     p_ex.add_argument("--out-pptx", default="")
     p_ex.add_argument("--scale", type=float, default=3.0)
 
-    args = ap.parse_args()
+    raw_argv = list(sys.argv[1:])
+    norm_argv: List[str] = []
+    i_arg = 0
+    while i_arg < len(raw_argv):
+        if raw_argv[i_arg] == "--bbox" and i_arg + 1 < len(raw_argv) and raw_argv[i_arg + 1].startswith("-"):
+            norm_argv.append(f"--bbox={raw_argv[i_arg + 1]}")
+            i_arg += 2
+        else:
+            norm_argv.append(raw_argv[i_arg])
+            i_arg += 1
+    args = ap.parse_args(norm_argv)
     srv = args.server.rstrip("/")
 
     if args.cmd == "list-specimens":

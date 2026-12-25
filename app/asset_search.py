@@ -58,8 +58,8 @@ TILE_PROVIDERS: Dict[str, Dict[str, Any]] = {
         "attr": "ESRI World Light Gray Base",
     },
     "positron_nolabels": {
-        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        "attr": "ESRI World Light Gray Base",
+        "url": "https://a.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png",
+        "attr": "CARTO Positron (No Labels)",
     },
     "positron": {
         "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
@@ -70,8 +70,8 @@ TILE_PROVIDERS: Dict[str, Dict[str, Any]] = {
         "attr": "ESRI World Dark Gray Base",
     },
     "dark_nolabels": {
-        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        "attr": "ESRI World Dark Gray Base",
+        "url": "https://a.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
+        "attr": "CARTO Dark Matter (No Labels)",
     },
     "street_nolabels": {
         "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",

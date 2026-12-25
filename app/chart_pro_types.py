@@ -75,7 +75,7 @@ def _apply_common_axes(ax: Any, title: str, xlabel: str, ylabel: str, spec: Dict
         else:
             xtls = [str(x) for x in xts]
         rot = float(spec.get("xtickRotation", 0))
-        if len(xts) > 7 and rot < 25 and ax.figure.get_figwidth() < 2.8:
+        if not spec.get("keepAllXticks") and len(xts) > 7 and rot < 25 and ax.figure.get_figwidth() < 2.8:
             step = max(2, math.ceil(len(xts) / 5))
             xts = xts[::step]
             xtls = xtls[::step]
@@ -451,7 +451,12 @@ def _draw_grid_map(fig: Any, headers: List[str], rows: List[List[str]], colors: 
     ylim = spec.get("ylim") or [0.0, float(nr)]
     ext = [float(xlim[0]), float(xlim[1]), float(ylim[0]), float(ylim[1])]
     bm_arr = _load_verified_basemap(spec.get("basemapPath"))
-    cmap_obj = cm.get_cmap(str(spec.get("cmap") or cmap_name or "coolwarm")).copy()
+    custom_stops = spec.get("cmapColors")
+    if isinstance(custom_stops, list) and len(custom_stops) >= 2:
+        from matplotlib.colors import LinearSegmentedColormap
+        cmap_obj = LinearSegmentedColormap.from_list("sfs_custom_grid", [str(c) for c in custom_stops])
+    else:
+        cmap_obj = cm.get_cmap(str(spec.get("cmap") or cmap_name or "coolwarm")).copy()
     cmap_obj.set_bad(color=str(spec.get("badColor", "#ffffff")), alpha=float(spec.get("badAlpha", 1.0)))
     blend_mode = str(spec.get("basemapBlend", "multiply" if bm_arr is not None else "alpha")).lower()
     if bm_arr is not None and blend_mode == "multiply":
@@ -811,7 +816,10 @@ def render_pro_chart_into_figure(
         fig.tight_layout(pad=0.65)
     elif chart_type == "grid_map":
         _draw_grid_map(fig, headers, rows, colors, cmap_name, spec, opts)
-        fig.tight_layout(pad=0.5)
+        if opts.get("borderless"):
+            fig.subplots_adjust(left=0.0, right=1.0, bottom=0.0, top=1.0)
+        else:
+            fig.tight_layout(pad=0.5)
     elif chart_type == "field_panel":
         _draw_field_panel(fig, headers, rows, colors, cmap_name, spec, opts)
         fig.subplots_adjust(left=0.08 if spec.get("showTicks") else 0.01, right=0.99, bottom=0.08 if spec.get("showTicks") else 0.01, top=0.99)
