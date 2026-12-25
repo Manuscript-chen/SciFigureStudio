@@ -487,6 +487,10 @@ class SceneStore:
                 "zOffset": int(op.get("z_offset", 28)),
                 "locked": False,
             }
+            if op.get("pad_x") is not None:
+                item["padX"] = float(op["pad_x"])
+            if op.get("pad_y") is not None:
+                item["padY"] = float(op["pad_y"])
             sc.setdefault("addedItems", []).append(item)
             return {"ok": True, "id": nid}
 

@@ -139,6 +139,22 @@ def _safe_stem(name: str, prefix: str = "asset") -> str:
     return f"{prefix}_{s}_{h}" if s else f"{prefix}_{h}"
 
 
+def _svg_viewbox_info(svg_path: str) -> Dict[str, Any]:
+    """Extract width/height/aspect from a downloaded SVG's viewBox so callers avoid squashing."""
+    if not svg_path:
+        return {}
+    try:
+        head = pathlib.Path(svg_path).read_text(encoding="utf-8", errors="ignore")[:1200]
+        m = re.search(r'<svg\b[^>]*\bviewBox="([^"]+)"', head, flags=re.I)
+        if m:
+            nums = [float(v) for v in re.split(r"[\s,]+", m.group(1).strip()) if v]
+            if len(nums) == 4 and nums[2] > 0 and nums[3] > 0:
+                return {"viewBox": m.group(1).strip(), "vbW": round(nums[2], 1), "vbH": round(nums[3], 1), "aspect": round(nums[2] / nums[3], 3)}
+    except (OSError, ValueError) as exc:
+        LOGGER.debug("SVG viewBox parse skipped (%s): %s", svg_path, exc)
+    return {}
+
+
 def _load_bioicons_catalog(cache_dir: pathlib.Path) -> List[Dict[str, Any]]:
     """Fetch & locally cache the 2,800+ open-licensed Bioicons scientific SVG catalog (7-day TTL)."""
     global _BIOICONS_INDEX_CACHE
@@ -261,6 +277,7 @@ def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, 
             "relevance": round(sc_val, 1),
             "imageUrl": svg_url,
             "localPath": local_path,
+            **_svg_viewbox_info(local_path),
         })
         if len(out) >= max_results:
             break

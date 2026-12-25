@@ -211,7 +211,7 @@ def exec_extra_op(
         alias_map = {
             "x": "x", "y": "y", "w": "w", "h": "h", "x1": "x", "y1": "y", "x2": "x2", "y2": "y2",
             "text": "text", "label": "label", "font_family": "fontFamily", "font_size": "fontSize",
-            "bold": "bold", "font_weight": "fontWeight", "italic": "italic", "underline": "underline", "align": "textAlign", "vertical": "vertical",
+            "bold": "bold", "font_weight": "fontWeight", "italic": "italic", "underline": "underline", "align": "textAlign", "vertical": "vertical", "pad_x": "padX", "pad_y": "padY",
             "color": "colorHex", "fill": "fillHex", "fill_hex2": "fillHex2", "fill_mode": "fillMode",
             "grad_angle": "gradAngle", "fill_opacity": "fillOpacity", "stroke": "strokeHex",
             "stroke_mode": "strokeMode", "stroke_width": "strokeWidth", "width": "strokeWidth",
@@ -274,6 +274,14 @@ def exec_extra_op(
         nid = str(op.get("id") or f"add_vec_{uuid.uuid4().hex[:7]}")
         x, y = round(float(op.get("x", 120)), 1), round(float(op.get("y", 120)), 1)
         w, h = round(max(8.0, float(op.get("w", 100))), 1), round(max(8.0, float(op.get("h", 80))), 1)
+        if op.get("keep_aspect") and raw_vb:
+            vb_nums = [float(v) for v in re.split(r"[\s,]+", raw_vb.strip()) if v]
+            if len(vb_nums) == 4 and vb_nums[2] > 0 and vb_nums[3] > 0:
+                s_fit = min(w / vb_nums[2], h / vb_nums[3])
+                nw, nh = round(max(8.0, vb_nums[2] * s_fit), 1), round(max(8.0, vb_nums[3] * s_fit), 1)
+                x = round(x + (w - nw) / 2.0, 1)
+                y = round(y + (h - nh) / 2.0, 1)
+                w, h = nw, nh
         uid_pref = f"rv_{uuid.uuid4().hex[:6]}_"
         clean_s = clean_s.replace("__P__", uid_pref)
         if svg_file:

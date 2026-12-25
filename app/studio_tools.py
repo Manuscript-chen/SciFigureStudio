@@ -218,12 +218,16 @@ def main() -> int:
     srv = args.server.rstrip("/")
 
     if args.cmd == "list-specimens":
-        sp_path = pathlib.Path(__file__).resolve().parent / "web" / "assets" / "specimens_pro.json"
+        assets_dir = pathlib.Path(__file__).resolve().parent / "web" / "assets"
+        sp_path = assets_dir / "specimens_pro.json"
+        bio_path = assets_dir / "bioicons_pro.json"
         specs = json.loads(sp_path.read_text(encoding="utf-8")) if sp_path.exists() else []
+        bios = json.loads(bio_path.read_text(encoding="utf-8")) if bio_path.exists() else []
+        all_specs = list(specs) + [{"id": b.get("id"), "c": b.get("cat") or "bioicons", "n": b.get("name"), "k": b.get("tags") or "", "vb": b.get("vb") or b.get("viewBox") or ""} for b in bios if isinstance(b, dict)]
         q_toks = [t for t in args.query.lower().split() if t]
         cat_f = args.cat.strip().lower()
         hits = []
-        for s in specs:
+        for s in all_specs:
             c = str(s.get("c") or s.get("cat") or "").lower()
             if cat_f and c != cat_f:
                 continue
@@ -231,7 +235,7 @@ def main() -> int:
             if q_toks and not all(t in hay for t in q_toks):
                 continue
             hits.append({"id": s.get("id"), "cat": c, "name": s.get("n") or s.get("name"), "vb": s.get("vb") or s.get("viewBox")})
-        print(json.dumps({"ok": True, "total": len(specs), "matched": len(hits), "items": hits[:args.limit]}, ensure_ascii=False, indent=1))
+        print(json.dumps({"ok": True, "total": len(all_specs), "matched": len(hits), "items": hits[:args.limit]}, ensure_ascii=False, indent=1))
         return 0
 
     if args.cmd == "search":

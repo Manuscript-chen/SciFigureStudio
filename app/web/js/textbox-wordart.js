@@ -183,7 +183,10 @@ export function renderEnhancedTextMarkup(it, svgRoot) {
     const baseY = it.valign === "top"
       ? (y + effPadY + fs * 0.86)
       : (it.valign === "bottom" ? (y + h - effPadY - totalH + fs * 0.86) : (y + h / 2 - totalH / 2 + fs * 0.86));
-    const tspans = lines.map((ln, i) => `<tspan x="${tx.toFixed(1)}" y="${(baseY + i * lineStep).toFixed(1)}">${escAttr(ln || " ")}</tspan>`).join("");
+    const fmtInline = (s) => escAttr(s || " ")
+      .replace(/_\{([^{}]{1,24})\}/g, '<tspan baseline-shift="sub" font-size="74%">$1</tspan>')
+      .replace(/\^\{([^{}]{1,24})\}/g, '<tspan baseline-shift="super" font-size="74%">$1</tspan>');
+    const tspans = lines.map((ln, i) => `<tspan x="${tx.toFixed(1)}" y="${(baseY + i * lineStep).toFixed(1)}">${fmtInline(ln)}</tspan>`).join("");
     textSvg = `<text xml:space="preserve" text-anchor="${align}" font-family="${ff}" font-size="${fs}" font-weight="${fw}" font-style="${fst}" text-decoration="${decs}" fill="${txtFill}" ${lsAttr} ${paintOrder}>${tspans}</text>`;
   }
 
