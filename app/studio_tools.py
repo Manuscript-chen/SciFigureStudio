@@ -172,6 +172,7 @@ def main() -> int:
     p_zm.add_argument("--region", default="", help="Canvas region x,y,w,h (empty = full image)")
     p_zm.add_argument("--zoom", type=float, default=3.0, help="Zoom factor (default 3.0)")
     p_zm.add_argument("--stretch-bg", action="store_true", help="Stretch near-white 210..255 to 0..255 to reveal subtle gradients")
+    p_zm.add_argument("--live-png", default="", help="Optional existing live render PNG to reuse instead of launching headless Chromium again")
     p_zm.add_argument("--out", default="", help="Output PNG path")
 
     p_ls = sub.add_parser("list-specimens", help="Browse built-in local specimen library by category or keyword")
@@ -275,11 +276,17 @@ def main() -> int:
     if args.cmd == "zoom":
         from PIL import Image, ImageDraw
         import numpy as np
-        ren = _http_json(f"{srv}/api/render", {"figId": fig_id, "scale": 2.0}, timeout=90)
-        if not ren.get("ok"):
-            print(json.dumps(ren, ensure_ascii=False, indent=2))
-            return 1
-        vw, vh = int(ren.get("width") or 900), int(ren.get("height") or 540)
+        if args.live_png and pathlib.Path(args.live_png).exists():
+            boot_z = _http_json(f"{srv}/api/bootstrap")
+            fm_z = next((f for f in ((boot_z.get("payload") or {}).get("figures") or []) if f.get("id") == fig_id), {})
+            vw, vh = int(fm_z.get("width") or 900), int(fm_z.get("height") or 540)
+            ren = {"ok": True, "pngPath": args.live_png, "width": vw, "height": vh}
+        else:
+            ren = _http_json(f"{srv}/api/render", {"figId": fig_id, "scale": 2.0}, timeout=90)
+            if not ren.get("ok"):
+                print(json.dumps(ren, ensure_ascii=False, indent=2))
+                return 1
+            vw, vh = int(ren.get("width") or 900), int(ren.get("height") or 540)
         ref_im = Image.open(args.compare).convert("RGB").resize((vw, vh), Image.Resampling.LANCZOS)
         live_im = Image.open(ren["pngPath"]).convert("RGB").resize((vw, vh), Image.Resampling.LANCZOS)
         if args.region:

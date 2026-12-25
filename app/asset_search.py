@@ -252,7 +252,7 @@ def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, 
         )
         local_path = ""
         if download:
-            target = cache_dir / f"{_safe_stem(f'{cat}_{name}', 'bio')}.svg"
+            target = cache_dir / f"{_safe_stem(f'{cat}_{author}_{name}', 'bio')}.svg"
             if target.exists() and target.stat().st_size >= 120:
                 local_path = str(target)
             else:

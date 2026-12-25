@@ -464,8 +464,11 @@ def draw_scatter_field_2d(
     for bx in spec.get("boxes") or []:
         ax.add_patch(Rectangle((float(bx["x"]), float(bx["y"])), float(bx["w"]), float(bx["h"]), facecolor=bx.get("fill", "none"), edgecolor=bx.get("stroke", "#111827"), lw=float(bx.get("lw", 1.2)), ls=str(bx.get("ls", "--")), zorder=4))
 
-    if spec.get("axisEqual", True):
+    asp_mode = str(spec.get("aspect") or ("equal" if spec.get("axisEqual", True) else "auto")).lower()
+    if asp_mode == "equal":
         ax.set_aspect("equal", adjustable="box")
+    else:
+        ax.set_aspect("auto")
     if spec.get("colorbar", True) and not opts.get("borderless"):
         fs = float(opts.get("fontSize", 9.0))
         cb = fig.colorbar(sc, ax=ax, pad=float(spec.get("cbarPad", 0.03)), fraction=float(spec.get("cbarFraction", 0.046)))

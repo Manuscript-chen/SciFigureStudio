@@ -237,6 +237,8 @@ def exec_extra_op(
                     val = clean_s.replace("__P__", f"rv_{uuid.uuid4().hex[:6]}_")
                 it[dst] = val
                 updated.append(dst)
+        if any(k in updated for k in ("x", "y", "w", "h", "x2", "y2", "rotate", "fontSize", "text", "scale", "padX", "padY")):
+            sc.get("geometry", {}).pop(tid, None)
         return {"ok": True, "id": tid, "updated": updated}
 
     if act == "add_raw_svg":

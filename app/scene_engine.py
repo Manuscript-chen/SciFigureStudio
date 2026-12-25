@@ -362,11 +362,13 @@ class SceneStore:
                         it["ctrlX"] = round(float(it["ctrlX"]) + dx, 1)
                     if it.get("ctrlY") is not None:
                         it["ctrlY"] = round(float(it["ctrlY"]) + dy, 1)
+                sc.get("geometry", {}).pop(tid, None)
                 return {"ok": True, "id": tid}
             if kind == "block":
                 bc = self._ensure_bc(sc, tid)
                 bc["dx"] = round(float(bc.get("dx", 0)) + dx, 1)
                 bc["dy"] = round(float(bc.get("dy", 0)) + dy, 1)
+                sc.get("geometry", {}).pop(tid, None)
                 return {"ok": True, "id": tid, "dx": bc["dx"], "dy": bc["dy"]}
             return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Item not found: {tid}"}
 
@@ -399,6 +401,7 @@ class SceneStore:
                     it["rotate"] = float(op["rotate"])
                 if "scale" in op and it.get("addType") == "text":
                     it["fontSize"] = max(8, round(it.get("fontSize", 13) * float(op["scale"])))
+                sc.get("geometry", {}).pop(tid, None)
                 return {"ok": True, "id": tid}
             if kind == "block":
                 bc = self._ensure_bc(sc, tid)
@@ -410,6 +413,7 @@ class SceneStore:
                     bc["scaleY"] = round(float(op["scale_y"]), 3)
                 if "rotate" in op:
                     bc["rotate"] = float(op["rotate"])
+                sc.get("geometry", {}).pop(tid, None)
                 return {"ok": True, "id": tid, "scale": bc["scale"]}
             return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Item not found: {tid}"}
 

@@ -68,11 +68,7 @@ def _apply_common_axes(ax: Any, title: str, xlabel: str, ylabel: str, spec: Dict
         ax.set_xlabel(xlabel, fontsize=fs, color=spec.get("labelColor", "#1f2937"), labelpad=float(spec.get("xlabelPad", 4)), **kw_f)
     if ylabel and not opts.get("borderless"):
         ax.set_ylabel(ylabel, fontsize=fs, color=spec.get("labelColor", "#1f2937"), labelpad=float(spec.get("ylabelPad", 4)), **kw_f)
-    if spec.get("xlim") and len(spec["xlim"]) == 2:
-        ax.set_xlim(float(spec["xlim"][0]), float(spec["xlim"][1]))
-    if spec.get("ylim") and len(spec["ylim"]) == 2:
-        ax.set_ylim(float(spec["ylim"][0]), float(spec["ylim"][1]))
-    if spec.get("xticks"):
+    if "xticks" in spec and spec["xticks"] is not None:
         xts = list(spec["xticks"])
         if spec.get("xticklabels"):
             xtls = list(spec["xticklabels"])
@@ -93,11 +89,19 @@ def _apply_common_axes(ax: Any, title: str, xlabel: str, ylabel: str, spec: Dict
         ax.set_yticks([])
         for sp in ax.spines.values():
             sp.set_visible(False)
+        if spec.get("xlim") and len(spec["xlim"]) == 2:
+            ax.set_xlim(float(spec["xlim"][0]), float(spec["xlim"][1]))
+        if spec.get("ylim") and len(spec["ylim"]) == 2:
+            ax.set_ylim(float(spec["ylim"][0]), float(spec["ylim"][1]))
         return
-    if spec.get("yticks"):
+    if "yticks" in spec and spec["yticks"] is not None:
         ax.set_yticks(spec["yticks"])
     if spec.get("yticklabels"):
         ax.set_yticklabels(spec["yticklabels"], fontsize=max(6.5, fs - 1.0), **kw_f)
+    if spec.get("xlim") and len(spec["xlim"]) == 2:
+        ax.set_xlim(float(spec["xlim"][0]), float(spec["xlim"][1]))
+    if spec.get("ylim") and len(spec["ylim"]) == 2:
+        ax.set_ylim(float(spec["ylim"][0]), float(spec["ylim"][1]))
     tdir = str(spec.get("tickDir", "out"))
     ax.tick_params(
         labelsize=max(6.0, fs - float(spec.get("tickFontDelta", 1.0))),
@@ -118,9 +122,9 @@ def _apply_common_axes(ax: Any, title: str, xlabel: str, ylabel: str, spec: Dict
         ax.set_axisbelow(True)
     # Optional annotations, vlines, hlines
     for vl in spec.get("vlines") or []:
-        ax.axvline(float(vl["x"]), color=vl.get("color", "#475569"), linestyle=vl.get("ls", "--"), linewidth=float(vl.get("lw", 1.3)), zorder=5)
+        ax.axvline(float(vl["x"]), color=vl.get("color", "#475569"), linestyle=vl.get("ls", "--"), linewidth=float(vl.get("lw", 1.3)), alpha=float(vl.get("alpha", 1.0)), zorder=float(vl.get("zorder", 5)))
     for hl in spec.get("hlines") or []:
-        ax.axhline(float(hl["y"]), color=hl.get("color", "#475569"), linestyle=hl.get("ls", "--"), linewidth=float(hl.get("lw", 1.2)), zorder=5)
+        ax.axhline(float(hl["y"]), color=hl.get("color", "#475569"), linestyle=hl.get("ls", "--"), linewidth=float(hl.get("lw", 1.2)), alpha=float(hl.get("alpha", 1.0)), zorder=float(hl.get("zorder", 5)))
     for ann in spec.get("annotations") or []:
         txt = str(ann.get("text", ""))
         xy = ann.get("xy") or [0, 0]
@@ -752,12 +756,13 @@ def _draw_multi_series_custom(fig: Any, headers: List[str], rows: List[List[str]
         elif kind == "scatter":
             ax.scatter(xv, yv, s=float(scfg.get("size", 28)), color=col, marker=str(scfg.get("marker", "o")), alpha=float(scfg.get("alpha", 0.9)), label=lbl, zorder=4)
         elif kind == "area":
-            ax.fill_between(xv, 0, yv, color=col, alpha=float(scfg.get("alpha", 0.35)), label=lbl, zorder=2)
-            ax.plot(xv, yv, color=col, lw=float(scfg.get("lw", 1.5)), zorder=3)
+            ax.fill_between(xs, 0, ys, where=valid, color=col, alpha=float(scfg.get("alpha", 0.35)), label=lbl, zorder=2)
+            ax.plot(xs, ys, color=col, lw=float(scfg.get("lw", 1.5)), zorder=3)
         elif kind == "step":
-            ax.step(xv, yv, where="post", color=col, lw=float(scfg.get("lw", 1.5)), ls=str(scfg.get("ls", "-")), label=lbl, zorder=3)
+            ax.step(xs, ys, where="post", color=col, lw=float(scfg.get("lw", 1.5)), ls=str(scfg.get("ls", "-")), label=lbl, zorder=3)
         else:
-            ax.plot(xv, yv, color=col, lw=float(scfg.get("lw", 1.8)), ls=str(scfg.get("ls", "-")), marker=scfg.get("marker") or None, markersize=float(scfg.get("markerSize", 5.0)), alpha=float(scfg.get("alpha", 0.95)), label=lbl, zorder=3)
+            # Preserve NaN breaks so segmented lines/error-bars/brackets never bridge diagonally across gaps
+            ax.plot(xs, ys, color=col, lw=float(scfg.get("lw", 1.8)), ls=str(scfg.get("ls", "-")), marker=scfg.get("marker") or None, markersize=float(scfg.get("markerSize", 5.0)), alpha=float(scfg.get("alpha", 0.95)), label=lbl, zorder=3)
     _apply_common_axes(ax, opts.get("title", ""), opts.get("xlabel", ""), opts.get("ylabel", ""), spec, opts)
     if opts.get("showLegend", True) and len(headers) > 2:
         ax.legend(loc=str(spec.get("legendLoc", "best")), frameon=bool(spec.get("legendFrame", True)), fontsize=max(6.8, float(opts.get("fontSize", 9.0)) - 1.2))
