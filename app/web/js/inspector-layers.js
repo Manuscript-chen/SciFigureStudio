@@ -1,6 +1,7 @@
 /* Layers Panel: real front-to-back order, group tree, Ctrl/Shift multi-select, readable names, hover-only row tools, two-step delete */
 
 import { SHAPES_CATALOG } from "/js/catalogs.js";
+import { FULL_SHAPE_SECTIONS } from "/js/shapes-extended.js";
 import { APP, bindImeGuard, commitChange, escAttr, findItem, getCurFig, getScene, groupMemberIds, isLocked, pushHistory, showToast } from "/js/state.js";
 import { renderCanvas } from "/js/svg-render.js";
 import { nudgeZOrder } from "/js/wps-commands.js";
@@ -22,7 +23,10 @@ let _pendingDelete = "";
 let _pendingTimer = null;
 let _lastClickedId = "";
 
-const _shapeNameCache = new Map(SHAPES_CATALOG.map((s) => [s.id, s.name]));
+const _shapeNameCache = new Map([
+  ...SHAPES_CATALOG.map((s) => [s.id, s.name]),
+  ...FULL_SHAPE_SECTIONS.flatMap((sec) => (sec.items || []).map((s) => [s.id, s.name])),
+]);
 const CONN_NAMES = { straight: "直线", elbow: "折线", curved: "曲线", spline: "平滑曲线", curved_block: "宽弧箭头", solid_block_arrow: "粗箭头", block_arrow: "块箭头", bi_arrow: "双向箭头", dashed_arrow: "虚线箭头" };
 
 function _glyphKey(it) {
@@ -60,6 +64,7 @@ export function friendlyLayerName(it, fig) {
     return a || b ? `${style}：${a || "…"} → ${b || "…"}` : style;
   }
   const txt = _firstLine(it.innerText || it.text);
+  if (it.isPanelContainer) return _firstLine(it.label) || `子图面板 ${it.panelKey || ""}`.trim();
   if (it.addType === "shape") {
     const nm = _shapeNameCache.get(it.shapeType) || String(it.label || "").replace(/^形状·/, "") || "形状";
     return txt ? `${nm}「${txt.slice(0, 10)}」` : nm;
@@ -100,10 +105,12 @@ export function renderLayersTab(body, fig, renderSidebarCb) {
       <span class="layer-tools">
         <button type="button" class="layer-mini" data-lzup="${it.id}" aria-label="上移一层">↑</button>
         <button type="button" class="layer-mini" data-lzdn="${it.id}" aria-label="下移一层">↓</button>
-        <button type="button" class="layer-mini danger ${armed ? "armed" : ""}" data-ldel="${it.id}" aria-label="${armed ? "再点一次确认删除" : "删除图层"}">${armed ? "确认删除" : "×"}</button>
+        <button type="button" class="layer-mini danger ${armed ? "armed" : ""}" data-ldel="${it.id}" aria-label="${armed ? "再点一次确认删除" : "删除图层"}">${armed ? "删?" : "×"}</button>
       </span>
-      <button type="button" class="layer-mini layer-pin ${lkd ? "locked" : ""}" data-llk="${it.id}" aria-label="${lkd ? "解锁" : "锁定"}">${lkd ? LOCK_ON_SVG : LOCK_OFF_SVG}</button>
-      <button type="button" class="layer-mini layer-pin ${hid ? "off" : ""}" data-lhd="${it.id}" aria-label="${hid ? "显示" : "隐藏"}">${hid ? EYE_OFF_SVG : EYE_ON_SVG}</button>
+      <span class="layer-pins">
+        <button type="button" class="layer-mini layer-pin ${lkd ? "locked" : ""}" data-llk="${it.id}" aria-label="${lkd ? "解锁" : "锁定"}">${lkd ? LOCK_ON_SVG : LOCK_OFF_SVG}</button>
+        <button type="button" class="layer-mini layer-pin ${hid ? "off" : ""}" data-lhd="${it.id}" aria-label="${hid ? "显示" : "隐藏"}">${hid ? EYE_OFF_SVG : EYE_ON_SVG}</button>
+      </span>
     </div>`;
   };
 

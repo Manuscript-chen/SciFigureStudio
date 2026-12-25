@@ -44,17 +44,13 @@ from math_renderer import render_latex_svg, run_fast_local_fix
 from mobile_pairing import LanBridgeServer, MobilePairingManager, detect_lan_ip, render_qr_terminal
 from publisher import export_fast_png_bytes, export_native_pptx, export_publication_pdf, export_publication_png, save_quick_export
 from scene_engine import SceneStore
-from server_helpers import EventHub, launch_desktop_window, open_local_folder, pick_project_directory, replace_stale_server
-from storage_guard import (
-    APP_VERSION,
-    SAFE_ASSET_NAME_RE,
-    SAFE_CSS_NAME_RE,
-    SAFE_JS_NAME_RE,
-    is_loopback_address,
-    is_valid_host_header,
-    is_valid_origin_header,
-    validate_safe_path,
+from server_helpers import EventHub, launch_desktop_window, open_local_folder, pick_project_directory, replace_stale_server, stream_sse_events
+from server_routes_extra import (
+    handle_asset_preview_file, handle_bioicons_fetch, handle_bioicons_index, handle_bioicons_preview,
+    handle_figure_delete, handle_figure_import, handle_figure_rename, handle_project_assets_list,
+    handle_save_asset_to_project, handle_studio_asset_file,
 )
+from storage_guard import APP_VERSION, SAFE_ASSET_NAME_RE, SAFE_CSS_NAME_RE, SAFE_JS_NAME_RE, is_loopback_address, is_valid_host_header, is_valid_origin_header, validate_safe_path
 from templates_store import TemplatesStore
 from workspace_defaults import find_local_agy_bin, resolve_default_project
 
@@ -178,9 +174,9 @@ class AppRuntime:
         self.lan_mode = False
         return {"ok": True, "lanMode": False, "dynamicLan": False, **self.pairing.info("")}
 
-    def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", is_followup: bool = False, style_profile: str = "auto", blind_create: bool = False) -> Dict[str, Any]:
+    def preview_ai_context(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", is_followup: bool = False, style_profile: str = "auto", blind_create: bool = False, stage: str = "auto") -> Dict[str, Any]:
         eff_ref = ref_image_path or self.refs.get_ref(fig_id)
-        return {"ok": True, **self.store.build_ai_prompt(fig_id, instruction, selected_ids, f"http://127.0.0.1:{self.port}", ref_image_path=eff_ref, is_followup=is_followup, style_profile=style_profile, blind_create=blind_create)}
+        return {"ok": True, **self.store.build_ai_prompt(fig_id, instruction, selected_ids, f"http://127.0.0.1:{self.port}", ref_image_path=eff_ref, is_followup=is_followup, style_profile=style_profile, blind_create=blind_create, stage=stage)}
 
     def cancel_in_app_ai(self, fig_id: str = "", run_id: str = "") -> Dict[str, Any]:
         self.jobs.mark_cancelled(fig_id=fig_id, run_id=run_id)
@@ -189,7 +185,7 @@ class AppRuntime:
             self.hub.broadcast("ai_status", {"running": False, "figId": fig_id, "runId": run_id, "stage": "已停止本次 AI 操作"})
         return {"ok": True, "cancelled": stopped}
 
-    def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False, model: str = "", effort: str = "", client_bboxes: Optional[Dict[str, Any]] = None, client_overlaps: Optional[List[Any]] = None, style_profile: str = "auto", blind_create: bool = False) -> Dict[str, Any]:
+    def run_in_app_ai(self, fig_id: str, instruction: str, selected_ids: List[str], ref_image_path: str = "", reset_session: bool = False, model: str = "", effort: str = "", client_bboxes: Optional[Dict[str, Any]] = None, client_overlaps: Optional[List[Any]] = None, style_profile: str = "auto", blind_create: bool = False, stage: str = "auto") -> Dict[str, Any]:
         t_fast = time.monotonic()
         pre_snap = self.store.capture_checkpoint_snapshot(fig_id)
         fast = None if blind_create else try_instant_local_command(self.store, fig_id, instruction, selected_ids, ref_image_path=(ref_image_path or self.refs.get_ref(fig_id)), client_bboxes=client_bboxes, client_overlaps=client_overlaps)
@@ -220,13 +216,24 @@ class AppRuntime:
             run_id = self.jobs.start(fig_id, instruction, eff_ref)
             self._ai_procs[fig_id] = run_id
             self.ai_running = True
-            if reset_session:
+            if reset_session or str(stage or "").strip().lower() == "review":
                 self.agy_cfg.clear_session(self.store.project_dir, fig_id)
                 self.agy_pool.cancel(fig_id)
 
         self.store.create_turn_checkpoint(fig_id, run_id, f"AI: {instruction[:24]}", pre_state=pre_snap)
         warm_worker, used_model, used_effort, is_followup = self.agy_pool.acquire(self.store.project_dir, fig_id, model_override=model, effort_override=effort)
-        ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref, is_followup=(is_followup and not eff_ref and not blind_create), style_profile=style_profile, blind_create=blind_create)
+        is_indep_review = str(stage or "").strip().lower() == "review"
+        ctx = self.preview_ai_context(fig_id, instruction, selected_ids, ref_image_path=eff_ref, is_followup=(is_followup and not eff_ref and not blind_create and not is_indep_review), style_profile=style_profile, blind_create=blind_create, stage=stage)
+        pf = ctx.get("preflight") or {}
+        if not pf.get("ok", True):
+            with self.ai_lock:
+                self._ai_procs.pop(fig_id, None)
+                self.ai_running = bool(self._ai_procs)
+            self.jobs.finish(run_id, ok=False, cancelled=False, reply="提示词长度超过上限，已拦截。", exit_code=2)
+            return {"ok": False, "code": "ERR_PROMPT_OVER_LIMIT", "error": "; ".join(v.get("message", "") for v in (pf.get("violations") or [])) or "Prompt exceeds preflight length/token limit.", "preflight": pf}
+        sc_meta = self.store.get_scene(fig_id).setdefault("meta", {})
+        sc_meta["styleProfileInjected"] = ctx.get("styleProfileInjected", "auto")
+        sc_meta["promptAudit"] = {"stage": ctx.get("stage", "auto"), "independentContext": bool(ctx.get("independentContext")), "totalChars": pf.get("totalChars"), "estTokens": pf.get("estTokens"), "styleProfileInjected": ctx.get("styleProfileInjected", "auto")}
         model_lbl = format_model_label(self.agy_cfg, used_model, used_effort)
 
         def worker() -> None:
@@ -426,33 +433,18 @@ def make_handler(rt: AppRuntime):
                     self.end_headers()
                     return
                 return self._serve_file(WEB_DIR / "index.html", "text/html; charset=utf-8", {"Content-Security-Policy": HTML_CSP})
-            if path == "/styles.css":
-                return self._serve_file(WEB_DIR / "styles.css", "text/css; charset=utf-8")
+            if path in ("/styles.css", "/manifest.webmanifest", "/sw.js", "/icon.svg", "/icon-192.png", "/icon-512.png"):
+                _sm = {"/styles.css": ("styles.css", "text/css; charset=utf-8", None), "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8", None), "/sw.js": ("sw.js", "application/javascript; charset=utf-8", {"Service-Worker-Allowed": "/"}), "/icon.svg": ("icon.svg", "image/svg+xml", None), "/icon-192.png": ("icon-192.png", "image/png", None), "/icon-512.png": ("icon-512.png", "image/png", None)}[path]
+                return self._serve_file(WEB_DIR / _sm[0], _sm[1], _sm[2])
             if path.startswith("/css/"):
                 name = path[5:]
-                if not SAFE_CSS_NAME_RE.match(name):
-                    return self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Invalid stylesheet path."}, 400)
-                return self._serve_file(WEB_DIR / "css" / name, "text/css; charset=utf-8")
-            if path == "/manifest.webmanifest":
-                return self._serve_file(WEB_DIR / "manifest.webmanifest", "application/manifest+json; charset=utf-8")
-            if path == "/sw.js":
-                return self._serve_file(WEB_DIR / "sw.js", "application/javascript; charset=utf-8", {"Service-Worker-Allowed": "/"})
-            if path == "/icon.svg":
-                return self._serve_file(WEB_DIR / "icon.svg", "image/svg+xml")
-            if path == "/icon-192.png":
-                return self._serve_file(WEB_DIR / "icon-192.png", "image/png")
-            if path == "/icon-512.png":
-                return self._serve_file(WEB_DIR / "icon-512.png", "image/png")
+                return self._serve_file(WEB_DIR / "css" / name, "text/css; charset=utf-8") if SAFE_CSS_NAME_RE.match(name) else self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Invalid stylesheet path."}, 400)
             if path.startswith("/js/"):
                 name = path[4:]
-                if not SAFE_JS_NAME_RE.match(name):
-                    return self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Invalid module path."}, 400)
-                return self._serve_file(WEB_DIR / "js" / name, "application/javascript; charset=utf-8")
+                return self._serve_file(WEB_DIR / "js" / name, "application/javascript; charset=utf-8") if SAFE_JS_NAME_RE.match(name) else self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Invalid module path."}, 400)
             if path.startswith("/assets/"):
                 name = path[8:]
-                if not SAFE_ASSET_NAME_RE.match(name):
-                    return self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Invalid asset path."}, 400)
-                return self._serve_file(WEB_DIR / "assets" / name, "application/json; charset=utf-8")
+                return self._serve_file(WEB_DIR / "assets" / name, "application/json; charset=utf-8") if SAFE_ASSET_NAME_RE.match(name) else self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Invalid asset path."}, 400)
             if path == "/api/health":
                 return self._send_json(rt.health_data())
             if path == "/api/bootstrap":
@@ -473,6 +465,23 @@ def make_handler(rt: AppRuntime):
                 tid = (qs.get("id") or [""])[0]
                 res_ti = rt.templates.get_item(tid)
                 return self._send_json(res_ti, 200 if res_ti.get("ok") else 404)
+            if path == "/api/bioicons/index":
+                st_bi, res_bi = handle_bioicons_index(rt, qs)
+                return self._send_json(res_bi, st_bi)
+            if path == "/api/bioicons/preview":
+                st_bp, raw_bp, ctype_bp = handle_bioicons_preview(rt, qs)
+                if not raw_bp:
+                    return self._send_json({"ok": False, "code": "ERR_NOT_FOUND", "error": ctype_bp}, st_bp)
+                self.send_response(200); self.send_header("Content-Type", ctype_bp); self.send_header("Content-Length", str(len(raw_bp))); self.send_header("Cache-Control", "public, max-age=86400"); self.end_headers(); self.wfile.write(raw_bp); return
+            if path == "/api/assets/project":
+                st_pa, res_pa = handle_project_assets_list(rt)
+                return self._send_json(res_pa, st_pa)
+            if path == "/api/assets/preview":
+                ap_p, ap_ct = handle_asset_preview_file(rt, qs)
+                return self._serve_file(ap_p, ap_ct) if ap_p else self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Asset preview unavailable."}, 404)
+            if path == "/api/studio-asset":
+                sa_p, sa_ct = handle_studio_asset_file(rt, qs)
+                return self._serve_file(sa_p, sa_ct) if sa_p else self._send_json({"ok": False, "code": "ERR_NOT_FOUND", "error": "Studio asset not found."}, 404)
             if path == "/api/inspect":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 if (qs.get("versionOnly") or [""])[0] == "1":
@@ -493,36 +502,18 @@ def make_handler(rt: AppRuntime):
             if path == "/api/ai/ref-image":
                 img_p, ctype = resolve_ref_image_file(rt.store.project_dir, (qs.get("path") or [""])[0])
                 return self._serve_file(img_p, ctype) if img_p else self._send_json({"ok": False, "code": "ERR_PATH_BLOCKED", "error": "Reference image blocked or missing."}, 404)
+            if path == "/api/state/summary":
+                from benchmark_state import build_unified_state_summary
+                rdir = (qs.get("resultsDir") or [""])[0]
+                return self._send_json(build_unified_state_summary(pathlib.Path(rdir) if rdir else None))
             if path == "/api/ai/preview":
                 fid = (qs.get("fig") or [rt.active_fig_id])[0]
                 inst = (qs.get("instruction") or [""])[0]
                 sel = [x for x in (qs.get("selected") or [""])[0].split(",") if x]
-                return self._send_json(rt.preview_ai_context(fid, inst, sel))
+                stg = (qs.get("stage") or ["auto"])[0]
+                return self._send_json(rt.preview_ai_context(fid, inst, sel, stage=stg))
             if path == "/api/events":
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "keep-alive")
-                for hk, hv in self._paired_cors().items():
-                    self.send_header(hk, hv)
-                self.end_headers()
-                q = rt.hub.subscribe()
-                try:
-                    self.wfile.write(b"event: hello\ndata: {}\n\n")
-                    self.wfile.flush()
-                    while True:
-                        try:
-                            chunk = q.get(timeout=20)
-                            self.wfile.write(chunk)
-                            self.wfile.flush()
-                        except queue.Empty:
-                            self.wfile.write(b": ping\n\n")
-                            self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError) as exc:
-                    LOGGER.debug("SSE client disconnected cleanly: %s", exc)
-                finally:
-                    rt.hub.unsubscribe(q)
-                return
+                return stream_sse_events(self, rt.hub, self._paired_cors())
             self._send_json({"ok": False, "code": "ERR_NOT_FOUND", "error": f"Unknown route: {path}"}, 404)
 
         def do_POST(self) -> None:
@@ -540,7 +531,12 @@ def make_handler(rt: AppRuntime):
                 rt.active_fig_id = fid
                 base_v = body.get("baseVersion")
                 exp_v = int(base_v) if isinstance(base_v, (int, float)) and not body.get("forceOverwrite") else None
-                saved = rt.store.save_scene(fid, body.get("scene") or {}, bump_version=bool(body.get("bump", True)), expected_version=exp_v)
+                sc_in = body.get("scene") or {}
+                if isinstance(sc_in, dict) and body.get("bump", True):
+                    from acceptance_gate import normalize_provenance
+                    p0 = (rt.store.get_scene(fid).get("meta") or {}).get("provenance")
+                    sc_in.setdefault("meta", {})["provenance"] = normalize_provenance(p0, actor="human", entry_point="ui", manual_modified=True)
+                saved = rt.store.save_scene(fid, sc_in, bump_version=bool(body.get("bump", True)), expected_version=exp_v)
                 if saved.get("_conflict"):
                     return self._send_json({"ok": False, "code": "ERR_VERSION_CONFLICT", "version": saved["version"], "scene": saved["scene"]}, 409)
                 if body.get("broadcast", True):
@@ -550,7 +546,11 @@ def make_handler(rt: AppRuntime):
             if path == "/api/ops":
                 fid = body.get("figId") or rt.active_fig_id
                 rt.active_fig_id = fid
-                res = rt.store.apply_ops(fid, body.get("ops") or [], actor=body.get("actor", "ai"), note=body.get("note", "AI 协助修改"), force=bool(body.get("force", False)))
+                res = rt.store.apply_ops(
+                    fid, body.get("ops") or [], actor=body.get("actor", "ai"), note=body.get("note", "AI 协助修改"),
+                    force=bool(body.get("force", False)), entry_point=str(body.get("entryPoint") or ""),
+                    external_script_ops=bool(body.get("externalScriptOps", False)), source_script=str(body.get("sourceScript") or ""),
+                )
                 rt.hub.broadcast("scene_update", {"figId": fid, "actor": body.get("actor", "ai"), "senderId": str(body.get("senderId") or ""), "note": res.get("note", ""), "scene": rt.store.get_scene(fid)})
                 return self._send_json(res)
 
@@ -558,7 +558,7 @@ def make_handler(rt: AppRuntime):
                 fid = body.get("figId") or rt.active_fig_id
                 inst = str(body.get("instruction") or "").strip()
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
-                return self._send_json(rt.preview_ai_context(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), style_profile=str(body.get("styleProfile") or body.get("profile") or "auto"), blind_create=bool(body.get("blindCreate", False))))
+                return self._send_json(rt.preview_ai_context(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), style_profile=str(body.get("styleProfile") or body.get("profile") or "auto"), blind_create=bool(body.get("blindCreate", False)), stage=str(body.get("stage") or "auto")))
 
             if path == "/api/ai/prototypes":
                 st_p, res_p = handle_prototypes_request(rt, body)
@@ -599,7 +599,7 @@ def make_handler(rt: AppRuntime):
                 if not inst:
                     return self._send_json({"ok": False, "code": "ERR_EMPTY_INSTRUCTION", "error": "Empty AI instruction."}, 400)
                 sel = body.get("selectedIds") if isinstance(body.get("selectedIds"), list) else []
-                return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False)), model=str(body.get("model") or ""), effort=str(body.get("effort") or ""), client_bboxes=body.get("clientBboxes"), client_overlaps=body.get("clientOverlaps"), style_profile=str(body.get("styleProfile") or body.get("profile") or "auto"), blind_create=bool(body.get("blindCreate", False))))
+                return self._send_json(rt.run_in_app_ai(fid, inst, sel, ref_image_path=str(body.get("refImagePath") or ""), reset_session=bool(body.get("resetSession", False)), model=str(body.get("model") or ""), effort=str(body.get("effort") or ""), client_bboxes=body.get("clientBboxes"), client_overlaps=body.get("clientOverlaps"), style_profile=str(body.get("styleProfile") or body.get("profile") or "auto"), blind_create=bool(body.get("blindCreate", False)), stage=str(body.get("stage") or "auto")))
 
             if path == "/api/ai/cancel":
                 return self._send_json(rt.cancel_in_app_ai(fig_id=str(body.get("figId") or ""), run_id=str(body.get("runId") or "")))
@@ -649,6 +649,18 @@ def make_handler(rt: AppRuntime):
                 rt.active_fig_id = fig["id"]
                 return self._send_json({"ok": True, "figure": fig, "scene": rt.store.get_scene(fig["id"])})
 
+            if path == "/api/figures/delete":
+                st_fd, res_fd = handle_figure_delete(rt, body)
+                return self._send_json(res_fd, st_fd)
+
+            if path == "/api/figures/rename":
+                st_fr, res_fr = handle_figure_rename(rt, body)
+                return self._send_json(res_fr, st_fr)
+
+            if path == "/api/figures/import":
+                st_fi, res_fi = handle_figure_import(rt, body)
+                return self._send_json(res_fi, st_fi)
+
             if path == "/api/figures/save-back":
                 fid = body.get("figId") or rt.active_fig_id
                 res = rt.store.save_back_original_svg(fid, str(body.get("svg", "")))
@@ -656,11 +668,23 @@ def make_handler(rt: AppRuntime):
 
             if path == "/api/templates":
                 res = rt.templates.save_template(body)
+                if res.get("ok"):
+                    rt.hub.broadcast("templates_updated", {"id": (res.get("template") or {}).get("id", ""), "updatedAt": (res.get("template") or {}).get("updatedAt", 0)})
                 return self._send_json(res, 200 if res.get("ok") else 400)
 
             if path == "/api/templates/delete":
                 res = rt.templates.delete_template(str(body.get("id") or ""))
+                if res.get("ok"):
+                    rt.hub.broadcast("templates_updated", {"deletedId": str(body.get("id") or "")})
                 return self._send_json(res, 200 if res.get("ok") else 400)
+
+            if path == "/api/bioicons/fetch":
+                st_bf, res_bf = handle_bioicons_fetch(rt, body)
+                return self._send_json(res_bf, st_bf)
+
+            if path == "/api/assets/save-to-project":
+                st_sp, res_sp = handle_save_asset_to_project(rt, body)
+                return self._send_json(res_sp, st_sp)
 
             if path == "/api/icons/favorite":
                 res = rt.templates.toggle_favorite(str(body.get("iconId") or ""))

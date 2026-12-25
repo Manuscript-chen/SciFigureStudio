@@ -117,6 +117,21 @@ export const FULL_SHAPE_SECTIONS = [
     ],
   },
   {
+    id: "optics", name: "光学与精密几何", kind: "shape",
+    items: [
+      { id: "opt_reflection", name: "光路反射", icon: `<svg viewBox="0 0 32 22"><line x1="6" y1="18" x2="26" y2="15" stroke="#1e3a5f" stroke-width="2"/><line x1="16" y1="16" x2="15" y2="4" stroke="#64748b" stroke-width="1" stroke-dasharray="2 1.5"/><line x1="5" y1="5" x2="16" y2="16" stroke="#d97706" stroke-width="1.4"/><line x1="16" y1="16" x2="27" y2="4" stroke="#b91c1c" stroke-width="1.4"/></svg>` },
+      { id: "opt_mirror", name: "光学镜面", icon: `<svg viewBox="0 0 32 22"><line x1="5" y1="14" x2="27" y2="9" stroke="#1e3a5f" stroke-width="2.2"/><line x1="16" y1="12" x2="16" y2="20" stroke="#475569" stroke-width="2"/><rect x="11" y="19" width="10" height="2" fill="#64748b"/></svg>` },
+      { id: "opt_optical_axis", name: "光轴与焦点", icon: `<svg viewBox="0 0 32 22"><line x1="3" y1="11" x2="29" y2="11" stroke="#334155" stroke-width="1.2" stroke-dasharray="5 2 1.5 2"/><circle cx="10" cy="11" r="2.2" fill="#dc2626"/><circle cx="22" cy="11" r="2.2" fill="#dc2626"/></svg>` },
+      { id: "opt_ray_beam", name: "平行光束", icon: `<svg viewBox="0 0 32 22"><rect x="4" y="6" width="21" height="10" fill="#3b82f6" fill-opacity="0.18"/><line x1="4" y1="7" x2="26" y2="7" stroke="#1e3a5f" stroke-width="1.2"/><line x1="4" y1="11" x2="27" y2="11" stroke="#1e3a5f" stroke-width="1.5"/><line x1="4" y1="15" x2="26" y2="15" stroke="#1e3a5f" stroke-width="1.2"/></svg>` },
+      { id: "opt_lens", name: "光学透镜", icon: `<svg viewBox="0 0 32 22"><line x1="3" y1="11" x2="29" y2="11" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="3 2"/><path d="M16,3 Q22,11 16,19 Q10,11 16,3 Z" fill="#3b82f6" fill-opacity="0.22" stroke="#1e3a5f" stroke-width="1.3"/></svg>` },
+      { id: "geo_angle_arc", name: "角度标注", icon: `<svg viewBox="0 0 32 22"><line x1="6" y1="17" x2="27" y2="17" stroke="#334155" stroke-width="1.4"/><line x1="6" y1="17" x2="22" y2="5" stroke="#334155" stroke-width="1.4"/><path d="M16,17 A10,10 0 0,0 14,11" fill="none" stroke="#1e3a5f" stroke-width="1.2"/></svg>` },
+      { id: "geo_normal_line", name: "法线垂直标", icon: `<svg viewBox="0 0 32 22"><line x1="4" y1="17" x2="28" y2="17" stroke="#334155" stroke-width="1.6"/><line x1="16" y1="17" x2="16" y2="4" stroke="#334155" stroke-width="1.3" stroke-dasharray="3 2"/><polyline points="16,12 21,12 21,17" fill="none" stroke="#334155" stroke-width="1.1"/></svg>` },
+      { id: "geo_dimension", name: "工程尺寸线", icon: `<svg viewBox="0 0 32 22"><line x1="5" y1="5" x2="5" y2="17" stroke="#334155" stroke-width="1.2"/><line x1="27" y1="5" x2="27" y2="17" stroke="#334155" stroke-width="1.2"/><line x1="6" y1="11" x2="26" y2="11" stroke="#1e3a5f" stroke-width="1.4"/></svg>` },
+      { id: "geo_constraint", name: "约束边界", icon: `<svg viewBox="0 0 32 22"><path d="M4,16 Q15,6 28,12" fill="none" stroke="#b91c1c" stroke-width="1.6" stroke-dasharray="4 2"/><line x1="10" y1="12" x2="7" y2="17" stroke="#b91c1c" stroke-width="0.9"/><line x1="18" y1="10" x2="15" y2="15" stroke="#b91c1c" stroke-width="0.9"/></svg>` },
+      { id: "geo_editable_path", name: "可编辑曲线", icon: `<svg viewBox="0 0 32 22"><path d="M4,17 C10,3 20,19 28,5" fill="none" stroke="#1e3a5f" stroke-width="1.6"/><circle cx="4" cy="17" r="2" fill="#f59e0b"/><circle cx="16" cy="11" r="2" fill="#f59e0b"/><circle cx="28" cy="5" r="2" fill="#f59e0b"/></svg>` },
+    ],
+  },
+  {
     id: "atmosphere", name: "学术空气感与立体层", kind: "shape",
     items: [
       { id: "gossamer_diamond", name: "羽化透视菱形", icon: `<svg viewBox="0 0 32 22"><polygon points="16,3 30,11 16,19 2,11" fill="#4a6f94" fill-opacity="0.22" stroke="#4a6f94" stroke-opacity="0.45" stroke-width="0.9"/></svg>` },

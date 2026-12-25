@@ -1,0 +1,16 @@
+{
+  "version": "1.0",
+  "note": "Initial configurable prompt preflight limits set by AI ① software foundation; final values may be tuned by AI ②.",
+  "enforce": true,
+  "mainRulesMaxChars": 8000,
+  "styleProfileMaxChars": 3000,
+  "totalPromptMaxChars": 16000,
+  "totalPromptMaxTokens": 9000,
+  "prototypesTopKMax": 3,
+  "stageLimits": {
+    "plan": { "maxChars": 5000, "maxTokens": 3200 },
+    "retrieve": { "maxChars": 4500, "maxTokens": 2800 },
+    "draw": { "maxChars": 12000, "maxTokens": 7000 },
+    "review": { "maxChars": 5500, "maxTokens": 3500 }
+  }
+}

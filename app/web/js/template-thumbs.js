@@ -50,16 +50,41 @@ export function buildTemplateSvgString(tpl, key = "t") {
   return xml;
 }
 
+function _itemsSig(tpl) {
+  const arr = Array.isArray(tpl.items) ? tpl.items : [];
+  if (!arr.length) return String(tpl.itemCount || 0);
+  const first = arr[0]?.id || "";
+  const last = arr[arr.length - 1]?.id || "";
+  return `${arr.length}_${first}_${last}_${tpl.updatedAt || tpl.createdAt || 0}`;
+}
+
+export function invalidateTemplateThumb(tplId) {
+  const pref = `${tplId}_`;
+  for (const [k, url] of Array.from(_cache.entries())) {
+    if (k.startsWith(pref)) {
+      _cache.delete(k);
+      if (url) setTimeout(() => URL.revokeObjectURL(url), 1200);
+    }
+  }
+}
+
+export function invalidateAllTemplateThumbs() {
+  for (const url of _cache.values()) {
+    if (url) setTimeout(() => URL.revokeObjectURL(url), 1200);
+  }
+  _cache.clear();
+}
+
 export function templateThumbUrl(tpl) {
-  const count = Array.isArray(tpl.items) ? tpl.items.length : (tpl.itemCount || 0);
-  const key = `${tpl.id || "custom"}_${count}_${tpl.width || 0}x${tpl.height || 0}_${tpl.thumbSvg ? "s" : "r"}`;
+  const key = `${tpl.id || "custom"}_${_itemsSig(tpl)}_${tpl.width || 0}x${tpl.height || 0}`;
   if (_cache.has(key)) {
     const hit = _cache.get(key);
     _cache.delete(key);
     _cache.set(key, hit);
     return hit;
   }
-  const hasBaked = typeof tpl.thumbSvg === "string" && tpl.thumbSvg.includes("<svg");
+  const hasItems = Array.isArray(tpl.items) && tpl.items.length > 0;
+  const hasBaked = !hasItems && typeof tpl.thumbSvg === "string" && tpl.thumbSvg.includes("<svg");
   const xml = hasBaked ? tpl.thumbSvg : buildTemplateSvgString(tpl, `th${_cache.size}`);
   const url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
   if (_cache.size >= MAX_THUMB_CACHE) {

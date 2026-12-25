@@ -133,3 +133,30 @@ def open_local_folder(raw_path: str) -> Tuple[int, Dict[str, Any]]:
     target = resolved.parent if resolved.is_file() else resolved
     os.startfile(str(target))
     return 200, {"ok": True}
+
+
+def stream_sse_events(handler: Any, hub: EventHub, extra_headers: Dict[str, str]) -> None:
+    """Stream Server-Sent Events to a connected browser tab until clean disconnect."""
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+    handler.send_header("Cache-Control", "no-cache")
+    handler.send_header("Connection", "keep-alive")
+    for hk, hv in extra_headers.items():
+        handler.send_header(hk, hv)
+    handler.end_headers()
+    q = hub.subscribe()
+    try:
+        handler.wfile.write(b"event: hello\ndata: {}\n\n")
+        handler.wfile.flush()
+        while True:
+            try:
+                chunk = q.get(timeout=20)
+                handler.wfile.write(chunk)
+                handler.wfile.flush()
+            except queue.Empty:
+                handler.wfile.write(b": ping\n\n")
+                handler.wfile.flush()
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError) as exc:
+        LOGGER.debug("SSE client disconnected cleanly: %s", exc)
+    finally:
+        hub.unsubscribe(q)

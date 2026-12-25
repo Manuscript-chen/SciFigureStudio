@@ -1,7 +1,7 @@
 /* Publication-Grade WYSIWYG Scientific Templates + Persistent User Custom Templates Studio */
 
 import { APP, apiGet, apiPost, commitChange, escAttr, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
-import { buildTemplateSvgString, hydrateTemplateThumbs } from "/js/template-thumbs.js";
+import { buildTemplateSvgString, hydrateTemplateThumbs, invalidateTemplateThumb } from "/js/template-thumbs.js";
 
 const TPL_CATS = [
   { id: "all", name: "全部视觉模板" },
@@ -297,6 +297,7 @@ export function initTemplateStudio() {
     } catch (err) { void err; }
     const res = await apiPost("/api/templates", { name, category: "custom", width: fig.width || 900, height: fig.height || 540, items, thumbSvg: bakedThumb });
     if (res.ok) {
+      if (res.template?.id) invalidateTemplateThumb(res.template.id);
       _customTemplates = res.templates || [];
       document.getElementById("tplSaveBar")?.classList.add("is-hidden");
       _curCat = "custom";
@@ -304,6 +305,16 @@ export function initTemplateStudio() {
       showToast(`已保存自定义模板“${name}”`);
     } else {
       showToast("保存模板失败，请重试");
+    }
+  });
+
+  window.addEventListener("sfs:templates-updated", async (ev) => {
+    const tid = ev?.detail?.id || ev?.detail?.deletedId || "";
+    if (tid) invalidateTemplateThumb(tid);
+    const res = await apiGet("/api/templates?summary=1");
+    if (res.ok && Array.isArray(res.templates)) {
+      _customTemplates = res.templates;
+      if (isTemplateModalOpen()) renderTemplateStudio();
     }
   });
 }

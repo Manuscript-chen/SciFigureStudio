@@ -694,13 +694,17 @@
   }
   .side-disclosure summary {
     font-size: 12px;
-    font-weight: 500;
-    color: var(--ink-2);
+    font-weight: 600;
+    color: var(--ink);
     cursor: pointer;
     list-style: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
+  }
+  .side-disclosure summary > span:first-child {
+    flex: 1;
   }
   .side-disclosure summary::-webkit-details-marker {
     display: none;
@@ -712,6 +716,37 @@
   }
   .side-disclosure[open] summary::after {
     content: "▴";
+  }
+  .side-disc-body {
+    padding-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .rot-ctrl-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .rot-lbl {
+    font-size: 11.5px;
+    color: var(--ink-2);
+    flex-shrink: 0;
+  }
+  .rot-ctrl-row input[type="range"] {
+    flex: 1;
+    min-width: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .rot-num {
+    width: 52px;
+    height: 26px;
+    text-align: center;
+    padding: 2px 4px;
+    font-size: 11.5px;
+    flex-shrink: 0;
   }
   .formula-code-box {
     padding: 8px 10px;
@@ -877,21 +912,27 @@
     line-height: 1.35;
   }
 
-  /* Layers List */
+  /* Layers List (Name NEVER crushed by trailing action tools!) */
   .layer-row {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 5px 7px;
+    padding: 6px 50px 6px 7px;
     border-radius: var(--r-xs);
     font-size: 12px;
     color: var(--ink);
     cursor: pointer;
+    min-height: 30px;
   }
   .layer-row.active {
     background: var(--sel-soft);
     color: var(--sel-blue);
     font-weight: 600;
+  }
+  .layer-row.is-dim .layer-name {
+    opacity: 0.45;
+    text-decoration: line-through;
   }
   .layer-tag {
     font-size: 10px;
@@ -1590,13 +1631,30 @@
   .layer-mini.layer-pin.off {
     color: var(--line-strong);
   }
-  .layer-tools {
-    display: none;
+  .layer-pins {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
     align-items: center;
     gap: 1px;
   }
+  .layer-tools {
+    position: absolute;
+    right: 48px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: none;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 3px;
+    border-radius: var(--r-xs);
+    background: var(--chrome);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--sh-sm);
+  }
   .layer-row:hover .layer-tools,
-  .layer-row.active .layer-tools,
   .layer-tools:has(.armed) {
     display: inline-flex;
   }

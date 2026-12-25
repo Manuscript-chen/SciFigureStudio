@@ -1,0 +1,326 @@
+"""Non-destructive figure management for SciFigureStudio:
+- Soft-archive figure removal (archives scene/custom entry to editable/.studio_trash/, never destroys original SVGs)
+- Persistent figure rename (works for both custom figures and original project SVGs)
+- Local SVG & lossless raster (PNG/JPG/WEBP) import into the project figure gallery OR onto the active canvas
+"""
+from __future__ import annotations
+
+import base64
+import datetime
+import hashlib
+import io
+import logging
+import pathlib
+import re
+import shutil
+import sys
+import uuid
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from PIL import Image
+
+from storage_guard import append_custom_figure, atomic_write_json, load_custom_figures, load_json_checked
+from svg_sanitizer import sanitize_loaded_svg_fragment, sanitize_svg_markup
+
+LOGGER = logging.getLogger("scifigure.figures")
+
+ALLOWED_IMPORT_EXTS = {".svg", ".png", ".jpg", ".jpeg", ".webp"}
+MAX_IMPORT_BYTES = 25 * 1024 * 1024
+
+
+def _safe_stem(name: str, fallback: str = "imported_fig") -> str:
+    stem = pathlib.Path(str(name or fallback)).stem.strip()
+    clean = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", stem).strip(" ._")
+    return (clean or fallback)[:40]
+
+
+def load_hidden_figures(scenes_dir: pathlib.Path) -> Set[str]:
+    data = load_json_checked(scenes_dir / "_hidden_figures.json", [], LOGGER)
+    return {str(x) for x in data} if isinstance(data, list) else set()
+
+
+def save_hidden_figures(scenes_dir: pathlib.Path, hidden: Set[str]) -> None:
+    atomic_write_json(scenes_dir / "_hidden_figures.json", sorted(hidden))
+
+
+def load_name_overrides(scenes_dir: pathlib.Path) -> Dict[str, str]:
+    data = load_json_checked(scenes_dir / "_figure_names.json", {}, LOGGER)
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def save_name_overrides(scenes_dir: pathlib.Path, overrides: Dict[str, str]) -> None:
+    atomic_write_json(scenes_dir / "_figure_names.json", overrides)
+
+
+def apply_figure_registry_filters(scenes_dir: pathlib.Path, figures: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    hidden = load_hidden_figures(scenes_dir)
+    names = load_name_overrides(scenes_dir)
+    out: List[Dict[str, Any]] = []
+    for f in figures:
+        if not isinstance(f, dict) or not f.get("id"):
+            continue
+        fid = str(f["id"])
+        if fid in hidden:
+            continue
+        if fid in names and names[fid].strip():
+            f["name"] = names[fid].strip()[:48]
+        out.append(f)
+    return out
+
+
+def delete_figure_impl(store: Any, fig_id: str) -> Dict[str, Any]:
+    fid = str(fig_id or "").strip()
+    if not fid:
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Missing figId."}
+    with store._lock:
+        figs = store.payload.get("figures") or []
+        target = next((f for f in figs if f.get("id") == fid), None)
+        if not target:
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Figure not found: {fid}"}
+
+        # Non-destructive archive backup under editable/.studio_trash/
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        safe_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", fid)
+        trash_dir = store.project_dir / "editable" / ".studio_trash" / f"{ts}_{safe_id}"
+        trash_dir.mkdir(parents=True, exist_ok=True)
+        scene_file = store._scene_path(fid)
+        if scene_file.is_file():
+            shutil.copy2(scene_file, trash_dir / scene_file.name)
+            try:
+                scene_file.unlink()
+            except OSError as exc:
+                LOGGER.warning("Could not unlink scene file %s after archive: %s", scene_file, exc)
+
+        custom_figs = load_custom_figures(store.scenes_dir)
+        is_custom = any(isinstance(c, dict) and c.get("id") == fid for c in custom_figs)
+        if is_custom:
+            atomic_write_json(trash_dir / "custom_figure_meta.json", target)
+            kept = [c for c in custom_figs if not (isinstance(c, dict) and c.get("id") == fid)]
+            atomic_write_json(store.scenes_dir / "_custom_figures.json", kept)
+        else:
+            # Original project SVG stays untouched on disk; simply hide from active studio list
+            hidden = load_hidden_figures(store.scenes_dir)
+            hidden.add(fid)
+            save_hidden_figures(store.scenes_dir, hidden)
+
+        store.payload["figures"] = [f for f in figs if f.get("id") != fid]
+        store.scenes.pop(fid, None)
+
+        if not store.payload["figures"]:
+            fresh = store.create_blank_figure(name="新建科研画布", width=900, height=540)
+            next_fid = fresh["id"]
+        else:
+            next_fid = store.payload["figures"][0]["id"]
+
+        return {
+            "ok": True,
+            "deletedId": fid,
+            "archivedTo": str(trash_dir),
+            "figures": store.payload["figures"],
+            "activeFigId": next_fid,
+            "scene": store.get_scene(next_fid),
+        }
+
+
+def rename_figure_impl(store: Any, fig_id: str, new_name: str) -> Dict[str, Any]:
+    fid = str(fig_id or "").strip()
+    clean = str(new_name or "").strip()[:48]
+    if not fid or not clean:
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Figure ID and non-empty name required."}
+    with store._lock:
+        target = store.get_figure_meta(fid)
+        if not target:
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Figure not found: {fid}"}
+        target["name"] = clean
+
+        custom_figs = load_custom_figures(store.scenes_dir)
+        updated_custom = False
+        for c in custom_figs:
+            if isinstance(c, dict) and c.get("id") == fid:
+                c["name"] = clean
+                updated_custom = True
+        if updated_custom:
+            atomic_write_json(store.scenes_dir / "_custom_figures.json", custom_figs)
+        else:
+            names = load_name_overrides(store.scenes_dir)
+            names[fid] = clean
+            save_name_overrides(store.scenes_dir, names)
+        return {"ok": True, "figId": fid, "name": clean}
+
+
+def _extract_svg_viewbox_dims(svg_text: str) -> Tuple[str, float, float]:
+    m_vb = re.search(r'viewBox\s*=\s*["\']([^"\']+)["\']', svg_text, flags=re.I)
+    if m_vb:
+        parts = [float(x) for x in re.split(r"[\s,]+", m_vb.group(1).strip()) if x]
+        if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
+            return m_vb.group(1).strip(), parts[2], parts[3]
+    mw = re.search(r'\bwidth\s*=\s*["\']([\d.]+)', svg_text, flags=re.I)
+    mh = re.search(r'\bheight\s*=\s*["\']([\d.]+)', svg_text, flags=re.I)
+    w = float(mw.group(1)) if mw else 900.0
+    h = float(mh.group(1)) if mh else 540.0
+    return f"0 0 {w:g} {h:g}", max(w, 16.0), max(h, 16.0)
+
+
+def _strip_outer_svg(svg_text: str) -> str:
+    txt = re.sub(r"<\?xml[^>]*\?>", "", svg_text, flags=re.I)
+    txt = re.sub(r"<!DOCTYPE[^>]*>", "", txt, flags=re.I).strip()
+    m_open = re.search(r"<svg\b[^>]*>", txt, flags=re.I)
+    if m_open:
+        txt = txt[m_open.end():]
+    txt = re.sub(r"</svg>\s*$", "", txt, flags=re.I).strip()
+    return txt
+
+
+def import_figure_impl(
+    store: Any,
+    file_name: str,
+    base64_data: str,
+    mode: str = "figure",
+    target_fig_id: str = "",
+) -> Dict[str, Any]:
+    raw_name = str(file_name or "imported.png").strip()
+    ext = pathlib.Path(raw_name).suffix.lower()
+    if ext not in ALLOWED_IMPORT_EXTS:
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": f"仅支持导入 SVG / PNG / JPG / WEBP 文件（当前：{ext or '无后缀'}）"}
+    b64 = str(base64_data or "")
+    if "," in b64 and b64.lstrip().lower().startswith("data:"):
+        b64 = b64.split(",", 1)[1]
+    try:
+        raw_bytes = base64.b64decode(b64)
+    except (ValueError, TypeError):
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "文件解码失败，请重新选择文件。"}
+    if not raw_bytes or len(raw_bytes) > MAX_IMPORT_BYTES:
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "文件为空或超过 25 MB 限制。"}
+
+    stem = _safe_stem(raw_name, "导入图稿")
+    uid = uuid.uuid4().hex[:6]
+    assets_dir = store.project_dir / "editable" / "project_assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
+    # Mode 1: Insert directly onto an existing canvas (drag-and-drop or "导入到当前画布")
+    if mode == "canvas":
+        fid = str(target_fig_id or "").strip()
+        fig = store.get_figure_meta(fid)
+        if not fig:
+            return {"ok": False, "code": "ERR_NOT_FOUND", "error": f"Target figure not found: {fid}"}
+        cw, ch = float(fig.get("width") or 900), float(fig.get("height") or 540)
+        if ext == ".svg":
+            svg_txt = raw_bytes.decode("utf-8", errors="replace")
+            ok_s, clean_s = sanitize_svg_markup(svg_txt, allow_image=True)
+            if not ok_s:
+                return {"ok": False, "code": "ERR_BAD_REQUEST", "error": clean_s}
+            vb, sw, sh = _extract_svg_viewbox_dims(clean_s)
+            fit = min((cw * 0.58) / max(sw, 1), (ch * 0.58) / max(sh, 1), 1.0)
+            tw, th = max(48, round(sw * fit)), max(48, round(sh * fit))
+            inner = _strip_outer_svg(clean_s)
+            scoped = re.sub(r'\bid="([^"]+)"', rf'id="imp_{uid}_\1"', inner)
+            scoped = re.sub(r'url\(#([^)]+)\)', rf'url(#imp_{uid}_\1)', scoped)
+            sc = store.get_scene(fid)
+            nid = f"add_imp_svg_{uid}"
+            sc.setdefault("addedItems", []).append({
+                "id": nid, "isAdded": True, "addType": "raw_svg", "kind": "asset",
+                "label": stem[:24], "rawViewBox": vb, "svgMarkup": scoped,
+                "origX": round((cw - tw) / 2, 1), "origY": round((ch - th) / 2, 1),
+                "origW": tw, "origH": th,
+                "x": round((cw - tw) / 2, 1), "y": round((ch - th) / 2, 1),
+                "w": tw, "h": th, "scale": 1, "rotate": 0, "zOffset": 14, "locked": False,
+            })
+            saved = store.save_scene(fid, sc, bump_version=True)
+            return {"ok": True, "mode": "canvas", "figId": fid, "itemId": nid, "scene": saved}
+        # Raster lossless insert onto canvas
+        saved_path = assets_dir / f"imp_{uid}_{stem}{ext}"
+        saved_path.write_bytes(raw_bytes)
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as im:
+                nw, nh = im.size
+        except OSError as exc:
+            return {"ok": False, "code": "ERR_BAD_REQUEST", "error": f"图片无法解析：{exc}"}
+        fit = min((cw * 0.65) / max(nw, 1), (ch * 0.65) / max(nh, 1), 1.0)
+        tw, th = max(64, round(nw * fit)), max(64, round(nh * fit))
+        res = store.apply_ops(
+            fid,
+            [{
+                "op": "add_image", "label": stem[:24], "path": str(saved_path),
+                "x": round((cw - tw) / 2, 1), "y": round((ch - th) / 2, 1),
+                "w": tw, "h": th, "clip_shape": "none", "rx": 0, "frame_border": False,
+            }],
+            actor="human", entry_point="ui", note=f"导入本地图片 {stem}",
+        )
+        item_id = (res.get("results") or [{}])[0].get("id", "")
+        return {"ok": bool(res.get("ok")), "mode": "canvas", "figId": fid, "itemId": item_id, "scene": store.get_scene(fid)}
+
+    # Mode 2: Import as a new editable figure slide in the left sidebar
+    if ext == ".svg":
+        svg_txt = raw_bytes.decode("utf-8", errors="replace")
+        ok_s, clean_s = sanitize_svg_markup(svg_txt, allow_image=True)
+        if not ok_s:
+            return {"ok": False, "code": "ERR_BAD_REQUEST", "error": clean_s}
+        editable_dir = store.project_dir / "editable"
+        editable_dir.mkdir(parents=True, exist_ok=True)
+        out_svg = editable_dir / f"{stem}_{uid}.svg"
+        out_svg.write_text(clean_s, encoding="utf-8")
+
+        exporters_dir = pathlib.Path(__file__).resolve().parent / "exporters"
+        if str(exporters_dir) not in sys.path:
+            sys.path.insert(0, str(exporters_dir))
+        import build_figure_studio as bfs
+
+        with store._lock:
+            idx = len(store.payload.get("figures") or []) + 1
+            parsed = bfs.parse_figure_svg(out_svg, idx)
+            if parsed and parsed.get("blocks"):
+                parsed["name"] = stem
+                for key in ("defs", "passiveUnder", "passiveOver"):
+                    if parsed.get(key):
+                        parsed[key] = sanitize_loaded_svg_fragment(str(parsed[key]))
+                for blk in parsed.get("blocks") or []:
+                    if isinstance(blk, dict) and blk.get("svg"):
+                        blk["svg"] = sanitize_loaded_svg_fragment(str(blk["svg"]))
+                parsed["sourceSha256"] = hashlib.sha256(out_svg.read_bytes()).hexdigest()[:16]
+                store.payload.setdefault("figures", []).append(parsed)
+                store.scenes[parsed["id"]] = store._load_scene(parsed["id"])
+                return {"ok": True, "mode": "figure", "figure": parsed, "scene": store.get_scene(parsed["id"])}
+            # Fallback if SVG had no top-level block groups: wrap into a custom figure with editable raw_svg
+            vb, sw, sh = _extract_svg_viewbox_dims(clean_s)
+            cw = max(360, min(1600, int(round(sw))))
+            ch = max(260, min(1600, int(round(sh))))
+            fig = append_custom_figure(store.scenes_dir, name=stem, width=cw, height=ch)
+            store.payload.setdefault("figures", []).append(fig)
+            sc = store._load_scene(fig["id"])
+            inner = _strip_outer_svg(clean_s)
+            sc.setdefault("addedItems", []).append({
+                "id": f"add_imp_svg_{uid}", "isAdded": True, "addType": "raw_svg", "kind": "asset",
+                "label": stem[:24], "rawViewBox": vb, "svgMarkup": inner,
+                "origX": 0, "origY": 0, "origW": cw, "origH": ch,
+                "x": 0, "y": 0, "w": cw, "h": ch, "scale": 1, "rotate": 0, "zOffset": 4, "locked": False,
+            })
+            saved = store.save_scene(fig["id"], sc, bump_version=True)
+            return {"ok": True, "mode": "figure", "figure": fig, "scene": saved}
+
+    # Raster image imported as a new figure slide (100% lossless bytes, native aspect ratio!)
+    saved_path = assets_dir / f"imp_{uid}_{stem}{ext}"
+    saved_path.write_bytes(raw_bytes)
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as im:
+            nw, nh = im.size
+    except OSError as exc:
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": f"图片无法解析：{exc}"}
+    max_w, max_h = 1080.0, 760.0
+    scale = min(max_w / max(nw, 1), max_h / max(nh, 1), 1.0)
+    if nw * scale < 420 and nh * scale < 320:
+        scale = min(640.0 / max(nw, 1), 480.0 / max(nh, 1))
+    cw = max(320, min(2000, int(round(nw * scale))))
+    ch = max(240, min(1800, int(round(nh * scale))))
+    with store._lock:
+        fig = append_custom_figure(store.scenes_dir, name=stem, width=cw, height=ch)
+        store.payload.setdefault("figures", []).append(fig)
+        store.scenes[fig["id"]] = store._load_scene(fig["id"])
+        store.apply_ops(
+            fig["id"],
+            [{
+                "op": "add_image", "label": stem[:24], "path": str(saved_path),
+                "x": 0, "y": 0, "w": cw, "h": ch, "clip_shape": "none", "rx": 0, "frame_border": False,
+            }],
+            actor="human", entry_point="ui", note=f"导入图稿 {stem}",
+        )
+        return {"ok": True, "mode": "figure", "figure": fig, "scene": store.get_scene(fig["id"])}

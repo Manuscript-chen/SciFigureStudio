@@ -183,12 +183,20 @@ export function renderConnectorOverlay(ovHost, it, coarse) {
     const mx = dx >= dy ? (it.x + (it.x2 - it.x) * (it.midRatio ?? 0.5)) : (it.x + it.x2) / 2;
     const my = dx >= dy ? (it.y + it.y2) / 2 : (it.y + (it.y2 - it.y) * (it.midRatio ?? 0.5));
     mid = sq("mid", mx, my, "#f59e0b");
-  } else if (it.connStyle === "curved" || it.connStyle === "spline") {
+  } else if (it.connStyle === "curved" || it.connStyle === "spline" || it.connStyle === "curved_block") {
     const { c1, c2 } = _cubicHandles(it);
-    mid = `<line x1="${it.x}" y1="${it.y}" x2="${c1.x.toFixed(1)}" y2="${c1.y.toFixed(1)}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 2" pointer-events="none"/>`
-      + `<line x1="${it.x2}" y1="${it.y2}" x2="${c2.x.toFixed(1)}" y2="${c2.y.toFixed(1)}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 2" pointer-events="none"/>`
-      + `<circle class="conn-handle" data-end="c1" cx="${c1.x.toFixed(1)}" cy="${c1.y.toFixed(1)}" r="${rHit}" fill="transparent"/><circle class="conn-handle" data-end="c1" cx="${c1.x.toFixed(1)}" cy="${c1.y.toFixed(1)}" r="4.5" fill="#f59e0b" stroke="#fff" stroke-width="1.4"/>`
-      + `<circle class="conn-handle" data-end="c2" cx="${c2.x.toFixed(1)}" cy="${c2.y.toFixed(1)}" r="${rHit}" fill="transparent"/><circle class="conn-handle" data-end="c2" cx="${c2.x.toFixed(1)}" cy="${c2.y.toFixed(1)}" r="4.5" fill="#f59e0b" stroke="#fff" stroke-width="1.4"/>`;
+    if (it.connStyle === "curved_block") {
+      const mx = (it.x + it.x2) / 2, my = (it.y + it.y2) / 2;
+      const len = Math.max(Math.hypot(it.x2 - it.x, it.y2 - it.y), 1);
+      const off = Number(it.curveOffset ?? 38);
+      const qx = mx + (-(it.y2 - it.y) / len) * off * 0.5, qy = my + ((it.x2 - it.x) / len) * off * 0.5;
+      mid = sq("cb_mid", qx, qy, "#f59e0b");
+    } else {
+      mid = `<line x1="${it.x}" y1="${it.y}" x2="${c1.x.toFixed(1)}" y2="${c1.y.toFixed(1)}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 2" pointer-events="none"/>`
+        + `<line x1="${it.x2}" y1="${it.y2}" x2="${c2.x.toFixed(1)}" y2="${c2.y.toFixed(1)}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 2" pointer-events="none"/>`
+        + `<circle class="conn-handle" data-end="c1" cx="${c1.x.toFixed(1)}" cy="${c1.y.toFixed(1)}" r="${rHit}" fill="transparent"/><circle class="conn-handle" data-end="c1" cx="${c1.x.toFixed(1)}" cy="${c1.y.toFixed(1)}" r="4.5" fill="#f59e0b" stroke="#fff" stroke-width="1.4"/>`
+        + `<circle class="conn-handle" data-end="c2" cx="${c2.x.toFixed(1)}" cy="${c2.y.toFixed(1)}" r="${rHit}" fill="transparent"/><circle class="conn-handle" data-end="c2" cx="${c2.x.toFixed(1)}" cy="${c2.y.toFixed(1)}" r="4.5" fill="#f59e0b" stroke="#fff" stroke-width="1.4"/>`;
+    }
   }
   g.innerHTML = `${mid}
     <circle class="conn-handle" data-end="start" cx="${it.x}" cy="${it.y}" r="${rHit}" fill="transparent"/>
@@ -248,6 +256,11 @@ export function startConnectorHandleDrag(e, item, which) {
       if (which === "c1") { item.c1dx = Math.round(raw.x - item.x); item.c1dy = Math.round(raw.y - item.y); }
       else { item.c2dx = Math.round(raw.x - item.x2); item.c2dy = Math.round(raw.y - item.y2); }
       if (item.connStyle === "spline") item.connStyle = "curved";
+    } else if (which === "cb_mid") {
+      const mx = (item.x + item.x2) / 2, my = (item.y + item.y2) / 2;
+      const len = Math.max(Math.hypot(item.x2 - item.x, item.y2 - item.y), 1);
+      const nx = -(item.y2 - item.y) / len, ny = (item.x2 - item.x) / len;
+      item.curveOffset = Math.max(-160, Math.min(160, Math.round(((raw.x - mx) * nx + (raw.y - my) * ny) * 2)));
     } else if (which === "mid") {
       if (item.connStyle === "elbow") {
         const dx = Math.abs(item.x2 - item.x), dy = Math.abs(item.y2 - item.y);

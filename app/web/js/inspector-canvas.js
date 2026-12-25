@@ -1,4 +1,4 @@
-/* Direct Human-Centric Canvas Size, Image Masking, Geometry & Connector Style Inspector Helpers */
+/* Direct Human-Centric Canvas Size, Image Masking, Geometry (with Exact Angle + 0° Reset) & Connector Style Inspector Helpers */
 
 import { renderColorChipHtml, openColorStudio } from "/js/color-studio.js";
 import { cropRealPixelRoiCallout, togglePhotoCutout } from "/js/specimen-tools.js";
@@ -35,7 +35,7 @@ export function renderCanvasSizeSection(fig) {
       <label class="num-field"><span>宽</span><input type="number" class="in-num" id="cvWInp" min="320" max="2400" step="10" value="${cw}"/></label>
       <label class="num-field"><span>高</span><input type="number" class="in-num" id="cvHInp" min="240" max="2400" step="10" value="${ch}"/></label>
     </div>
-    <div class="filter-pills" style="margin-top:6px;">
+    <div class="filter-pills">
       ${CANVAS_PRESETS.map((p) => `<button type="button" class="f-pill ${cw === p.w && ch === p.h ? "active" : ""}" data-cvpre="${p.w}x${p.h}">${p.name}</button>`).join("")}
       <button type="button" class="f-pill" id="btnCvFitContent">按内容适配</button>
     </div>
@@ -87,27 +87,38 @@ export function bindCanvasSizeSection(body, fig, renderSidebarCb) {
 export function renderImageCraftSection(it) {
   const clip = String(it.clipShape || ((it.rx ?? 6) > 0 ? "roundrect" : "none")).toLowerCase();
   const opPct = Math.round((it.opacity ?? 1.0) * 100);
+  const rot = Math.round(it.rotate || 0);
   return `<div class="sec">
-    <div class="sec-hd"><span>实景裁剪与抠底工艺</span>${it.photoLic ? `<span class="sec-sub">${escAttr(it.photoLic)}</span>` : ""}</div>
-    <div class="seg">
-      ${[["none", "直角"], ["roundrect", "圆角"], ["circle", "正圆"], ["ellipse", "椭圆"]].map(([k, lb]) => `<button type="button" class="${clip === k ? "active" : ""}" data-imgclip="${k}">${lb}</button>`).join("")}
-    </div>
-    <div class="row">
-      <button type="button" class="btn-sm ${it.softEdge ? "active" : ""}" id="btnImgSoftEdge" style="flex:1;">软边羽化</button>
-      <button type="button" class="btn-sm ${it.frameBorder !== false ? "active" : ""}" id="btnImgBorder" style="flex:1;">显示边框</button>
-    </div>
-    <div class="row">
-      <button type="button" class="btn-sm ${it.cutoutActive ? "active" : ""}" id="btnImgCutout" style="flex:1;">${it.cutoutActive ? "恢复原底" : "羽化去白底"}</button>
-      <button type="button" class="btn-sm ${it.groundedShadow ? "active" : ""}" id="btnImgGroundSh" style="flex:1;">贴地接触影</button>
-    </div>
-    <div class="slider-row"><label>透明</label><input type="range" id="slImgOp" min="10" max="100" value="${opPct}"/><span class="val">${opPct}%</span></div>
-    ${clip === "roundrect" ? `<div class="slider-row"><label>圆角</label><input type="range" id="slImgRx" min="0" max="48" value="${Math.round(it.rx ?? 6)}"/><span class="val">${Math.round(it.rx ?? 6)}px</span></div>` : ""}
+    <div class="sec-hd"><span>位置与旋转</span><span class="sec-sub">px / °</span></div>
     <div class="grid-2">
+      <label class="num-field"><span>X</span><input type="number" class="in-num" id="imgXInp" value="${Math.round(it.x || 0)}"/></label>
+      <label class="num-field"><span>Y</span><input type="number" class="in-num" id="imgYInp" value="${Math.round(it.y || 0)}"/></label>
       <label class="num-field"><span>宽</span><input type="number" class="in-num" id="imgWInp" value="${Math.round(it.w || 180)}"/></label>
       <label class="num-field"><span>高</span><input type="number" class="in-num" id="imgHInp" value="${Math.round(it.h || 120)}"/></label>
     </div>
-    <div class="slider-row" style="margin-top:4px;"><label>旋转</label><input type="range" id="slImgRot" min="-180" max="180" value="${Math.round(it.rotate || 0)}"/><span class="val">${Math.round(it.rotate || 0)}°</span></div>
-    <button type="button" class="btn-sm ai btn-full" id="btnImgRoiZoom">生成真像素 ROI 局部放大镜</button>
+    <div class="rot-ctrl-row">
+      <span class="rot-lbl">旋转</span>
+      <input type="range" id="slImgRot" min="-180" max="180" value="${rot}" aria-label="旋转角度"/>
+      <input type="number" class="in-num rot-num" id="numImgRot" min="-180" max="180" value="${rot}" aria-label="角度数值"/>
+      <button type="button" class="btn-sm btn-xs" id="btnImgRotZero" ${rot === 0 ? "disabled" : ""}>归零</button>
+    </div>
+  </div>
+  <div class="sec">
+    <div class="sec-hd"><span>裁剪与透明</span>${it.photoLic ? `<span class="sec-sub">${escAttr(it.photoLic)}</span>` : ""}</div>
+    <div class="seg">
+      ${[["none", "直角"], ["roundrect", "圆角"], ["circle", "正圆"], ["ellipse", "椭圆"]].map(([k, lb]) => `<button type="button" class="${clip === k ? "active" : ""}" data-imgclip="${k}">${lb}</button>`).join("")}
+    </div>
+    ${clip === "roundrect" ? `<div class="slider-row"><label>圆角</label><input type="range" id="slImgRx" min="0" max="48" value="${Math.round(it.rx ?? 6)}"/><span class="val">${Math.round(it.rx ?? 6)}px</span></div>` : ""}
+    <div class="slider-row"><label>透明</label><input type="range" id="slImgOp" min="10" max="100" value="${opPct}"/><span class="val">${opPct}%</span></div>
+    <div class="row">
+      <button type="button" class="btn-sm ${it.frameBorder !== false ? "active" : ""}" id="btnImgBorder" style="flex:1;">边框</button>
+      <button type="button" class="btn-sm ${it.softEdge ? "active" : ""}" id="btnImgSoftEdge" style="flex:1;">羽化边</button>
+    </div>
+    <div class="row">
+      <button type="button" class="btn-sm ${it.cutoutActive ? "active" : ""}" id="btnImgCutout" style="flex:1;">${it.cutoutActive ? "恢复原底" : "去白底"}</button>
+      <button type="button" class="btn-sm ${it.groundedShadow ? "active" : ""}" id="btnImgGroundSh" style="flex:1;">接触影</button>
+    </div>
+    <button type="button" class="btn-sm ai btn-full" id="btnImgRoiZoom">生成 ROI 局部放大镜</button>
   </div>`;
 }
 
@@ -125,47 +136,77 @@ export function bindImageCraftSection(body, it) {
   document.getElementById("btnImgCutout")?.addEventListener("click", () => togglePhotoCutout(it));
   document.getElementById("btnImgGroundSh")?.addEventListener("click", () => { pushHistory(); it.groundedShadow = !it.groundedShadow; commitChange(); });
   document.getElementById("btnImgRoiZoom")?.addEventListener("click", () => cropRealPixelRoiCallout(it));
-  document.getElementById("slImgOp")?.addEventListener("input", (e) => {
+  const slOp = document.getElementById("slImgOp");
+  slOp?.addEventListener("input", (e) => {
     it.opacity = Number(e.target.value) / 100;
     const v = e.target.parentElement?.querySelector(".val");
     if (v) v.textContent = `${Math.round(it.opacity * 100)}%`;
     commitChange(true);
   });
-  document.getElementById("slImgRx")?.addEventListener("input", (e) => {
+  slOp?.addEventListener("change", () => commitChange(false));
+  const slRx = document.getElementById("slImgRx");
+  slRx?.addEventListener("input", (e) => {
     it.rx = Number(e.target.value);
     it.clipRx = it.rx;
     const v = e.target.parentElement?.querySelector(".val");
     if (v) v.textContent = `${it.rx}px`;
     commitChange(true);
   });
+  slRx?.addEventListener("change", () => commitChange(false));
+  document.getElementById("imgXInp")?.addEventListener("change", (e) => { pushHistory(); it.x = Number(e.target.value) || 0; commitChange(); });
+  document.getElementById("imgYInp")?.addEventListener("change", (e) => { pushHistory(); it.y = Number(e.target.value) || 0; commitChange(); });
   document.getElementById("imgWInp")?.addEventListener("change", (e) => { pushHistory(); it.w = Math.max(20, Number(e.target.value) || 180); commitChange(); });
   document.getElementById("imgHInp")?.addEventListener("change", (e) => { pushHistory(); it.h = Math.max(20, Number(e.target.value) || 120); commitChange(); });
-  document.getElementById("slImgRot")?.addEventListener("input", (e) => {
-    it.rotate = Number(e.target.value);
-    const v = e.target.parentElement?.querySelector(".val");
-    if (v) v.textContent = `${it.rotate}°`;
+  const slRot = document.getElementById("slImgRot");
+  const numRot = document.getElementById("numImgRot");
+  const zeroBtn = document.getElementById("btnImgRotZero");
+  slRot?.addEventListener("input", (e) => {
+    it.rotate = Number(e.target.value) || 0;
+    if (numRot) numRot.value = String(it.rotate);
+    if (zeroBtn) zeroBtn.disabled = it.rotate === 0;
     commitChange(true);
   });
+  slRot?.addEventListener("change", () => commitChange(false));
+  numRot?.addEventListener("change", (e) => {
+    pushHistory();
+    it.rotate = Math.max(-180, Math.min(180, Math.round(Number(e.target.value) || 0)));
+    commitChange();
+  });
+  zeroBtn?.addEventListener("click", () => { pushHistory(); it.rotate = 0; commitChange(); });
 }
 
 export function renderGeometrySection(it, fig = null) {
   if (!it || it.addType === "connector" || it.isAiRegion) return "";
-  const bb = APP.bboxMap?.[it.id] || APP.rawBboxMap?.[it.id];
-  const gx = Math.round(it.isAdded ? (it.x ?? bb?.x ?? 0) : (bb?.x ?? 0));
-  const gy = Math.round(it.isAdded ? (it.y ?? bb?.y ?? 0) : (bb?.y ?? 0));
-  const gw = Math.round(it.isAdded ? (it.w ?? it.width ?? bb?.width ?? 80) : (bb?.width ?? 80));
-  const gh = Math.round(it.isAdded ? (it.h ?? it.height ?? bb?.height ?? 48) : (bb?.height ?? 48));
+  const rawBb = APP.rawBboxMap?.[it.id] || APP.bboxMap?.[it.id];
   const bc = (!it.isAdded && fig) ? getBc(fig.id, it.id) : null;
+  let gx = 0, gy = 0, gw = 80, gh = 48;
+  if (it.isAdded) {
+    gx = Math.round(it.x ?? rawBb?.x ?? 0);
+    gy = Math.round(it.y ?? rawBb?.y ?? 0);
+    gw = Math.round(it.w ?? it.width ?? rawBb?.width ?? 80);
+    gh = Math.round(it.h ?? it.height ?? rawBb?.height ?? 48);
+  } else if (rawBb) {
+    const sx = bc?.scaleX ?? bc?.scale ?? 1, sy = bc?.scaleY ?? bc?.scale ?? 1;
+    gw = Math.round(rawBb.width * sx);
+    gh = Math.round(rawBb.height * sy);
+    gx = Math.round(rawBb.x + rawBb.width / 2 + (bc?.dx || 0) - gw / 2);
+    gy = Math.round(rawBb.y + rawBb.height / 2 + (bc?.dy || 0) - gh / 2);
+  }
   const rot = Math.round(it.isAdded ? (it.rotate || 0) : (bc?.rotate || 0));
   return `<div class="sec">
-    <div class="sec-hd"><span>位置与尺寸</span><span class="sec-sub">px / °</span></div>
+    <div class="sec-hd"><span>位置与旋转</span><span class="sec-sub">px / °</span></div>
     <div class="grid-2">
       <label class="num-field"><span>X</span><input type="number" class="in-num" id="geoX" value="${gx}"/></label>
       <label class="num-field"><span>Y</span><input type="number" class="in-num" id="geoY" value="${gy}"/></label>
       <label class="num-field"><span>宽</span><input type="number" class="in-num" id="geoW" value="${gw}"/></label>
       <label class="num-field"><span>高</span><input type="number" class="in-num" id="geoH" value="${gh}"/></label>
     </div>
-    <div class="slider-row" style="margin-top:4px;"><label>旋转</label><input type="range" id="slGeoRot" min="-180" max="180" value="${rot}"/><span class="val">${rot}°</span></div>
+    <div class="rot-ctrl-row">
+      <span class="rot-lbl">旋转</span>
+      <input type="range" id="slGeoRot" min="-180" max="180" value="${rot}" aria-label="旋转角度"/>
+      <input type="number" class="in-num rot-num" id="numGeoRot" min="-180" max="180" value="${rot}" aria-label="角度数值"/>
+      <button type="button" class="btn-sm btn-xs" id="btnGeoRotZero" ${rot === 0 ? "disabled" : ""}>归零</button>
+    </div>
   </div>`;
 }
 
@@ -178,38 +219,60 @@ export function bindGeometrySection(it, fig = null) {
       if (!it.origH) it.origH = it.h || rb?.height || 60;
       if (it.origX == null) it.origX = it.x ?? rb?.x ?? 0;
       if (it.origY == null) it.origY = it.y ?? rb?.y ?? 0;
+      it.scale = 1;
     }
   };
+  const slRot = document.getElementById("slGeoRot");
+  const numRot = document.getElementById("numGeoRot");
+  const zeroBtn = document.getElementById("btnGeoRotZero");
+
   if (it.isAdded) {
     document.getElementById("geoX")?.addEventListener("change", (e) => { pushHistory(); it.x = Number(e.target.value) || 0; commitChange(); });
     document.getElementById("geoY")?.addEventListener("change", (e) => { pushHistory(); it.y = Number(e.target.value) || 0; commitChange(); });
     document.getElementById("geoW")?.addEventListener("change", (e) => {
-      pushHistory();
-      ensureRawOrig();
+      pushHistory(); ensureRawOrig();
       it.w = Math.max(8, Number(e.target.value) || 60);
       if ("width" in it) it.width = it.w;
       commitChange();
     });
     document.getElementById("geoH")?.addEventListener("change", (e) => {
-      pushHistory();
-      ensureRawOrig();
+      pushHistory(); ensureRawOrig();
       it.h = Math.max(8, Number(e.target.value) || 40);
       if ("height" in it) it.height = it.h;
       commitChange();
     });
-    document.getElementById("slGeoRot")?.addEventListener("input", (e) => {
-      it.rotate = Number(e.target.value);
-      const v = e.target.parentElement?.querySelector(".val");
-      if (v) v.textContent = `${it.rotate}°`;
+    slRot?.addEventListener("input", (e) => {
+      it.rotate = Number(e.target.value) || 0;
+      if (numRot) numRot.value = String(it.rotate);
+      if (zeroBtn) zeroBtn.disabled = it.rotate === 0;
       commitChange(true);
     });
+    slRot?.addEventListener("change", () => commitChange(false));
+    numRot?.addEventListener("change", (e) => {
+      pushHistory();
+      it.rotate = Math.max(-180, Math.min(180, Math.round(Number(e.target.value) || 0)));
+      commitChange();
+    });
+    zeroBtn?.addEventListener("click", () => { pushHistory(); it.rotate = 0; commitChange(); });
     return;
   }
   if (!fig) return;
   const bc = getBc(fig.id, it.id);
   const rawBb = APP.rawBboxMap?.[it.id] || APP.bboxMap?.[it.id];
-  document.getElementById("geoX")?.addEventListener("change", (e) => { pushHistory(); bc.dx = Math.round((Number(e.target.value) || 0) - (rawBb?.x || 0)); commitChange(); });
-  document.getElementById("geoY")?.addEventListener("change", (e) => { pushHistory(); bc.dy = Math.round((Number(e.target.value) || 0) - (rawBb?.y || 0)); commitChange(); });
+  document.getElementById("geoX")?.addEventListener("change", (e) => {
+    const sx = bc.scaleX ?? bc.scale ?? 1;
+    const nw = (rawBb?.width || 0) * sx;
+    pushHistory();
+    bc.dx = Math.round(((Number(e.target.value) || 0) + nw / 2) - ((rawBb?.x || 0) + (rawBb?.width || 0) / 2));
+    commitChange();
+  });
+  document.getElementById("geoY")?.addEventListener("change", (e) => {
+    const sy = bc.scaleY ?? bc.scale ?? 1;
+    const nh = (rawBb?.height || 0) * sy;
+    pushHistory();
+    bc.dy = Math.round(((Number(e.target.value) || 0) + nh / 2) - ((rawBb?.y || 0) + (rawBb?.height || 0) / 2));
+    commitChange();
+  });
   document.getElementById("geoW")?.addEventListener("change", (e) => {
     const rw = Math.max(rawBb?.width || 1, 1);
     pushHistory();
@@ -226,12 +289,19 @@ export function bindGeometrySection(it, fig = null) {
     bc.scale = Math.round(((bc.scaleX + bc.scaleY) / 2) * 1000) / 1000;
     commitChange();
   });
-  document.getElementById("slGeoRot")?.addEventListener("input", (e) => {
-    bc.rotate = Number(e.target.value);
-    const v = e.target.parentElement?.querySelector(".val");
-    if (v) v.textContent = `${bc.rotate}°`;
+  slRot?.addEventListener("input", (e) => {
+    bc.rotate = Number(e.target.value) || 0;
+    if (numRot) numRot.value = String(bc.rotate);
+    if (zeroBtn) zeroBtn.disabled = bc.rotate === 0;
     commitChange(true);
   });
+  slRot?.addEventListener("change", () => commitChange(false));
+  numRot?.addEventListener("change", (e) => {
+    pushHistory();
+    bc.rotate = Math.max(-180, Math.min(180, Math.round(Number(e.target.value) || 0)));
+    commitChange();
+  });
+  zeroBtn?.addEventListener("click", () => { pushHistory(); bc.rotate = 0; commitChange(); });
 }
 
 const CONN_STYLE_BTNS = [
@@ -239,7 +309,6 @@ const CONN_STYLE_BTNS = [
   ["curved_block", "宽带弧箭"], ["solid_block_arrow", "实心粗箭"],
 ];
 
-// One undo step per slider drag: snapshot before the first input event of each gesture
 export function armSliderHistory(body) {
   body?.querySelectorAll("input[type=range]").forEach((r) => {
     r.addEventListener("pointerdown", () => pushHistory());
@@ -252,18 +321,23 @@ export function armSliderHistory(body) {
 }
 
 export function renderShapeTextSection(it) {
+  const txt = String(it.innerText || it.text || "");
+  const hasTxt = Boolean(txt.trim());
   const fs = Math.round((it.fontSize || 12) * 10) / 10;
-  const al = it.textAlignH || "middle";
   return `<div class="sec">
-    <div class="sec-hd"><span>形状内文字</span><span class="sec-sub">双击画布直改，回车换行</span></div>
-    <textarea class="in-area" id="inShapeTxt" rows="2" placeholder="在图形内部显示文字...">${escAttr(it.innerText || it.text || "")}</textarea>
-    <div class="row">
-      <button type="button" class="btn-sm" id="btnShFsDec" aria-label="字号减小">A−</button>
-      <label class="num-field" style="flex:1;"><span>字号</span><input type="number" class="in-num" id="inShFs" min="6" max="72" step="0.5" value="${fs}"/></label>
-      <button type="button" class="btn-sm" id="btnShFsInc" aria-label="字号增大">A+</button>
-      <button type="button" class="btn-sm ${it.bold !== false ? "active" : ""}" id="btnShBold" aria-label="加粗"><b>B</b></button>
-    </div>
-    ${renderColorChipHtml("btnShapeTxtCol", it.textColor || "#0F172A", "内嵌文字色")}
+    <details class="side-disclosure" ${hasTxt ? "open" : ""}>
+      <summary><span>形状内文字</span><span class="sec-sub">${hasTxt ? `${fs}px` : "添加文字"}</span></summary>
+      <div class="side-disc-body">
+        <textarea class="in-area" id="inShapeTxt" rows="2" placeholder="输入图形内文字（双击画布也可直接改）...">${escAttr(txt)}</textarea>
+        <div class="row">
+          <button type="button" class="btn-sm" id="btnShFsDec" aria-label="字号减小">A−</button>
+          <label class="num-field" style="flex:1;"><span>字号</span><input type="number" class="in-num" id="inShFs" min="6" max="72" step="0.5" value="${fs}"/></label>
+          <button type="button" class="btn-sm" id="btnShFsInc" aria-label="字号增大">A+</button>
+          <button type="button" class="btn-sm ${it.bold !== false ? "active" : ""}" id="btnShBold" aria-label="加粗"><b>B</b></button>
+        </div>
+        ${renderColorChipHtml("btnShapeTxtCol", it.textColor || "#0F172A", "文字颜色")}
+      </div>
+    </details>
   </div>`;
 }
 
@@ -293,7 +367,7 @@ export function renderConnStyleSection(it) {
   const manual = Number.isFinite(Number(it.c1dx));
   const rad = Math.round(Number(it.cornerRadius ?? 6));
   return `<div class="sec">
-    <div class="sec-hd"><span>连线形态</span><span class="sec-sub">双击线条加拐点</span></div>
+    <div class="sec-hd"><span>连线形态</span><span class="sec-sub">双击加拐点</span></div>
     <div class="filter-pills">${CONN_STYLE_BTNS.map(([k, lb]) => `<button type="button" class="f-pill ${st === k || (k === "curved" && st === "spline") ? "active" : ""}" data-cstyle="${k}">${lb}</button>`).join("")}</div>
     ${isCurve && !hasWp ? `
       <div class="slider-row"><label>曲率</label><input type="range" id="slConnCurve" min="-160" max="160" step="2" value="${manual ? 0 : off}"/><span class="val">${manual ? "手动" : off}</span></div>
@@ -302,8 +376,8 @@ export function renderConnStyleSection(it) {
         <button type="button" class="${it.curveArch === "down" ? "active" : ""}" data-carch="down">向下弯</button>
         <button type="button" class="${!it.curveArch ? "active" : ""}" data-carch="">自由</button>
       </div>
-      ${manual ? `<button type="button" class="btn-sm btn-full" id="btnConnResetCtrl">恢复自动弧度</button>` : `<div class="sec-sub">拖动曲线两端的橙色控制点可单独调整弯曲形态</div>`}` : ""}
-    ${st === "elbow" || hasWp ? `<div class="slider-row"><label>拐角圆度</label><input type="range" id="slConnRadius" min="0" max="30" value="${rad}"/><span class="val">${rad}px</span></div>` : ""}
+      ${manual ? `<button type="button" class="btn-sm btn-full" id="btnConnResetCtrl">恢复自动弧度</button>` : `<div class="sec-sub">拖动曲线橙色控制点可微调弧度</div>`}` : ""}
+    ${st === "elbow" || hasWp ? `<div class="slider-row"><label>圆角</label><input type="range" id="slConnRadius" min="0" max="30" value="${rad}"/><span class="val">${rad}px</span></div>` : ""}
     ${hasWp ? `<div class="row"><button type="button" class="btn-sm ${it.smooth ? "active" : ""}" id="btnConnSmooth" style="flex:1;">平滑穿过拐点</button></div>` : ""}
   </div>`;
 }
@@ -318,12 +392,14 @@ export function bindConnStyleSection(body, it) {
     };
   });
   const sync = (el, txt) => { const v = el?.parentElement?.querySelector(".val"); if (v) v.textContent = txt; };
-  document.getElementById("slConnCurve")?.addEventListener("input", (e) => {
+  const slC = document.getElementById("slConnCurve");
+  slC?.addEventListener("input", (e) => {
     it.curveOffset = Number(e.target.value);
     delete it.c1dx; delete it.c1dy; delete it.c2dx; delete it.c2dy; delete it.ctrlX; delete it.ctrlY;
     sync(e.target, String(it.curveOffset));
     commitChange(true);
   });
+  slC?.addEventListener("change", () => commitChange(false));
   body.querySelectorAll("[data-carch]").forEach((b) => {
     b.onclick = () => {
       pushHistory();
@@ -338,10 +414,12 @@ export function bindConnStyleSection(body, it) {
     delete it.c1dx; delete it.c1dy; delete it.c2dx; delete it.c2dy;
     commitChange();
   });
-  document.getElementById("slConnRadius")?.addEventListener("input", (e) => {
+  const slR = document.getElementById("slConnRadius");
+  slR?.addEventListener("input", (e) => {
     it.cornerRadius = Number(e.target.value);
     sync(e.target, `${it.cornerRadius}px`);
     commitChange(true);
   });
+  slR?.addEventListener("change", () => commitChange(false));
   document.getElementById("btnConnSmooth")?.addEventListener("click", () => { pushHistory(); it.smooth = !it.smooth; commitChange(); });
 }

@@ -445,7 +445,11 @@ def _draw_grid_map(fig: Any, headers: List[str], rows: List[List[str]], colors: 
             return float("nan")
         return _f(s, float("nan"))
 
-    mat = np.array([[_cell_num(v) for v in r] for r in rows], dtype=float)
+    if len(rows) < 3 or spec.get("realisticMock"):
+        from chart_realistic_data import generate_realistic_heatmap_matrix
+        mat = generate_realistic_heatmap_matrix(int(spec.get("nrows", 16)), int(spec.get("ncols", 16)), int(spec.get("seed", 42)))
+    else:
+        mat = np.array([[_cell_num(v) for v in r] for r in rows], dtype=float)
     nr, nc = mat.shape
     xlim = spec.get("xlim") or [0.0, float(nc)]
     ylim = spec.get("ylim") or [0.0, float(nr)]

@@ -16,23 +16,16 @@ import threading
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+from acceptance_gate import normalize_provenance
 from ai_prompts import build_canvas_ai_prompt
-from learning_memory import (
-    extract_edit_trace as _extract_edit_trace,
-    get_relevant_memories as _get_relevant_memories,
-    save_learning_decisions as _save_learning_decisions,
-)
+from figure_manager import apply_figure_registry_filters
+from learning_memory import extract_edit_trace as _extract_edit_trace, get_relevant_memories as _get_relevant_memories, save_learning_decisions as _save_learning_decisions
 from math_renderer import render_latex_svg
 from scene_inspector import inspect_scene_impl, save_back_original_svg_impl, sync_bound_connectors_impl
 from scene_ops_extra import _prune_groups, exec_extra_op
+from scene_storage import compact_scene_for_disk, hydrate_scene_from_disk, reconstruct_checkpoint_state
 from svg_sanitizer import sanitize_loaded_svg_fragment
-from storage_guard import (
-    append_custom_figure,
-    atomic_write_json,
-    load_custom_figures,
-    load_json_checked,
-    validate_safe_path,
-)
+from storage_guard import append_custom_figure, atomic_write_json, load_custom_figures, load_json_checked, validate_safe_path
 
 LOGGER = logging.getLogger("scifigure.scene")
 
@@ -63,6 +56,7 @@ def empty_scene(fig_id: str) -> Dict[str, Any]:
         "aiUndoCount": 0,
         "aiHistory": [],
         "checkpoints": [],
+        "meta": {"provenance": normalize_provenance(actor="human", entry_point="ui")},
     }
 
 
@@ -131,6 +125,9 @@ class SceneStore:
         for cfig in load_custom_figures(self.scenes_dir):
             if isinstance(cfig, dict) and cfig.get("id") and not any(f.get("id") == cfig["id"] for f in self.payload["figures"]):
                 self.payload["figures"].append(cfig)
+        self.payload["figures"] = apply_figure_registry_filters(self.scenes_dir, self.payload.get("figures") or [])
+        if not self.payload["figures"]:
+            self.payload["figures"] = [{"id": "fig_blank_1", "name": "新建科研画布", "fileName": "blank_figure.svg", "viewBox": "0 0 900 540", "width": 900, "height": 540, "defs": "", "passiveUnder": "", "passiveOver": "", "blocks": []}]
         with self._lock:
             self.scenes = {}
             for fig in self.payload["figures"]:
@@ -174,7 +171,7 @@ class SceneStore:
         if isinstance(sc, dict):
             base.update(sc)
         base["figId"] = fig_id
-        return base
+        return hydrate_scene_from_disk(self.project_dir, base)
 
     def get_scene(self, fig_id: str) -> Dict[str, Any]:
         with self._lock:
@@ -201,8 +198,11 @@ class SceneStore:
             else:
                 merged["version"] = cur_ver
             merged["updatedAt"] = _now_iso()
+            compacted = compact_scene_for_disk(self.project_dir, merged)
+            merged["checkpoints"] = compacted.get("checkpoints", [])
+            merged["_storage"] = compacted.get("_storage", {})
             self.scenes[fig_id] = merged
-            atomic_write_json(self._scene_path(fig_id), merged)
+            atomic_write_json(self._scene_path(fig_id), compacted)
             return merged
 
     def capture_checkpoint_snapshot(self, fig_id: str) -> Dict[str, Any]:
@@ -218,7 +218,10 @@ class SceneStore:
             cps.append({"ts": _now_iso(), "actor": "turn", "runId": run_id, "version": sc.get("version", 1), "note": note, "state": snap})
             if len(cps) > 30:
                 del cps[:-30]
-            atomic_write_json(self._scene_path(fig_id), sc)
+            compacted = compact_scene_for_disk(self.project_dir, sc)
+            sc["checkpoints"] = compacted.get("checkpoints", [])
+            sc["_storage"] = compacted.get("_storage", {})
+            atomic_write_json(self._scene_path(fig_id), compacted)
             return run_id
 
     def save_back_original_svg(self, fig_id: str, svg_text: str) -> Dict[str, Any]:
@@ -276,10 +279,9 @@ class SceneStore:
     # ------------------------------------------------------------------
     # Single-Owner Transparent AI Context Builder (Used by both /api/ai/run and /api/ai/preview)
     # ------------------------------------------------------------------
-    def build_ai_prompt(self, fig_id: str, instruction: str, selected_ids: List[str], server_url: str, ref_image_path: str = "", is_followup: bool = False, style_profile: str = "auto", blind_create: bool = False) -> Dict[str, Any]:
+    def build_ai_prompt(self, fig_id: str, instruction: str, selected_ids: List[str], server_url: str, ref_image_path: str = "", is_followup: bool = False, style_profile: str = "auto", blind_create: bool = False, stage: str = "auto") -> Dict[str, Any]:
         fig = self.get_figure_meta(fig_id) or {"id": fig_id, "name": fig_id}
-        tools_py = APP_ROOT / "app" / "studio_tools.py"
-        return build_canvas_ai_prompt(fig, self.get_scene(fig_id), instruction, selected_ids, server_url, tools_py, self.get_relevant_memories(), ref_image_path=ref_image_path, is_followup=is_followup, style_profile=style_profile, blind_create=blind_create)
+        return build_canvas_ai_prompt(fig, self.get_scene(fig_id), instruction, selected_ids, server_url, APP_ROOT / "app" / "studio_tools.py", self.get_relevant_memories(), ref_image_path=ref_image_path, is_followup=is_followup, style_profile=style_profile, blind_create=blind_create, stage=stage)
 
     # ------------------------------------------------------------------
     # AI Perception: inspect_scene (Exact Geometry + Collision/Alignment Diagnostics)
@@ -290,7 +292,17 @@ class SceneStore:
     # ------------------------------------------------------------------
     # 12 WPS-Isomorphic Atomic Canvas Operations
     # ------------------------------------------------------------------
-    def apply_ops(self, fig_id: str, ops: List[Dict[str, Any]], actor: str = "ai", note: str = "", force: bool = False) -> Dict[str, Any]:
+    def apply_ops(
+        self,
+        fig_id: str,
+        ops: List[Dict[str, Any]],
+        actor: str = "ai",
+        note: str = "",
+        force: bool = False,
+        entry_point: str = "",
+        external_script_ops: bool = False,
+        source_script: str = "",
+    ) -> Dict[str, Any]:
         with self._lock:
             sc = self.get_scene(fig_id)
             is_pure_rollback = len(ops) == 1 and str(ops[0].get("op") or "").strip().lower() == "rollback"
@@ -313,11 +325,20 @@ class SceneStore:
 
             if not is_pure_rollback and any(r.get("ok") for r in results):
                 sync_bound_connectors_impl(self, sc)
+            prev_prov = (sc.get("meta") or {}).get("provenance") if isinstance(sc.get("meta"), dict) else {}
+            eff_entry = entry_point or ("ui" if actor == "human" else ("external_script" if external_script_ops else "cli"))
+            manual_mod = bool((prev_prov or {}).get("manualModified")) or (actor == "human")
+            sc.setdefault("meta", {})["provenance"] = normalize_provenance(
+                prev_prov, actor=actor, entry_point=eff_entry, manual_modified=manual_mod,
+                external_script_ops=(bool((prev_prov or {}).get("externalScriptOps")) or bool(external_script_ops)),
+                source_script=source_script,
+            )
             sc.setdefault("aiHistory", []).append({
-                "ts": _now_iso(), "actor": actor, "note": note or f"{len(ops)} 项操作", "opsCount": len(ops),
+                "ts": _now_iso(), "actor": actor, "entryPoint": eff_entry,
+                "externalScriptOps": bool(external_script_ops), "note": note or f"{len(ops)} 项操作", "opsCount": len(ops),
             })
             saved = self.save_scene(fig_id, sc, bump_version=True)
-            return {"ok": all(r.get("ok") for r in results), "version": saved["version"], "note": note, "results": results}
+            return {"ok": all(r.get("ok") for r in results), "version": saved["version"], "note": note, "provenance": saved["meta"]["provenance"], "results": results}
 
     def _ensure_bc(self, sc: Dict[str, Any], bid: str) -> Dict[str, Any]:
         bcs = sc.setdefault("blocks", {})
@@ -601,6 +622,8 @@ class SceneStore:
                 "strokeHex": str(op.get("stroke", "#2563eb")),
                 "strokeWidth": float(op.get("stroke_width", 1.6)),
                 "strokeDash": str(op.get("dash", "none")),
+                "innerText": str(op.get("innerText") or op.get("text") or ""),
+                "text": str(op.get("text") or op.get("innerText") or ""),
                 "opacity": op.get("opacity"),
                 "zOffset": int(op.get("z_offset", -1 if op.get("wrap_ids") else 4)),
                 "locked": False,
@@ -798,12 +821,12 @@ class SceneStore:
             if target_rid:
                 hit_idx = next((i for i, c in enumerate(cps) if c.get("runId") == target_rid), -1)
                 if hit_idx >= 0:
-                    prev = cps[hit_idx]["state"]
+                    prev = reconstruct_checkpoint_state(self.project_dir, sc, cps[hit_idx])
                     del cps[hit_idx:]
-                    sc.update(copy.deepcopy(prev))
+                    sc.update(prev)
                     return {"ok": True, "restored": True, "runId": target_rid}
-            prev = cps.pop()["state"]
-            sc.update(copy.deepcopy(prev))
+            prev = reconstruct_checkpoint_state(self.project_dir, sc, cps.pop())
+            sc.update(prev)
             return {"ok": True, "restored": True}
 
         return {"ok": False, "code": "ERR_UNSUPPORTED_OP", "error": f"Unsupported op: {act}"}

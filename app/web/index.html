@@ -144,6 +144,10 @@
           <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
         </button>
       </div>
+      <button type="button" class="hud-btn hud-desk-extra" id="btnLayoutStudio">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+        <span>拼版</span>
+      </button>
       <button type="button" class="hud-btn mob-only" id="mBtnTextbox">文本框</button>
       <button type="button" class="hud-btn mob-only" id="btnMobileFit">适配</button>
       <span class="vision-chip is-hidden" id="sbVisionTag"></span>
@@ -481,15 +485,6 @@
   <div class="drop-sep"></div>
   <button type="button" class="drop-item" data-ral="distribute_h"><strong>水平等距分布</strong></button>
   <button type="button" class="drop-item" data-ral="distribute_v"><strong>垂直等距分布</strong></button>
-  <div class="drop-sep"></div>
-  <div class="align-grid-sec">
-    <span class="sec-sub">多面板复合拼版（配 a–d 角标）</span>
-    <div class="align-grid-row">
-      <button type="button" class="btn-sm" data-comp-layout="grid_1x2">1×2 双栏</button>
-      <button type="button" class="btn-sm" data-comp-layout="grid_2x2">2×2 四格</button>
-      <button type="button" class="btn-sm" data-comp-layout="grid_1p2">1+2 复合</button>
-    </div>
-  </div>
 </div>
 
 <!-- Shapes & SmartArt Floating Studio Popover (U13 — Search + Category Pills + Labeled Tiles + SmartArt) -->
@@ -595,6 +590,20 @@
 </div>
 
 <!-- ==================== STUDIO MODALS (U13 & U14 Crafted) ==================== -->
+
+<!-- Multi-Panel Composite Layout & Unified Caption Studio Modal -->
+<div class="modal-mask" id="layoutModal" role="dialog" aria-modal="true" aria-labelledby="layoutModalTitle" aria-hidden="true">
+  <div class="modal modal-layout">
+    <div class="modal-hd">
+      <strong id="layoutModalTitle">多图拼版与统一图注</strong>
+      <button class="tb-btn tb-icon-only" id="btnCloseLayout" type="button" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-bd layout-split-body" id="layoutModalBody"></div>
+    <div class="modal-ft" id="layoutModalFooter"></div>
+  </div>
+</div>
 
 <!-- Designer Vector Icons (211 Lucide) & Bioicons (40 Color Scientific SVGs) Modal -->
 <div class="modal-mask" id="iconModal" role="dialog" aria-modal="true" aria-labelledby="iconModalTitle" aria-hidden="true">

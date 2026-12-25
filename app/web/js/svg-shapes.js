@@ -2,6 +2,7 @@
 
 import { CONNECTOR_STYLES, SHAPES_CATALOG } from "/js/catalogs.js";
 import { renderCatalogIconMarkup } from "/js/icon-library.js";
+import { isOpticsPrimitive, renderOpticsPrimitive } from "/js/optics-primitives.js";
 import { FULL_SHAPE_SECTIONS, renderExtendedShape } from "/js/shapes-extended.js";
 import { renderAtmosphericShape } from "/js/specimen-tools.js";
 import { isSciSpecialShape, renderSciSpecialMarkup } from "/js/svg-icons.js";
@@ -131,6 +132,8 @@ export function renderShapeMarkup(svgRoot, item) {
   let bodyMarkup = "";
   if (shapeType && (shapeType.startsWith("lu_") || shapeType.startsWith("ic_"))) {
     bodyMarkup = renderCatalogIconMarkup(shapeType, x, y, w, h, sCol === "none" ? fCol : sCol, sw || 1.7) || "";
+  } else if (isOpticsPrimitive(shapeType)) {
+    bodyMarkup = renderOpticsPrimitive(svgRoot, { ...item, w, h }) || "";
   } else if (isSciSpecialShape(shapeType)) {
     bodyMarkup = renderSciSpecialMarkup(shapeType, x, y, w, h, fCol, op, sCol === "none" ? fCol : sCol, sw || 1.6, item.subfigLabel || item.innerText || item.text || "");
   } else {
@@ -143,7 +146,7 @@ export function renderShapeMarkup(svgRoot, item) {
   }
 
   // Inner shape text (double-click any shape to edit text directly inside; skip built-in text specials)
-  const builtInTextSpecials = ["table3", "scalebar", "legend_strip", "subfig_badge"];
+  const builtInTextSpecials = ["table3", "scalebar", "legend_strip", "subfig_badge", "opt_reflection", "opt_optical_axis", "geo_angle_arc", "geo_normal_line", "geo_dimension", "geo_constraint"];
   const txt = builtInTextSpecials.includes(shapeType) ? "" : String(item.innerText || item.text || "").trim();
   if (txt) {
     const fs = item.fontSize || 12;

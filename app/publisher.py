@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from browser_pool import render_svg_to_pdf, render_svg_to_png
 from chart_recommender import inspect_exported_png
+from export_auditor import audit_svg_export_legibility
 from storage_guard import atomic_write_text
 
 LOGGER = logging.getLogger("scifigure.publisher")
@@ -82,11 +83,13 @@ def export_publication_png(
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     ok = png_path.exists()
     img_check = inspect_exported_png(png_path) if ok else {"ok": False, "blankRisk": True, "issues": ["未生成 PNG"]}
+    legibility = audit_svg_export_legibility(svg_text, venue_spec=venue_spec)
     return {
         "ok": ok and not img_check.get("blankRisk"),
         "code": "" if (ok and not img_check.get("blankRisk")) else "ERR_EXPORT_FAILED",
         "auditPassed": res.returncode == 0 and bool(img_check.get("ok")),
         "imageCheck": img_check,
+        "legibilityReport": legibility,
         "outDir": str(target_dir),
         "svgPath": str(svg_path),
         "pngPath": str(png_path) if png_path.exists() else "",
@@ -112,12 +115,13 @@ def export_publication_pdf(
     atomic_write_text(svg_path, svg_text)
 
     vw, vh = _parse_svg_dims(svg_text)
+    legibility = audit_svg_export_legibility(svg_text, venue_spec="nsfc_a4")
     try:
         pdf_bytes = render_svg_to_pdf(svg_text, vw, vh)
         tmp = pdf_path.with_suffix(".pdf.tmp")
         tmp.write_bytes(pdf_bytes)
         tmp.replace(pdf_path)
-        return {"ok": True, "pdfPath": str(pdf_path), "svgPath": str(svg_path), "outDir": str(target_dir)}
+        return {"ok": True, "pdfPath": str(pdf_path), "svgPath": str(svg_path), "outDir": str(target_dir), "legibilityReport": legibility}
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
         LOGGER.error("Pure-vector PDF export failed: %s", exc)
         return {"ok": False, "code": "ERR_EXPORT_FAILED", "error": str(exc)}
@@ -174,6 +178,7 @@ def export_native_pptx(
         "svgPath": str(svg_path),
         "pptxPath": str(pptx_path) if pptx_path.exists() else "",
         "auditErrors": audit_errs,
+        "legibilityReport": audit_svg_export_legibility(svg_text, venue_spec="nsfc_a4"),
         "log": (res.stdout + "\n" + res.stderr).strip(),
     }
 
@@ -183,10 +188,11 @@ def save_quick_export(svg_text: str, project_dir: pathlib.Path, fig_name: str, f
     target_dir = project_dir / "editable" / "studio_exports"
     target_dir.mkdir(parents=True, exist_ok=True)
     safe = _safe_name(fig_name, fig_id)
+    legibility = audit_svg_export_legibility(svg_text, venue_spec="nsfc_a4")
     if fmt == "svg":
         path = target_dir / f"{safe}.svg"
         atomic_write_text(path, svg_text)
-        return {"ok": True, "svgPath": str(path), "outDir": str(target_dir)}
+        return {"ok": True, "svgPath": str(path), "outDir": str(target_dir), "legibilityReport": legibility}
     res = export_fast_png_bytes(svg_text, scale=scale)
     if not res.get("ok"):
         return res
@@ -194,7 +200,7 @@ def save_quick_export(svg_text: str, project_dir: pathlib.Path, fig_name: str, f
     tmp = path.with_suffix(".png.tmp")
     tmp.write_bytes(res["bytes"])
     tmp.replace(path)
-    return {"ok": True, "pngPath": str(path), "outDir": str(target_dir)}
+    return {"ok": True, "pngPath": str(path), "outDir": str(target_dir), "legibilityReport": legibility}
 
 
 def export_fast_png_bytes(svg_text: str, scale: float = 3.0) -> Dict[str, Any]:

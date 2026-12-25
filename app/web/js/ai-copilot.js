@@ -308,7 +308,7 @@ export function renderAiDrawerMeta() {
   const sc = getScene(fig.id);
   const tgt = document.getElementById("aiTargetHint");
   const n = APP.selectedIds.length;
-  const targetStr = n ? `已选 ${n} 项` : ((sc.aiRegions || []).length ? `已圈选 ${sc.aiRegions.length} 处` : "整图");
+  const targetStr = n ? `局部精修 · 已选 ${n} 项` : ((sc.aiRegions || []).length ? `已圈选 ${sc.aiRegions.length} 处` : "整图");
   if (tgt) tgt.textContent = targetStr;
 
   if (APP.aiConfig) applyAiConfigSnapshot(APP.aiConfig);
@@ -336,7 +336,10 @@ export async function refreshAiContextPreview() {
   const sum = r.summary || {};
   const blkCnt = sum.blockCount ?? ((fig.blocks || []).length + (getScene(fig.id).addedItems || []).length);
   const mCnt = sum.memoryCount ?? ((r.projectRulesCount || 0) + (r.userPreferencesCount || 0));
-  if (meta) meta.textContent = `模式：本机回环安全连接 · 元件 ${blkCnt} 个 · 记忆 ${mCnt} 条`;
+  const pf = r.preflight || {};
+  const pfNote = pf.totalChars != null ? ` · ${pf.totalChars} 字 / ~${pf.estTokens} tok${pf.ok === false ? "（超上限待瘦身）" : ""}` : "";
+  const profNote = r.styleProfileInjected && r.styleProfileInjected !== "auto" ? ` · 风格包:${r.styleProfileInjected}` : "";
+  if (meta) meta.textContent = `模式：本机回环安全连接 · 元件 ${blkCnt} 个 · 记忆 ${mCnt} 条${profNote}${pfNote}`;
   if (pre) pre.textContent = r.prompt || "";
 }
 
@@ -461,6 +464,12 @@ export function connectLiveEvents() {
   };
   _sseSource.addEventListener("project_changed", () => {
     _bootApp();
+  });
+  _sseSource.addEventListener("templates_updated", (ev) => {
+    try {
+      const d = JSON.parse(ev.data || "{}");
+      window.dispatchEvent(new CustomEvent("sfs:templates-updated", { detail: d }));
+    } catch (err) { void err; }
   });
   _sseSource.addEventListener("scene_update", (ev) => {
     try {

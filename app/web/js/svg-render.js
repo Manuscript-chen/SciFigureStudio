@@ -1,7 +1,9 @@
 /* Live SVG Canvas Renderer (Formula + Exploded Raw Parts + True Stack Order + Overlap Highlighter) */
 
-import { renderTransformHandles } from "/js/canvas-transform-ops.js";
+import { getSingleItemOrientedFrame, renderTransformHandles } from "/js/canvas-transform-ops.js";
 import { renderConnectorOverlay, syncBoundConnectors } from "/js/connector-edit.js";
+import { renderEditablePathHandles } from "/js/optics-primitives.js";
+import { buildCaptionLayerMarkup, computeCaptionHeight, getCaptionAreaSpec } from "/js/panel-layout-ops.js";
 import { isBackdropItem, renderPickDecor } from "/js/pick-mode.js";
 import { CANVAS_STYLES } from "/js/catalogs.js";
 import { APP, escAttr, findItem, getCurFig, getPal, getScene, hexRgba, isLocked } from "/js/state.js";
@@ -111,10 +113,15 @@ export function renderCanvas() {
   const bgObj = CANVAS_STYLES.find((c) => c.id === sc.canvasBgId) || CANVAS_STYLES[0];
   const vb = (fig.viewBox || "0 0 900 540").split(/[\s,]+/).map(Number);
   const vw = vb[2] || fig.width || 900, vh = vb[3] || fig.height || 540;
+  const capSpec = !APP.compareOrig ? getCaptionAreaSpec(sc) : null;
+  const capH = capSpec ? computeCaptionHeight(vw, capSpec) : 0;
+  const totalH = vh + capH;
 
-  svg.setAttribute("viewBox", fig.viewBox || `0 0 ${vw} ${vh}`);
+  svg.setAttribute("viewBox", `0 0 ${vw} ${totalH}`);
   svg.setAttribute("width", String(vw));
-  svg.setAttribute("height", String(vh));
+  svg.setAttribute("height", String(totalH));
+  svg.dataset.baseHeight = String(vh);
+  svg.dataset.baseWidth = String(vw);
 
   let bgDecor = "";
   if (!APP.compareOrig) {
@@ -125,7 +132,8 @@ export function renderCanvas() {
 
   const customBg = !APP.compareOrig && sc.canvasBgHex ? sc.canvasBgHex : bgObj.bg;
   const isTransBg = !APP.compareOrig && Boolean(sc.canvasTransparent);
-  const bgRect = isTransBg ? "" : `<rect x="0" y="0" width="${vw}" height="${vh}" fill="${APP.compareOrig ? "#ffffff" : customBg}"/>`;
+  const bgRect = isTransBg ? "" : `<rect data-bg-rect="1" x="0" y="0" width="${vw}" height="${totalH}" fill="${APP.compareOrig ? "#ffffff" : customBg}"/>`;
+  const captionXml = capSpec ? buildCaptionLayerMarkup(vw, vh, capSpec, false) : "";
   svg.innerHTML = `
     <defs>
       <pattern id="sfs_dotgrid" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="9" cy="9" r="0.9" fill="#cbd5e1" opacity="0.75"/></pattern>
@@ -138,6 +146,7 @@ export function renderCanvas() {
       <g id="atomsLayer"></g>
       <g id="passiveOverLayer" pointer-events="none">${fig.passiveOver || ""}</g>
       <g id="addedLayer"></g>
+      ${captionXml ? `<g id="captionAreaLayer">${captionXml}</g>` : ""}
     </g>
     <g id="aiMarkersLayer" pointer-events="none"></g>
     <g id="overlapLayer" pointer-events="none"></g>
@@ -462,33 +471,89 @@ export function renderSelectionOverlay(ovHost, fig) {
     }
   }
 
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const id of ids) {
-    const b = APP.bboxMap[id];
-    x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
-    x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
+  const pad = 3;
+  let rx = 0, ry = 0, rw = 12, rh = 12, rotDeg = 0, rcx = 0, rcy = 0;
+  const singleFrame = ids.length === 1 ? getSingleItemOrientedFrame(ids[0], fig) : null;
+  if (singleFrame) {
+    rx = singleFrame.lx - pad;
+    ry = singleFrame.ly - pad;
+    rw = Math.max(singleFrame.lw + pad * 2, 12);
+    rh = Math.max(singleFrame.lh + pad * 2, 12);
+    rotDeg = singleFrame.rot;
+    rcx = singleFrame.cx;
+    rcy = singleFrame.cy;
+  } else {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const id of ids) {
+      const b = APP.bboxMap[id];
+      x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
+      x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
+    }
+    rx = x0 - pad; ry = y0 - pad;
+    rw = Math.max(x1 - x0 + pad * 2, 12); rh = Math.max(y1 - y0 + pad * 2, 12);
   }
-  const pad = 3, rx = x0 - pad, ry = y0 - pad;
-  const rw = Math.max(x1 - x0 + pad * 2, 12), rh = Math.max(y1 - y0 + pad * 2, 12);
+
   const g = document.createElementNS(ns, "g");
   g.setAttribute("id", "selBoxG");
+  if (Math.abs(rotDeg) > 0.01) {
+    const baseTf = `rotate(${rotDeg.toFixed(2)} ${rcx.toFixed(1)} ${rcy.toFixed(1)})`;
+    g.setAttribute("transform", baseTf);
+    g.dataset.baseTransform = baseTf;
+  }
   const locked = ids.every((id) => isLocked(id, fig));
   const sc = locked ? "#f59e0b" : (ids.length === 1 && findItem(ids[0], fig)?.isAiRegion ? "#0f766e" : "#1e56c5");
   g.innerHTML = `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" fill="none" stroke="${sc}" stroke-width="1.4" ${locked ? 'stroke-dasharray="4 3"' : ""} pointer-events="none"/>`;
 
   if (!locked) {
-    renderTransformHandles(g, rx, ry, rw, rh, ids, sc, coarse, fig);
+    renderTransformHandles(g, rx, ry, rw, rh, ids, sc, coarse, fig, { rot: rotDeg, cx: rcx, cy: rcy });
+    if (ids.length === 1) {
+      const single = findItem(ids[0], fig);
+      if (single?.shapeType === "geo_editable_path") {
+        const toSvg = (cx, cy) => {
+          const svg = document.getElementById("mainSvg");
+          const r = svg.getBoundingClientRect();
+          const vb = (svg.getAttribute("viewBox") || "0 0 900 540").split(/[\s,]+/).map(Number);
+          let px = (vb[0] || 0) + (cx - r.left) * ((vb[2] || 900) / Math.max(r.width, 1));
+          let py = (vb[1] || 0) + (cy - r.top) * ((vb[3] || 540) / Math.max(r.height, 1));
+          if (Math.abs(rotDeg) > 0.01) {
+            const a = (-rotDeg * Math.PI) / 180;
+            const dx = px - rcx, dy = py - rcy;
+            px = rcx + dx * Math.cos(a) - dy * Math.sin(a);
+            py = rcy + dx * Math.sin(a) + dy * Math.cos(a);
+          }
+          return { x: px, y: py };
+        };
+        renderEditablePathHandles(g, single, toSvg, renderCanvas);
+      }
+    }
   }
   ovHost.appendChild(g);
 }
 
-export function serializeCleanSvg() {
-  const clone = document.getElementById("mainSvg").cloneNode(true);
+export function serializeCleanSvg(opts = {}) {
+  const mainSvg = document.getElementById("mainSvg");
+  const clone = mainSvg.cloneNode(true);
   ["overlayLayer", "draftLayer", "aiMarkersLayer", "snapGuidesLayer", "overlapLayer", "ctxHoverLayer"].forEach((id) => {
     const el = clone.querySelector(`#${id}`);
     if (el) el.remove();
   });
-  clone.querySelectorAll('[data-hit-pad="1"], [data-hidden="1"]').forEach((el) => el.remove());
+  clone.querySelectorAll('[data-hit-pad="1"], [data-hidden="1"], [data-caption-helper="1"]').forEach((el) => el.remove());
+  const fig = getCurFig();
+  const sc = fig ? getScene(fig.id) : null;
+  const capSpec = getCaptionAreaSpec(sc);
+  const includeCap = opts.includeCaption ?? (capSpec ? capSpec.includeInExport : false);
+  if (capSpec && !includeCap) {
+    clone.querySelector("#captionAreaLayer")?.remove();
+    const bw = Number(mainSvg.dataset.baseWidth || fig?.width || 900);
+    const bh = Number(mainSvg.dataset.baseHeight || fig?.height || 540);
+    clone.setAttribute("viewBox", `0 0 ${bw} ${bh}`);
+    clone.setAttribute("width", String(bw));
+    clone.setAttribute("height", String(bh));
+    const bgr = clone.querySelector('[data-bg-rect="1"]');
+    if (bgr) bgr.setAttribute("height", String(bh));
+  }
+  clone.removeAttribute("data-base-height");
+  clone.removeAttribute("data-base-width");
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);

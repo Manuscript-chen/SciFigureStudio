@@ -12,6 +12,7 @@ import {
   pushHistory,
   showToast,
 } from "/js/state.js";
+import { reindexPanels } from "/js/panel-layout-ops.js";
 export { canExplodeBlock, explodeSelectedBlock } from "/js/svg-explode.js";
 
 export function translateConnectorItem(it, dx, dy) {
@@ -49,7 +50,10 @@ export function exitFormatPainter() {
 }
 
 export function setTool(tool) {
-  if (tool !== "select") exitFormatPainter();
+  if (tool !== "select") {
+    exitFormatPainter();
+    document.getElementById("onboardCard")?.classList.add("is-hidden");
+  }
   APP.tool = tool;
   document.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
   document.querySelectorAll("[data-mtool]").forEach((b) => b.classList.toggle("active", b.dataset.mtool === tool));
@@ -364,13 +368,16 @@ export function deleteSelected() {
   const unlocked = APP.selectedIds.filter((id) => !isLocked(id, fig));
   if (!unlocked.length) { showToast("选中对象已锁定"); return; }
   pushHistory();
+  let touchedPanel = false;
   for (const id of unlocked) {
     const it = findItem(id, fig);
     if (!it) continue;
+    if (it.isPanelContainer || it.isPanelLabel) touchedPanel = true;
     if (it.isAdded) sc.addedItems = sc.addedItems.filter((x) => x.id !== id);
     else if (it.isAiRegion) { sc.aiRegions = sc.aiRegions.filter((x) => x.id !== id); delete sc.blocks[id]; }
     else getBc(fig.id, id).hidden = true;
   }
+  if (touchedPanel) reindexPanels(sc);
   pruneSceneGroups(sc, fig);
   APP.selectedIds = [];
   commitChange(); showToast("已删除");

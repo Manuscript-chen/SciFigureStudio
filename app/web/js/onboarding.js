@@ -1,7 +1,8 @@
 /* Empty-Canvas Scene Preset Starter Card & Multi-Panel Composite Figure Grid Presets (SCI-6) */
 
 import { setStyleProfile } from "/js/ai-config-ui.js";
-import { APP, apiPost, commitChange, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
+import { PANEL_PRESETS, applyCustomGridLayout } from "/js/panel-layout-ops.js";
+import { APP, apiPost, getCurFig, getScene, showToast } from "/js/state.js";
 
 const SCENE_PRESETS = [
   { id: "nsfc", title: "国自然 / 大创技术路线", sub: "960 × 540 · 素蓝青架构", w: 960, h: 540, profile: "nsfc", query: "国自然" },
@@ -80,104 +81,21 @@ function _isBlankCanvas(fig, sc) {
 }
 
 export async function applyCompositePanelLayout(layoutId, { preferNewCanvas = false } = {}) {
-  const layout = COMPOSITE_LAYOUTS.find((x) => x.id === layoutId);
-  if (!layout) return;
-  let fig = getCurFig();
-  let sc = fig ? getScene(fig.id) : null;
-  let createdFresh = false;
-  if (preferNewCanvas && fig && sc && !_isBlankOrPanelOnly(fig, sc) && typeof _cb.createBlankFigure === "function") {
-    fig = await _cb.createBlankFigure(`复合图 · ${layout.title}`, layout.w, layout.h);
-    if (!fig) return;
-    sc = getScene(fig.id);
-    createdFresh = true;
-  }
-  if (!fig || !sc) return;
-
-  _dismissed.add(fig.id);
-  const needsResize = !createdFresh && (Math.round(fig.width || 0) !== layout.w || Math.round(fig.height || 0) !== layout.h);
-  fig.width = layout.w;
-  fig.height = layout.h;
-  fig.viewBox = `0 0 ${layout.w} ${layout.h}`;
-  if (needsResize) {
-    const opRes = await apiPost("/api/ops", {
-      figId: fig.id, actor: "human", senderId: APP.clientId, note: `多面板拼版 ${layout.title}`,
-      ops: [{ op: "set_canvas", width: layout.w, height: layout.h }],
-    }).catch((err) => { console.warn("composite set_canvas skipped:", err); return null; });
-    if (opRes?.version) sc.version = opRes.version;
-  }
-  pushHistory();
-  sc.addedItems = (sc.addedItems || []).filter((a) => !String(a.id || "").startsWith("add_panel_"));
-
-  const ts = Date.now().toString(36).slice(-4);
-  for (const p of layout.panels) {
-    sc.addedItems.push({
-      id: `add_panel_box_${p.key}_${ts}`,
-      isAdded: true,
-      addType: "shape",
-      kind: "plate",
-      shapeType: "dashed_frame",
-      label: `子图面板 ${p.key}`,
-      x: p.x,
-      y: p.y,
-      w: p.w,
-      h: p.h,
-      rx: 6,
-      rotate: 0,
-      fillMode: "solid",
-      fillHex: "#f8fafc",
-      fillOpacity: 0.32,
-      strokeMode: "solid",
-      strokeHex: "#cbd5e1",
-      strokeWidth: 1.2,
-      strokeDash: "6,4",
-      zOffset: -4,
-      locked: false,
-    });
-    sc.addedItems.push({
-      id: `add_panel_lbl_${p.key}_${ts}`,
-      isAdded: true,
-      addType: "text",
-      kind: "text",
-      label: `面板角标 ${p.key}`,
-      x: p.x + 8,
-      y: p.y + 6,
-      w: 28,
-      h: 26,
-      text: p.key,
-      fontFamily: "Arial, Helvetica, sans-serif",
-      fontSize: 18,
-      lineHeight: 1.15,
-      letterSpacing: 0,
-      bold: true,
-      italic: false,
-      underline: false,
-      strike: false,
-      vertical: false,
-      textAlign: "start",
-      valign: "top",
-      colorHex: "#0f172a",
-      whiteHalo: false,
-      boxFill: "",
-      boxStroke: "",
-      borderWidth: 0,
-      borderDash: "none",
-      rx: 0,
-      padX: 4,
-      padY: 2,
-      effect: "none",
-      rotate: 0,
-      zOffset: 30,
-      locked: false,
-    });
-  }
-
-  APP.selectedIds = [];
-  setStyleProfile("nature_science");
+  const preset = PANEL_PRESETS.find((x) => x.id === layoutId);
+  if (!preset) return;
+  const fig = getCurFig();
+  if (fig) _dismissed.add(fig.id);
+  await applyCustomGridLayout(
+    {
+      title: `复合图 · ${preset.title}`,
+      rows: preset.rows, cols: preset.cols,
+      width: preset.w, height: preset.h,
+      margin: 24, gutter: 18, labelStyle: "lower",
+      cells: preset.cells.map((c) => ({ ...c })),
+    },
+    { preferNewCanvas, createBlankFigure: _cb.createBlankFigure, fitViewport: _cb.fitViewport },
+  );
   syncOnboardingCard();
-  commitChange();
-  _cb.fitViewport();
-  const keys = layout.panels.map((p) => p.key).join("/");
-  showToast(`已生成 ${layout.title}（${layout.w}×${layout.h}，含 ${keys} 角标）`);
 }
 
 function _ensureCard() {

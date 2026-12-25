@@ -10,8 +10,16 @@ from __future__ import annotations
 import pathlib
 import re
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
+from prompt_orchestrator import (
+    VALID_STAGES,
+    build_staged_prompt_sections,
+    extract_figure_style_decisions,
+    format_style_decisions_block,
+    format_style_profile_short_summary,
+    preflight_check_prompt,
+)
 from style_profile_loader import format_style_profile_block, resolve_style_profile
 
 PROMPT_VERSION = "v4.0"
@@ -101,6 +109,8 @@ def build_canvas_ai_prompt(
     is_followup: bool = False,
     style_profile: str = "auto",
     blind_create: bool = False,
+    stage: str = "auto",
+    limits_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Build transparent, versioned generic system prompt for in-app SciFigureStudio AI."""
     fig_id = fig_meta.get("id", "fig_1")
@@ -110,6 +120,11 @@ def build_canvas_ai_prompt(
     resolved_prof = resolve_style_profile(style_profile, instruction)
     prof_id = resolved_prof["id"] if resolved_prof else "auto"
     prof_block = format_style_profile_block(resolved_prof)
+    injected_profiles = [prof_id] if prof_id != "auto" else []
+    eff_stage = str(stage or "auto").strip().lower()
+    if eff_stage not in VALID_STAGES:
+        eff_stage = "auto"
+    style_decisions = extract_figure_style_decisions(fig_meta, sc)
     cur_elem_count = len(fig_meta.get("blocks") or []) + len(sc.get("addedItems") or [])
     wants_new_fig = bool(blind_create) or (
         not ref_image_path and not is_followup and (
@@ -129,12 +144,31 @@ def build_canvas_ai_prompt(
         mem_lines.append("用户长期偏好：\n" + "\n".join(f"- {s}" for s in user_prefs))
     mem_block = ("\n\n" + "\n\n".join(mem_lines)) if mem_lines else ""
 
-    if ref_image_path and selected_ids and cur_elem_count > 10:
+    independent_ctx = False
+    matched_protos: List[Dict[str, Any]] = []
+    sections: List[Dict[str, Any]] = []
+    local_refine = bool(selected_ids) and not bool(blind_create)
+
+    if eff_stage != "auto":
         snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids)
+        sections, independent_ctx, matched_protos = build_staged_prompt_sections(
+            stage=eff_stage, fig_meta=fig_meta, sc=sc, instruction=instruction,
+            selected_ids=selected_ids, server_url=server_url, tools_py=tools_py,
+            py_exe=py_exe, resolved_prof=resolved_prof, mem_block=mem_block,
+            snap=snap, ops_cheatsheet=_CANVAS_OPS_CHEATSHEET, prompt_version=PROMPT_VERSION,
+        )
+        prompt = "\n".join(s["text"] for s in sections if s.get("text"))
+    elif local_refine:
+        snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids)
+        step1_line = (
+            f"1. 查看参考图：`{ref_image_path}`（仅对照选中元素的字号、对齐、颜色、位置或标注细节）；\n"
+            if ref_image_path
+            else "1. 当前未附加参考图，直接依据选中元素快照与用户要求执行局部精修（严禁改动任何未选中元素）；\n"
+        )
         prompt = (
             f"你是 SciFigureStudio（v{PROMPT_VERSION}）局部精修专家。用户已在现有成熟画布（{cur_elem_count} 个元素）上框选了特定元素 `selected_ids={selected_ids}`，要求对照参考图仅做【局部微调】，**严禁推倒重建或修改未选中元素**！\n"
             "【硬性工具预算上限（防循环超时）】全流程最多调用 `1 次读参考图 + 1 次 inspect --ids + 1 次 write_file + 1 次 apply --ops-file` 即收尾，**严禁在选区微调中跑多轮 render/zoom 循环**！\n"
-            f"1. 查看参考图：`{ref_image_path}`（仅对照选中元素的字号、对齐、颜色、位置或标注细节）；\n"
+            f"{step1_line}"
             f"2. 如需读取选中元素的完整属性，只调用 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id} --ids {','.join(selected_ids[:12])}`（**严禁 `read_file` 读取含巨型 Base64 的 `*_scene.json`！**）；\n"
             f"3. 将针对 `selected_ids` 的 `update_item`/`move`/`edit_text` 数组写入 `drafts/tmp_ops_{fig_id}.json`，调用 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"局部对照精修\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"` 落盘，随后用 2 句简洁中文汇报结果即刻结束。\n\n"
             f"【选中元素快照】\n{snap}\n\n"
@@ -224,8 +258,12 @@ def build_canvas_ai_prompt(
         )
     elif is_followup:
         snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids)
+        prof_short = format_style_profile_short_summary(resolved_prof)
+        dec_block = format_style_decisions_block(style_decisions)
         prompt = (
             f"【当前最新画布快照（fig={fig_id}）】\n{snap}\n\n"
+            f"{prof_short}"
+            f"{dec_block}\n"
             f"选中范围：{sel_note}\n"
             f"用户新要求：{instruction}\n\n"
             "【极速响应要求】纯咨询/提问请直接用简洁中文回答（不调用任何命令）；**严禁直接 `read_file` 读取 `editable/.studio_scenes/*_scene.json`（内含巨型 Base64 缓存必阻塞）**；"
@@ -252,13 +290,39 @@ def build_canvas_ai_prompt(
             f"{mem_block}"
         )
 
+    if not sections:
+        # Tag auto-branch sections cleanly for preflight length/token auditing without altering prose
+        body_wo_prof = prompt.replace(prof_block, "") if prof_block else prompt
+        body_wo_mem = body_wo_prof.replace(mem_block, "") if mem_block else body_wo_prof
+        has_ops = _CANVAS_OPS_CHEATSHEET in body_wo_mem
+        main_rules_txt = body_wo_mem.replace(_CANVAS_OPS_CHEATSHEET, "") if has_ops else body_wo_mem
+        sections = [{"id": "main_branch_rules", "label": "主分支规则与工作流", "category": "main_rules", "text": main_rules_txt}]
+        if has_ops:
+            sections.append({"id": "canvas_ops_cheatsheet", "label": "画布原语速查表", "category": "main_rules", "text": _CANVAS_OPS_CHEATSHEET})
+        if prof_block:
+            sections.append({"id": "style_profile", "label": f"风格包({prof_id})", "category": "style_profile", "text": prof_block})
+        if mem_block:
+            sections.append({"id": "memories", "label": "项目与用户记忆", "category": "memories", "text": mem_block})
+
+    preflight = preflight_check_prompt(
+        sections, stage=eff_stage, injected_profiles=injected_profiles, limits_override=limits_override,
+    )
+
     return {
         "promptVersion": PROMPT_VERSION,
         "figId": fig_id,
         "figName": fig_meta.get("name", fig_id),
         "selectedIds": list(selected_ids),
         "refImagePath": ref_image_path,
+        "stage": eff_stage,
+        "independentContext": independent_ctx,
         "styleProfile": prof_id,
+        "styleProfileInjected": prof_id,
+        "injectedProfiles": injected_profiles,
+        "styleDecisions": style_decisions,
+        "matchedPrototypes": matched_protos,
+        "preflight": preflight,
+        "localRefineMode": local_refine,
         "blindCreate": wants_new_fig,
         "projectRulesCount": len(proj_rules),
         "userPreferencesCount": len(user_prefs),
@@ -266,9 +330,16 @@ def build_canvas_ai_prompt(
             "blockCount": cur_elem_count,
             "memoryCount": len(proj_rules) + len(user_prefs),
             "promptVersion": PROMPT_VERSION,
+            "stage": eff_stage,
+            "independentContext": independent_ctx,
             "hasRefImage": bool(ref_image_path),
             "styleProfile": prof_id,
+            "styleProfileInjected": prof_id,
+            "localRefineMode": local_refine,
             "blindCreate": wants_new_fig,
+            "totalChars": preflight["totalChars"],
+            "estTokens": preflight["estTokens"],
+            "preflightOk": preflight["ok"],
         },
         "prompt": prompt,
     }

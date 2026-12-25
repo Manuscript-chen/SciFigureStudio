@@ -6,7 +6,10 @@ import { openChartModal } from "/js/chart-modal.js";
 import { closeContextMenu, openContextMenu, updateFloatBar } from "/js/context-menu.js";
 import { openMathModal } from "/js/math-modal.js";
 import { addConnectorWaypointAt, clearConnectorGuides, registerConnectorEditCallbacks, snapConnectorEnd, snapConnectorStart } from "/js/connector-edit.js";
+import { openLayoutModal } from "/js/panel-composer.js";
+import { reindexPanels } from "/js/panel-layout-ops.js";
 import { isPickSelectable, syncPickBar, togglePickMember } from "/js/pick-mode.js";
+import { computeSnap } from "/js/snap-guides.js";
 import { APP, commitChange, expandWithGroups, findItem, getBc, getCurFig, getScene, hexRgba, isLocked, pushHistory, showToast } from "/js/state.js";
 import { composeTransform, renderCanvas } from "/js/svg-render.js";
 import { buildConnectorItem, buildShapeItem, renderConnectorMarkup, renderShapeMarkup } from "/js/svg-shapes.js";
@@ -30,48 +33,7 @@ export function clientToSvg(cx, cy) {
   return { x: (vb[0] || 0) + (cx - r.left) * ((vb[2] || 900) / Math.max(r.width, 1)), y: (vb[1] || 0) + (cy - r.top) * ((vb[3] || 540) / Math.max(r.height, 1)) };
 }
 
-export function computeSnap(movingIds, rawDdx, rawDdy) {
-  const snapLayer = document.getElementById("snapGuidesLayer");
-  if (snapLayer) snapLayer.innerHTML = "";
-  if (!APP.snapEnabled) return { ddx: rawDdx, ddy: rawDdy };
-
-  const moveSet = new Set(movingIds);
-  let mx0 = Infinity, my0 = Infinity, mx1 = -Infinity, my1 = -Infinity;
-  for (const id of movingIds) {
-    const b = APP.bboxMap[id];
-    if (!b) continue;
-    mx0 = Math.min(mx0, b.x); my0 = Math.min(my0, b.y);
-    mx1 = Math.max(mx1, b.x + b.width); my1 = Math.max(my1, b.y + b.height);
-  }
-  if (!Number.isFinite(mx0)) return { ddx: rawDdx, ddy: rawDdy };
-  const bx0 = mx0 + rawDdx, bx1 = mx1 + rawDdx, bcx = (bx0 + bx1) / 2;
-  const by0 = my0 + rawDdy, by1 = my1 + rawDdy, bcy = (by0 + by1) / 2;
-
-  const THR = 5.5;
-  let bestDx = null, bestSnapX = null, bestDy = null, bestSnapY = null;
-  for (const [oid, ob] of Object.entries(APP.bboxMap)) {
-    if (moveSet.has(oid) || ob.width < 4) continue;
-    for (const tx of [ob.x, ob.x + ob.width / 2, ob.x + ob.width]) {
-      for (const sx of [bx0, bcx, bx1]) {
-        const d = tx - sx;
-        if (Math.abs(d) <= THR && (bestDx === null || Math.abs(d) < Math.abs(bestDx))) { bestDx = d; bestSnapX = tx; }
-      }
-    }
-    for (const ty of [ob.y, ob.y + ob.height / 2, ob.y + ob.height]) {
-      for (const sy of [by0, bcy, by1]) {
-        const d = ty - sy;
-        if (Math.abs(d) <= THR && (bestDy === null || Math.abs(d) < Math.abs(bestDy))) { bestDy = d; bestSnapY = ty; }
-      }
-    }
-  }
-  const fig = getCurFig();
-  const vw = fig?.width || 900, vh = fig?.height || 540;
-  let guides = "";
-  if (bestSnapX !== null) guides += `<line x1="${bestSnapX.toFixed(1)}" y1="0" x2="${bestSnapX.toFixed(1)}" y2="${vh}" stroke="#e11d48" stroke-width="1" stroke-dasharray="4 3"/>`;
-  if (bestSnapY !== null) guides += `<line x1="0" y1="${bestSnapY.toFixed(1)}" x2="${vw}" y2="${bestSnapY.toFixed(1)}" stroke="#e11d48" stroke-width="1" stroke-dasharray="4 3"/>`;
-  if (snapLayer && guides) snapLayer.innerHTML = guides;
-  return { ddx: rawDdx + (bestDx || 0), ddy: rawDdy + (bestDy || 0) };
-}
+export { computeSnap };
 
 export function bindElementEvents(g, item) {
   g.addEventListener("mousemove", (e) => {
@@ -182,8 +144,18 @@ export function startMoveDrag(e, narrowClickId = null, onClickNoMove = null) {
   const startSvg = clientToSvg(e.clientX, e.clientY);
   const ids = APP.selectedIds.filter((id) => !isLocked(id, fig));
   if (!ids.length) return;
+  const moveIds = new Set(ids);
+  let movedPanel = false;
+  for (const id of ids) {
+    const it = findItem(id, fig);
+    if (it?.isPanelContainer) {
+      movedPanel = true;
+      if (it.panelLabelId) moveIds.add(it.panelLabelId);
+      for (const cid of (it.panelContentIds || [])) moveIds.add(cid);
+    }
+  }
 
-  const snap = ids.map((id) => {
+  const snap = [...moveIds].map((id) => {
     const it = findItem(id, fig);
     if (!it) return null;
     if (it.isAdded) return { id, kind: "added", it, x: Number(it.x) || 0, y: Number(it.y) || 0, x2: Number(it.x2) || 0, y2: Number(it.y2) || 0, wps: Array.isArray(it.waypoints) ? it.waypoints.map((p) => [...p]) : null };
@@ -220,7 +192,10 @@ export function startMoveDrag(e, narrowClickId = null, onClickNoMove = null) {
       }
     }
     const selG = document.getElementById("selBoxG");
-    if (selG) selG.setAttribute("transform", `translate(${ddx.toFixed(1)},${ddy.toFixed(1)})`);
+    if (selG) {
+      const baseTf = selG.dataset.baseTransform || "";
+      selG.setAttribute("transform", baseTf ? `translate(${ddx.toFixed(1)},${ddy.toFixed(1)}) ${baseTf}` : `translate(${ddx.toFixed(1)},${ddy.toFixed(1)})`);
+    }
   }
   function cleanup(commit) {
     window.removeEventListener("pointermove", onMove);
@@ -230,7 +205,10 @@ export function startMoveDrag(e, narrowClickId = null, onClickNoMove = null) {
     const gl = document.getElementById("snapGuidesLayer");
     if (gl) gl.innerHTML = "";
     if (APP.dragMode === "move") APP.dragMode = null;
-    if (commit && moved) commitChange();
+    if (commit && moved) {
+      if (movedPanel) reindexPanels(getScene(fig.id));
+      commitChange();
+    }
     else if (!commit && moved) renderCanvas();
     else if (commit && !moved && onClickNoMove) onClickNoMove();
     else if (commit && !moved && narrowClickId) {
@@ -293,6 +271,13 @@ export function initStageEvents() {
     window.addEventListener("pointerup", ou);
     window.addEventListener("pointercancel", ou);
   }
+
+  stage.addEventListener("dblclick", (e) => {
+    if (e.target.closest("#captionAreaLayer")) {
+      e.stopPropagation();
+      openLayoutModal();
+    }
+  });
 
   stage.addEventListener("contextmenu", (e) => {
     if (e.target.closest(".ai-drawer")) return;

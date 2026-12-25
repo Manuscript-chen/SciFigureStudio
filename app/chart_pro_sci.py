@@ -7,6 +7,12 @@ driven entirely by editable CSV data and JSON styleSpec. Zero single-figure hard
 from __future__ import annotations
 
 from chart_fonts import font_kwargs
+from chart_realistic_data import (
+    compute_hillshade_rgb,
+    draw_constraint_boundary,
+    generate_realistic_scatter_manifold,
+    generate_realistic_surface_field,
+)
 import math
 from typing import Any, Callable, Dict, List, Tuple
 
@@ -152,7 +158,7 @@ def _parse_surface_grid(
         phase = float(w.get("phase", 0.0))
         Z += amp * np.sin(2.0 * math.pi * (fx * xn + fy * yn) + phase)
     if not (spec.get("gaussians") or spec.get("waves") or spec.get("slopeX") or spec.get("slopeY") or spec.get("quadX") or spec.get("quadY")):
-        Z = np.sin(math.pi * xn) * np.cos(math.pi * yn)
+        X, Y, Z = generate_realistic_surface_field(xlim, ylim, nx=max(nx, 72), ny=max(ny, 72), spec=spec)
     if spec.get("clipZ") and len(spec["clipZ"]) == 2:
         Z = np.clip(Z, float(spec["clipZ"][0]), float(spec["clipZ"][1]))
     return X, Y, Z
@@ -293,6 +299,11 @@ def draw_contour_annotated(
     cf = None
     if spec.get("filled", True):
         cf = ax.contourf(X, Y, Z, levels=levels, cmap=cmap, vmin=spec.get("vmin"), vmax=spec.get("vmax"), alpha=float(spec.get("alpha", 0.92)), zorder=1)
+        if spec.get("hillshade", False):
+            import matplotlib as _mpl
+            cm_obj = _mpl.colormaps.get_cmap(cmap) if isinstance(cmap, str) else cmap
+            hs_rgb = compute_hillshade_rgb(Z, cm_obj, blend_weight=float(spec.get("hillshadeWeight", 0.34)))
+            ax.imshow(hs_rgb, extent=[float(X[0, 0]), float(X[0, -1]), float(Y[0, 0]), float(Y[-1, 0])], origin="lower", aspect="auto", alpha=float(spec.get("hillshadeAlpha", 0.85)), zorder=1.2)
     fs = float(opts.get("fontSize", 9.0))
     if spec.get("showLines", True):
         line_levels = spec.get("lineLevels", levels)
@@ -354,6 +365,15 @@ def draw_contour_annotated(
         ax.add_patch(Circle((float(ci.get("x", 0)), float(ci.get("y", 0))), float(ci.get("r", 1)), facecolor=ci.get("fill", "none"), edgecolor=ci.get("stroke", "#111827"), lw=float(ci.get("lw", 1.2)), ls=str(ci.get("ls", "-")), zorder=4))
     for bx in spec.get("boxes") or []:
         ax.add_patch(Rectangle((float(bx["x"]), float(bx["y"])), float(bx["w"]), float(bx["h"]), facecolor=bx.get("fill", "none"), edgecolor=bx.get("stroke", "#111827"), lw=float(bx.get("lw", 1.3)), ls=str(bx.get("ls", "--")), zorder=4))
+    cb_raw = spec.get("constraintBoundary") or spec.get("constraintBoundaries")
+    if isinstance(cb_raw, dict):
+        cb_raw = [cb_raw]
+    if isinstance(cb_raw, list):
+        xl_b = (float(np.min(X)), float(np.max(X)))
+        yl_b = (float(np.min(Y)), float(np.max(Y)))
+        for cb_item in cb_raw:
+            if isinstance(cb_item, dict):
+                draw_constraint_boundary(ax, cb_item, xl_b, yl_b)
 
     if spec.get("axisEqual", False):
         ax.set_aspect("equal", adjustable="box")
@@ -444,6 +464,8 @@ def draw_scatter_field_2d(
     ax = fig.add_subplot(111)
     if spec.get("lattice"):
         xs, ys, vs = _generate_lattice_points(spec["lattice"])
+    elif len(rows) < 6 or spec.get("realisticMock"):
+        xs, ys, vs = generate_realistic_scatter_manifold(spec)
     else:
         xs = np.array([_f(r[0], 0.0) for r in rows], dtype=float)
         ys = np.array([_f(r[1], 0.0) for r in rows if len(r) > 1], dtype=float)

@@ -315,9 +315,20 @@ def handle_render_request(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str,
             cmp_out_p = rp
 
     cmp_crop = body.get("compareCrop") or None
+    cmp_regions = body.get("compareRegions") or None
+    auto_panels = bool(body.get("autoPanels", True))
+    crop_cfg_raw = str(body.get("cropConfig") or "").strip()
+    crop_cfg_p = None
+    if crop_cfg_raw:
+        ok_cc, code_cc, rp = validate_safe_path(crop_cfg_raw, must_exist=True, expect_dir=False)
+        if not ok_cc or rp is None:
+            return 400, {"ok": False, "code": code_cc, "error": f"Blocked cropConfig: {crop_cfg_raw}"}
+        crop_cfg_p = rp
     res = render_live_figure(
         f"http://127.0.0.1:{rt.port}", rt.store, fid,
-        out_png=out_p, compare_ref=cmp_p, compare_out=cmp_out_p, compare_crop=cmp_crop, scale=scale,
+        out_png=out_p, compare_ref=cmp_p, compare_out=cmp_out_p,
+        compare_crop=cmp_crop, compare_regions=cmp_regions, auto_panels=auto_panels,
+        crop_config_path=crop_cfg_p, scale=scale,
     )
     return (200 if res.get("ok") else 500), res
 

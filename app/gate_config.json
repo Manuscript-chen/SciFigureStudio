@@ -1,0 +1,26 @@
+{
+  "visualFidelity": {
+    "minColorHistCorr": 0.65,
+    "minTextureRatio": 0.45,
+    "minGrayCorr": 0.55,
+    "localPanelMinColorHistCorr": 0.60,
+    "localPanelMinTextureRatio": 0.40,
+    "localPanelMinGrayCorr": 0.50
+  },
+  "structural": {
+    "maxBorderedContainerNestingDepth": 2,
+    "maxContainerAreaRatio": 0.65,
+    "minFontSizePx": 8.0,
+    "minLineWidthPx": 0.5,
+    "minContainerDimPx": 24.0
+  },
+  "exportLegibility": {
+    "minAcceptablePt": 5.0,
+    "recommendedPt": 7.0,
+    "targetsMm": {
+      "single_col_89mm": 89.0,
+      "nsfc_a4_154mm": 154.0,
+      "full_width_183mm": 183.0
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "schema": "scifigure-benchmark-crop-config-v1",
+  "description": "Fixed body-only compare-crop definitions [x, y, w, h] (normalized 0..1 or pixels) for benchmark figures. Ad-hoc CLI --compare-crop values not registered here are flagged as non-fixed calibration and blocked from built-in template promotion.",
+  "crops": {
+    "oa_13_alphafold_p2": {
+      "crop": [0.0, 0.0, 1.0, 0.79],
+      "reason": "Exclude double-column journal figure caption below artwork body",
+      "registeredAt": "2026-12-25"
+    },
+    "oa_14_alphafold_p4": {
+      "crop": [0.0, 0.0, 1.0, 0.855],
+      "reason": "Exclude bottom journal caption strip",
+      "registeredAt": "2026-12-25"
+    },
+    "oa_22_fluoride_p3": {
+      "crop": [0.0, 0.0, 1.0, 0.862],
+      "reason": "Exclude bottom journal caption strip",
+      "registeredAt": "2026-12-25"
+    },
+    "oa_23_dengue_p3": {
+      "crop": [0.0, 0.0, 1.0, 0.84],
+      "reason": "Exclude bottom journal caption strip",
+      "registeredAt": "2026-12-25"
+    },
+    "oa_25_cortex_p3": {
+      "crop": [0.0, 0.0, 1.0, 0.758],
+      "reason": "Exclude bottom journal caption strip",
+      "registeredAt": "2026-12-25"
+    }
+  }
+}

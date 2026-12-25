@@ -23,6 +23,9 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from storage_guard import atomic_write_json, load_json_checked, validate_safe_path
 from svg_sanitizer import sanitize_svg_markup
+from optics_primitives import apply_optics_op
+from scene_storage import generate_lossless_preview, store_asset_bytes
+from svg_exploder import explode_raw_svg_item
 
 LOGGER = logging.getLogger("scifigure.ops_extra")
 
@@ -455,11 +458,13 @@ def exec_extra_op(
             ext = ap.suffix.lower()
             mime = "image/svg+xml" if ext == ".svg" else ("image/jpeg" if ext in (".jpg", ".jpeg") else ("image/webp" if ext == ".webp" else "image/png"))
         tone = str(op.get("tone") or "").strip().lower()
+        nat_w, nat_h = 0, 0
         if ap.suffix.lower() != ".svg":
             from PIL import Image as _PilImg, ImageEnhance as _PilEnh, ImageOps as _PilOps
             _im = _PilImg.open(io.BytesIO(raw_bytes))
-            _max_dim = max(320, min(2400, int(op.get("max_dim") or 1600)))
-            _need_reencode = max(_im.width, _im.height) > _max_dim or len(raw_bytes) > 650_000
+            nat_w, nat_h = int(_im.width), int(_im.height)
+            # Scientific images NEVER undergo lossy JPEG conversion or destructive downscaling;
+            # optional grayscale tone is saved as lossless PNG only.
             if tone in ("grayscale", "gray", "grey"):
                 _alpha = _im.getchannel("A") if "A" in _im.getbands() else None
                 _g = _PilOps.grayscale(_im.convert("RGB"))
@@ -468,20 +473,15 @@ def exec_extra_op(
                 _im = _g.convert("RGBA") if _alpha is not None else _g.convert("RGB")
                 if _alpha is not None:
                     _im.putalpha(_alpha)
-                _need_reencode = True
-            if _need_reencode:
-                if max(_im.width, _im.height) > _max_dim:
-                    _s = _max_dim / float(max(_im.width, _im.height))
-                    _im = _im.resize((max(1, int(round(_im.width * _s))), max(1, int(round(_im.height * _s)))), _PilImg.Resampling.LANCZOS)
-                _has_alpha = "A" in _im.getbands() and _im.getchannel("A").getextrema()[0] < 250
                 _buf = io.BytesIO()
-                if _has_alpha:
-                    _im.convert("RGBA").save(_buf, format="PNG", optimize=True)
-                    mime = "image/png"
-                else:
-                    _im.convert("RGB").save(_buf, format="JPEG", quality=90, optimize=True)
-                    mime = "image/jpeg"
+                _im.save(_buf, format="PNG", optimize=True)
                 raw_bytes = _buf.getvalue()
+                mime = "image/png"
+        ext_store = ".svg" if mime == "image/svg+xml" else (".jpg" if mime == "image/jpeg" else (".webp" if mime == "image/webp" else ".png"))
+        stored_orig = store_asset_bytes(store.project_dir, raw_bytes, ext=ext_store, prefix="img")
+        prev_info = None
+        if mime != "image/svg+xml" and (max(nat_w, nat_h) > 1600 or len(raw_bytes) > 650_000):
+            prev_info = generate_lossless_preview(store.project_dir, raw_bytes, stored_orig["sha256"], max_dim=1200)
         uri = f"data:{mime};base64," + base64.b64encode(raw_bytes).decode("ascii")
         nid = f"add_img_{uuid.uuid4().hex[:7]}"
         clip_shape = str(op.get("clip_shape") or op.get("clipShape") or ("roundrect" if float(op.get("clip_rx", op.get("rx", 0))) > 0 else "none")).lower()
@@ -490,6 +490,13 @@ def exec_extra_op(
             "label": str(op.get("label") or ap.stem)[:28],
             "sourcePath": str(ap),
             "dataUri": uri,
+            "dataUriRef": stored_orig["assetRef"],
+            "originalSha256": stored_orig["sha256"],
+            "lossless": True,
+            "naturalW": nat_w,
+            "naturalH": nat_h,
+            "previewAssetRef": prev_info["previewRef"] if prev_info else "",
+            "previewUrl": prev_info["previewUrl"] if prev_info else "",
             "x": round(float(op.get("x", 120)), 1), "y": round(float(op.get("y", 100)), 1),
             "w": round(max(24.0, float(op.get("w", 220))), 1), "h": round(max(24.0, float(op.get("h", 160))), 1),
             "rx": float(op.get("rx", op.get("clip_rx", 0))),
@@ -590,5 +597,16 @@ def exec_extra_op(
             item["cornerRadius"] = float(op.get("corner_radius", 6))
         sc.setdefault("addedItems", []).append(item)
         return {"ok": True, "id": nid}
+
+    if act in ("add_optics", "add_geometry", "add_editable_path"):
+        return apply_optics_op(sc, op)
+
+    if act == "explode_raw_svg":
+        return explode_raw_svg_item(
+            sc,
+            item_id=str(op.get("id") or ""),
+            mode=str(op.get("mode") or "auto"),
+            max_atomic=int(op.get("max_atomic", 180)),
+        )
 
     return None

@@ -165,6 +165,17 @@ function _collectScopedDefs(bodyXml, rootG, svgRoot, prefix, ser) {
     const src = rootG.querySelector(`#${esc}`) || svgRoot.querySelector(`#${esc}`);
     if (!src) continue;
     const defCopy = src.cloneNode(true);
+    // Bake CSS-inherited stop-color/stop-opacity on gradient stops so detached defs never lose styling
+    const origStops = Array.from(src.querySelectorAll("stop"));
+    const copyStops = Array.from(defCopy.querySelectorAll("stop"));
+    origStops.forEach((os, si) => {
+      const cs = os.isConnected ? getComputedStyle(os) : null;
+      const dst = copyStops[si];
+      if (!cs || !dst) return;
+      if (!dst.getAttribute("stop-color") && cs.stopColor) dst.setAttribute("stop-color", _rgbToHex(cs.stopColor));
+      if (!dst.getAttribute("stop-opacity") && cs.stopOpacity && parseFloat(cs.stopOpacity) < 0.999) dst.setAttribute("stop-opacity", cs.stopOpacity);
+      dst.removeAttribute("class");
+    });
     const rawXml = ser.serializeToString(defCopy);
     idMap.set(refId, `${prefix}_${refId}`);
     defXmls.push(rawXml);
@@ -186,6 +197,36 @@ export function canExplodeBlock(id) {
   const node = document.querySelector(`.svg-atom[data-bid="${id}"]`);
   if (!node) return false;
   return _collectAtomicChildren(node).length >= 2;
+}
+
+function _collectGroupBreakdown(rootG) {
+  let cur = rootG;
+  for (let depth = 0; depth < 8; depth++) {
+    const kids = Array.from(cur.children || []).filter((ch) => {
+      const tag = ch.tagName.toLowerCase();
+      return !SKIP_TAGS.has(tag) && ch.getAttribute("data-hit-pad") !== "1" && ch.getAttribute("display") !== "none";
+    });
+    if (kids.length === 1 && ["g", "svg"].includes(kids[0].tagName.toLowerCase())) {
+      cur = kids[0];
+      continue;
+    }
+    if (kids.length >= 2) return kids;
+    break;
+  }
+  return [];
+}
+
+function _bakeTreePresentation(origNode, cloneNode, rootG) {
+  const tag = origNode.tagName.toLowerCase();
+  if (ATOM_TAGS.has(tag)) {
+    _bakePresentation(origNode, cloneNode, rootG);
+    return;
+  }
+  const oKids = Array.from(origNode.children || []);
+  const cKids = Array.from(cloneNode.children || []);
+  oKids.forEach((ok, idx) => {
+    if (cKids[idx]) _bakeTreePresentation(ok, cKids[idx], rootG);
+  });
 }
 
 export function explodeSelectedBlock(id = APP.selectedIds[0]) {
@@ -233,8 +274,19 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
   const ser = new XMLSerializer();
   const ts = Date.now().toString(36).slice(-5);
 
+  // Lossless breakdown: <=240 atomic parts explode directly; >240 large SVGs explode cleanly by top visual sub-groups first (zero silent truncation!)
+  let targets = children;
+  let usedGroupMode = false;
+  if (children.length > 240) {
+    const grpKids = _collectGroupBreakdown(rootG);
+    if (grpKids.length >= 2) {
+      targets = grpKids;
+      usedGroupMode = true;
+    }
+  }
+
   pushHistory();
-  children.slice(0, 140).forEach((ch, idx) => {
+  targets.forEach((ch, idx) => {
     const cs = getComputedStyle(ch);
     if (cs.display === "none" || cs.visibility === "hidden") return;
     let bb = null;
@@ -278,7 +330,8 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
     const clone = ch.cloneNode(true);
     clone.removeAttribute("transform");
     clone.removeAttribute("id");
-    _bakePresentation(ch, clone, rootG);
+    if (tag === "g" || tag === "svg") _bakeTreePresentation(ch, clone, rootG);
+    else _bakePresentation(ch, clone, rootG);
     // Re-create ancestor clip-path / mask wrappers (in their own coordinate spaces) so clipped artwork never spills out after exploding
     const chain = [];
     for (let a = ch.parentElement; a && a !== rootG; a = a.parentElement) {
@@ -328,6 +381,8 @@ export function explodeSelectedBlock(id = APP.selectedIds[0]) {
   else getBc(fig.id, id).hidden = true;
   APP.selectedIds = [createdIds[0]];
   commitChange();
-  showToast(`已打散为 ${createdIds.length} 个独立小零件（色彩已原样保留，Ctrl+Z 可复原）`);
+  showToast(usedGroupMode
+    ? `大型矢量已按图层拆分为 ${createdIds.length} 个独立子组（零丢件，可再次点选继续拆解）`
+    : `已打散为 ${createdIds.length} 个独立小零件（色彩已原样保留，Ctrl+Z 可复原）`);
   return true;
 }

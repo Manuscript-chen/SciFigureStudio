@@ -57,6 +57,7 @@ def _summarize_template(t: Dict[str, Any]) -> Dict[str, Any]:
         "height": t.get("height", 540),
         "thumbSvg": t.get("thumbSvg", ""),
         "createdAt": t.get("createdAt", 0),
+        "updatedAt": t.get("updatedAt", t.get("createdAt", 0)),
         "itemCount": len(items) if isinstance(items, list) else int(t.get("itemCount") or 0),
         "summaryOnly": True,
     }
@@ -118,6 +119,7 @@ class TemplatesStore:
             tags = [t.strip() for t in tags.split(",") if t.strip()]
         elif not isinstance(tags, list):
             tags = []
+        now_ms = int(time.time() * 1000)
         entry = {
             "id": str(payload.get("id") or f"utpl_{uuid.uuid4().hex[:8]}"),
             "name": name,
@@ -131,7 +133,10 @@ class TemplatesStore:
             "height": float(payload.get("height") or 540),
             "items": items,
             "thumbSvg": thumb_svg,
+            "provenance": payload.get("provenance") if isinstance(payload.get("provenance"), dict) else {},
+            "structuralAudit": payload.get("structuralAudit") if isinstance(payload.get("structuralAudit"), dict) else {},
             "createdAt": int(time.time()),
+            "updatedAt": now_ms,
         }
         with self._lock:
             tpls = _load_json(self._tpl_path, [])

@@ -5,15 +5,27 @@ side-by-side reference comparisons, and exported SVG/PNG outputs.
 """
 from __future__ import annotations
 
+import datetime
 import io
 import logging
 import pathlib
 import sys
 import threading
 import urllib.parse
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from PIL import Image, ImageDraw, ImageFont
+
+from acceptance_gate import (
+    compute_local_panel_metrics,
+    compute_structural_audit,
+    compute_visual_metrics_arrays,
+    evaluate_acceptance_gate,
+    load_gate_config,
+    normalize_provenance,
+    parse_regions_arg,
+    resolve_compare_crop,
+)
 
 LOGGER = logging.getLogger("scifigure.renderer")
 _RENDER_LOCK = threading.Lock()
@@ -107,47 +119,37 @@ def _make_diff_diagnostics(
     canvas_w: int,
     canvas_h: int,
     compare_crop: Optional[Any] = None,
+    compare_regions: Optional[List[Dict[str, Any]]] = None,
+    gate_cfg: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Build 50/50 overlay + residual heatmap PNG and return (mae, grayCorr, colorHistCorr, textureRatio, topHotspots)."""
+    """Build 50/50 overlay + residual heatmap PNG and return full + local panel visual fidelity diagnostics."""
     try:
         import numpy as np
+        cfg = (gate_cfg or load_gate_config()).get("visualFidelity") or {}
         ref_im = _load_ref_image(ref_path, compare_crop).resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
         ren_im = Image.open(io.BytesIO(rendered_bytes)).convert("RGB").resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
         a = np.asarray(ref_im, dtype=np.float32)
         b = np.asarray(ren_im, dtype=np.float32)
         diff = np.abs(a - b).mean(axis=2)
-        mae = float(diff.mean())
-        ga2d = a.mean(axis=2)
-        gb2d = b.mean(axis=2)
-        ga, gb = ga2d.ravel(), gb2d.ravel()
-        sa, sb = float(ga.std()), float(gb.std())
-        corr = float(np.corrcoef(ga, gb)[0, 1]) if (sa > 1e-4 and sb > 1e-4) else 0.0
+        full_m = compute_visual_metrics_arrays(
+            a, b,
+            min_color=float(cfg.get("minColorHistCorr", 0.65)),
+            min_texture=float(cfg.get("minTextureRatio", 0.45)),
+            min_gray=float(cfg.get("minGrayCorr", 0.55)),
+        )
+        mae = full_m["mae"]
+        corr = full_m["grayCorr"]
+        color_hist_corr = full_m["colorHistCorr"]
+        tex_ratio = full_m["textureRatio"]
+        vis_warns: List[str] = list(full_m["warnings"])
 
-        # Non-white RGB histogram correlation (catches colormap/palette drift that 2D overlaps miss)
-        mask_a = (a.max(axis=2) < 246) | ((a.max(axis=2) - a.min(axis=2)) > 12)
-        mask_b = (b.max(axis=2) < 246) | ((b.max(axis=2) - b.min(axis=2)) > 12)
-        ch_corrs = []
-        for ch in range(3):
-            va = a[..., ch][mask_a] if mask_a.sum() > 200 else a[..., ch].ravel()
-            vb = b[..., ch][mask_b] if mask_b.sum() > 200 else b[..., ch].ravel()
-            ha, _ = np.histogram(va, bins=32, range=(0, 256))
-            hb, _ = np.histogram(vb, bins=32, range=(0, 256))
-            if float(ha.std()) > 1e-4 and float(hb.std()) > 1e-4:
-                ch_corrs.append(float(np.corrcoef(ha, hb)[0, 1]))
-        color_hist_corr = float(np.mean(ch_corrs)) if ch_corrs else 0.0
-
-        # High-frequency Laplacian energy ratio (catches over-smoothed maps/contours or sparse heatmaps)
-        lap_a = np.abs(4.0 * ga2d[1:-1, 1:-1] - ga2d[:-2, 1:-1] - ga2d[2:, 1:-1] - ga2d[1:-1, :-2] - ga2d[1:-1, 2:])
-        lap_b = np.abs(4.0 * gb2d[1:-1, 1:-1] - gb2d[:-2, 1:-1] - gb2d[2:, 1:-1] - gb2d[1:-1, :-2] - gb2d[1:-1, 2:])
-        tex_ratio = float(lap_b.mean() / max(float(lap_a.mean()), 1e-4))
-
-        vis_warns: list[str] = []
-        if color_hist_corr < 0.65:
-            vis_warns.append(f"LOW_COLOR_FIDELITY(colorHistCorr={color_hist_corr:.3f}<0.65): check colormap/palette drift")
-        if tex_ratio < 0.45:
-            vis_warns.append(f"OVER_SMOOTHED_OR_SPARSE(textureRatio={tex_ratio:.2f}<0.45): missing fine contour/spatial/heatmap detail")
-        if corr < 0.55:
-            vis_warns.append(f"LOW_STRUCTURAL_CORR(grayCorr={corr:.3f}<0.55): layout/density diverges from reference")
+        panel_diag = (
+            compute_local_panel_metrics(a, b, compare_regions, gate_cfg=gate_cfg)
+            if compare_regions else {"panelMetrics": [], "localPanelWarnings": []}
+        )
+        for lw in panel_diag["localPanelWarnings"]:
+            if lw not in vis_warns:
+                vis_warns.append(lw)
 
         # 50/50 transparent blend (left) + colorized residual map (right)
         overlay = Image.blend(ref_im, ren_im, 0.5)
@@ -194,6 +196,8 @@ def _make_diff_diagnostics(
             "colorHistCorr": round(color_hist_corr, 4),
             "textureRatio": round(tex_ratio, 3),
             "visualFidelityWarnings": vis_warns,
+            "panelMetrics": panel_diag["panelMetrics"],
+            "localPanelWarnings": panel_diag["localPanelWarnings"],
             "topHotspots": hotspots,
         }
     except Exception as exc:  # noqa: BLE001 - optional visual diagnostic
@@ -210,6 +214,9 @@ def render_live_figure(
     compare_ref: Optional[pathlib.Path] = None,
     compare_out: Optional[pathlib.Path] = None,
     compare_crop: Optional[Any] = None,
+    compare_regions: Optional[Any] = None,
+    auto_panels: bool = True,
+    crop_config_path: Optional[pathlib.Path] = None,
     scale: float = 2.0,
 ) -> Dict[str, Any]:
     """Load the live SciFigureStudio page in headless Chromium, extract true SVG + DOM geometry,
@@ -261,9 +268,54 @@ def render_live_figure(
                             const textBorderHits = [];
                             const stickFigureWarnings = [];
                             const placeholderDotWarnings = [];
+                            const borderedContainers = [];
+                            const fontSizesPx = [];
+                            const lineWidthsPx = [];
                             const svgEl = document.getElementById("mainSvg");
                             if (svgEl) {
                                 const rctm = svgEl.getCTM();
+                                const mapBox = (el) => {
+                                    const b0 = el.getBBox();
+                                    const ctm = el.getCTM();
+                                    if (!b0 || !ctm || !rctm) return b0;
+                                    const m = rctm.inverse().multiply(ctm);
+                                    const pt = (x, y) => ({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f });
+                                    const ps = [pt(b0.x, b0.y), pt(b0.x + b0.width, b0.y), pt(b0.x, b0.y + b0.height), pt(b0.x + b0.width, b0.y + b0.height)];
+                                    const xs = ps.map(p => p.x), ys = ps.map(p => p.y);
+                                    return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+                                };
+                                for (const tEl of Array.from(svgEl.querySelectorAll("#contentLayer text"))) {
+                                    const gOwn = tEl.closest("[data-bid]");
+                                    if (gOwn?.getAttribute("data-hidden") === "1") continue;
+                                    if (!(tEl.textContent || "").trim()) continue;
+                                    const rawFs = parseFloat(tEl.getAttribute("font-size") || getComputedStyle(tEl).fontSize || "0");
+                                    const ctm = tEl.getCTM();
+                                    let scaleF = 1.0;
+                                    if (ctm && rctm) {
+                                        const m = rctm.inverse().multiply(ctm);
+                                        scaleF = Math.hypot(m.a, m.b) || 1.0;
+                                    }
+                                    if (rawFs > 0 && Number.isFinite(rawFs * scaleF)) fontSizesPx.push(Number((rawFs * scaleF).toFixed(2)));
+                                }
+                                for (const sEl of Array.from(svgEl.querySelectorAll("#contentLayer rect, #contentLayer path, #contentLayer line, #contentLayer polyline, #contentLayer polygon, #contentLayer circle, #contentLayer ellipse"))) {
+                                    if (sEl.getAttribute("data-hit-pad") === "1") continue;
+                                    const gOwn = sEl.closest("[data-bid]");
+                                    if (gOwn?.getAttribute("data-hidden") === "1") continue;
+                                    const st = (sEl.getAttribute("stroke") || getComputedStyle(sEl).stroke || "").toLowerCase();
+                                    if (!st || st === "none" || st === "transparent") continue;
+                                    const sw = parseFloat(sEl.getAttribute("stroke-width") || getComputedStyle(sEl).strokeWidth || "0");
+                                    if (sw > 0 && Number.isFinite(sw)) lineWidthsPx.push(Number(sw.toFixed(2)));
+                                    const tag = sEl.tagName.toLowerCase();
+                                    const isContainer = (tag === "rect" || tag === "polygon") && !gOwn?.classList.contains("kind-connector") && !gOwn?.classList.contains("kind-text");
+                                    if (isContainer && sw > 0) {
+                                        try {
+                                            const mb = mapBox(sEl);
+                                            if (mb && mb.width >= 24 && mb.height >= 24) {
+                                                borderedContainers.push({ id: gOwn?.getAttribute("data-bid") || "", x: Number(mb.x.toFixed(1)), y: Number(mb.y.toFixed(1)), w: Number(mb.width.toFixed(1)), h: Number(mb.height.toFixed(1)) });
+                                            }
+                                        } catch (e) {}
+                                    }
+                                }
                                 const textEls = Array.from(svgEl.querySelectorAll("#contentLayer g.kind-text, #contentLayer g.kind-formula"));
                                 const texts = [];
                                 for (const g of textEls) {
@@ -382,7 +434,10 @@ def render_live_figure(
                                     }
                                 }
                             }
-                            return { svgText, geo, textLineHits, textBorderHits, stickFigureWarnings, placeholderDotWarnings };
+                            return {
+                                svgText, geo, textLineHits, textBorderHits, stickFigureWarnings, placeholderDotWarnings,
+                                structuralRaw: { borderedContainers, fontSizesPx, lineWidthsPx },
+                            };
                         }"""
                     )
                     svg_text = str(meta.get("svgText") or "")
@@ -391,6 +446,7 @@ def render_live_figure(
                     text_border_hits = meta.get("textBorderHits") or []
                     stick_warnings = meta.get("stickFigureWarnings") or []
                     dot_warnings = meta.get("placeholderDotWarnings") or []
+                    structural_raw = meta.get("structuralRaw") or {}
 
                     shot_page = browser.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=dpr)
                     shot_page.set_content(
@@ -443,16 +499,65 @@ def render_live_figure(
             if bx < -4 or by < -4 or bx + bw > vw + 4 or by + bh > vh + 4:
                 oob_count += 1
 
+        gate_cfg = load_gate_config()
+        structural_audit = compute_structural_audit(structural_raw, vw, vh, gate_cfg=gate_cfg)
+        crop_cal = resolve_compare_crop(compare_ref, compare_crop, fig_key=fig_id, config_path=crop_config_path) if compare_ref else {"crop": None, "source": "no_compare", "fixed": True, "label": "无参考图"}
+        eff_crop = crop_cal.get("crop")
+
+        regions = parse_regions_arg(compare_regions, vw, vh)
+        if not regions and auto_panels:
+            sc_now = store.get_scene(fig_id)
+            for it in sc_now.get("addedItems") or []:
+                if not isinstance(it, dict) or it.get("hidden"):
+                    continue
+                if it.get("isPanelContainer") or str(it.get("id") or "").startswith("add_panel_box_"):
+                    regions.append({
+                        "name": str(it.get("panelKey") or it.get("label") or it.get("id")),
+                        "bbox": [int(round(float(it.get("x", 0)))), int(round(float(it.get("y", 0)))), max(8, int(round(float(it.get("w", 80))))), max(8, int(round(float(it.get("h", 80)))))],
+                    })
+
         cmp_path_str = ""
         diff_diag: Dict[str, Any] = {}
         if compare_ref and compare_ref.exists():
             cmp_target = compare_out or (preview_dir / f"{safe}_compare.png")
-            if _make_side_by_side(compare_ref, png_bytes, cmp_target, compare_crop=compare_crop):
+            if _make_side_by_side(compare_ref, png_bytes, cmp_target, compare_crop=eff_crop):
                 cmp_path_str = str(cmp_target)
             diff_target = cmp_target.with_name(cmp_target.stem.replace("_compare", "") + "_diff.png")
-            diff_diag = _make_diff_diagnostics(compare_ref, png_bytes, diff_target, vw, vh, compare_crop=compare_crop)
+            diff_diag = _make_diff_diagnostics(
+                compare_ref, png_bytes, diff_target, vw, vh,
+                compare_crop=eff_crop, compare_regions=regions or None, gate_cfg=gate_cfg,
+            )
 
-        return {
+        with store._lock:
+            sc_m = store.get_scene(fig_id)
+            meta_obj = sc_m.setdefault("meta", {})
+            prov = normalize_provenance(meta_obj.get("provenance"))
+            meta_obj["provenance"] = prov
+            last_render_summary = {
+                "renderedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "width": vw,
+                "height": vh,
+                "elementCount": len(bbox_map),
+                "overlapCount": len(overlaps),
+                "textLineHitCount": len(text_line_hits),
+                "textBorderHitCount": len(text_border_hits),
+                "stickFigureCount": len(stick_warnings),
+                "placeholderDotCount": len(dot_warnings),
+                "oobCount": oob_count,
+                "cropCalibration": crop_cal,
+                "structuralAudit": structural_audit,
+                "mae": diff_diag.get("mae"),
+                "grayCorr": diff_diag.get("grayCorr"),
+                "colorHistCorr": diff_diag.get("colorHistCorr"),
+                "textureRatio": diff_diag.get("textureRatio"),
+                "visualFidelityWarnings": diff_diag.get("visualFidelityWarnings") or [],
+                "panelMetrics": diff_diag.get("panelMetrics") or [],
+                "localPanelWarnings": diff_diag.get("localPanelWarnings") or [],
+            }
+            meta_obj["lastRender"] = last_render_summary
+            store.save_scene(fig_id, sc_m, bump_version=False)
+
+        result = {
             "ok": True,
             "figId": fig_id,
             "width": vw,
@@ -460,6 +565,10 @@ def render_live_figure(
             "pngPath": str(png_path),
             "svgPath": str(svg_path),
             "comparePath": cmp_path_str,
+            "compareCrop": eff_crop,
+            "cropCalibration": crop_cal,
+            "structuralAudit": structural_audit,
+            "provenance": prov,
             **diff_diag,
             "elementCount": len(bbox_map),
             "overlapCount": len(overlaps),
@@ -474,6 +583,8 @@ def render_live_figure(
             "placeholderDotWarnings": dot_warnings[:8],
             "oobCount": oob_count,
         }
+        result["gateEvaluation"] = evaluate_acceptance_gate(result, gate_cfg=gate_cfg)
+        return result
     except Exception as exc:  # noqa: BLE001 - catches Playwright TimeoutError and OS/render faults cleanly
         LOGGER.error("Live canvas render failed (%s): %s", fig_id, exc)
         return {"ok": False, "code": "ERR_RENDER_FAILED", "error": str(exc)}

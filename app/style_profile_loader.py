@@ -167,7 +167,8 @@ def match_design_prototypes(
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
     matches = []
-    for sc_val, tpl in scored[:max(1, min(6, top_k))]:
+    capped_k = max(1, min(3, int(top_k)))
+    for sc_val, tpl in scored[:capped_k]:
         matches.append({
             "id": tpl.get("id"),
             "name": tpl.get("name"),

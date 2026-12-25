@@ -1,4 +1,4 @@
-/* Direct On-Canvas Free-Stretch Resize (8 Handles, Single + Group) & Lollipop Rotation Handle */
+/* Direct On-Canvas Oriented Bounding Box Resize (8 Handles, Local-Axis Rotated Math) & Smooth 360° Lollipop Rotation */
 
 import { APP, apiPost, commitChange, findItem, getBc, getCurFig, isLocked, pushHistory } from "/js/state.js";
 
@@ -15,10 +15,20 @@ function _r1(v) {
 }
 
 function _normDeg(deg) {
-  let a = Math.round(deg) % 360;
-  if (a > 180) a -= 360;
-  if (a <= -180) a += 360;
-  return a;
+  let a = Math.round(deg * 2) / 2;
+  a = ((a + 180) % 360 + 360) % 360 - 180;
+  if (a === -180) a = 180;
+  return Math.round(a);
+}
+
+function _rotatedCursor(handle, rotDeg = 0) {
+  const baseAng = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 }[handle];
+  if (baseAng == null) return "pointer";
+  const a = ((baseAng + (Number(rotDeg) || 0)) % 180 + 180) % 180;
+  if (a < 22.5 || a >= 157.5) return "ew-resize";
+  if (a < 67.5) return "nwse-resize";
+  if (a < 112.5) return "ns-resize";
+  return "nesw-resize";
 }
 
 function _ensureRawOrig(it, fallbackBb) {
@@ -50,6 +60,27 @@ function _applyAnchoredBox(orig, handle, dx, dy, lockRatio) {
   return { x: x0, y: y0, w: Math.max(12, x1 - x0), h: Math.max(12, y1 - y0) };
 }
 
+export function getSingleItemOrientedFrame(id, fig) {
+  const it = findItem(id, fig);
+  if (!it || it.isAiRegion || it.addType === "connector") return null;
+  const rawBb = APP.rawBboxMap[id] || APP.bboxMap[id];
+  if (!rawBb) return null;
+  if (it.isAdded) {
+    const rot = Number(it.rotate || 0) || 0;
+    const lx = rawBb.x, ly = rawBb.y, lw = Math.max(rawBb.width, 8), lh = Math.max(rawBb.height, 8);
+    return { lx, ly, lw, lh, cx: lx + lw / 2, cy: ly + lh / 2, rot };
+  }
+  const bc = getBc(fig.id, id);
+  const dx = bc?.dx || 0, dy = bc?.dy || 0;
+  const sx = bc?.scaleX ?? bc?.scale ?? 1, sy = bc?.scaleY ?? bc?.scale ?? 1;
+  const rot = Number(bc?.rotate || 0) || 0;
+  const cx = rawBb.x + rawBb.width / 2 + dx;
+  const cy = rawBb.y + rawBb.height / 2 + dy;
+  const lw = Math.max(rawBb.width * sx, 8);
+  const lh = Math.max(rawBb.height * sy, 8);
+  return { lx: cx - lw / 2, ly: cy - lh / 2, lw, lh, cx, cy, rot };
+}
+
 export function startFreeResize(e, ids, handle) {
   e.stopPropagation();
   const fig = getCurFig();
@@ -62,7 +93,7 @@ export function startFreeResize(e, ids, handle) {
   APP.dragMode = "resize";
   document.getElementById("floatBar")?.classList.remove("show");
 
-  // Single-element stretch / resize (all 8 handles, every type including Lucide/Bioicon/Specimen/Exploded/Orig!)
+  // Single-element oriented stretch / resize (works identically at ANY rotation angle with opposite corner pinned!)
   if (activeIds.length === 1) {
     const id = activeIds[0];
     const it = findItem(id, fig);
@@ -70,28 +101,49 @@ export function startFreeResize(e, ids, handle) {
     if (!it || !bb) return;
     const rawBb = APP.rawBboxMap[id] || bb;
     const bc = (!it.isAdded && !it.isAiRegion) ? getBc(fig.id, id) : null;
+    const rotDeg = it.isAiRegion ? 0 : (Number(it.isAdded ? (it.rotate || 0) : (bc?.rotate || 0)) || 0);
+    const rad = (rotDeg * Math.PI) / 180;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+
+    const bc0 = bc ? { dx: bc.dx || 0, dy: bc.dy || 0, sx: bc.scaleX ?? bc.scale ?? 1, sy: bc.scaleY ?? bc.scale ?? 1 } : null;
     const orig = it.isAiRegion
       ? { x: Number(it.rect.x) || 0, y: Number(it.rect.y) || 0, w: Math.max(12, Number(it.rect.w) || 40), h: Math.max(12, Number(it.rect.h) || 40) }
       : (it.isAdded
-        ? { x: Number(it.x ?? bb.x) || 0, y: Number(it.y ?? bb.y) || 0, w: Math.max(12, Number(it.w ?? it.width ?? rawBb.width ?? bb.width) || 40), h: Math.max(12, Number(it.h ?? it.height ?? rawBb.height ?? bb.height) || 40) }
-        : { x: bb.x, y: bb.y, w: Math.max(12, bb.width), h: Math.max(12, bb.height) });
+        ? { x: Number(it.x ?? rawBb.x) || 0, y: Number(it.y ?? rawBb.y) || 0, w: Math.max(12, Number(it.w ?? it.width ?? rawBb.width) || 40), h: Math.max(12, Number(it.h ?? it.height ?? rawBb.height) || 40) }
+        : {
+          x: rawBb.x + rawBb.width / 2 + (bc0?.dx || 0) - (rawBb.width * (bc0?.sx || 1)) / 2,
+          y: rawBb.y + rawBb.height / 2 + (bc0?.dy || 0) - (rawBb.height * (bc0?.sy || 1)) / 2,
+          w: Math.max(12, rawBb.width * (bc0?.sx || 1)),
+          h: Math.max(12, rawBb.height * (bc0?.sy || 1)),
+        });
     const origFs = it.fontSize || 13;
-    const bc0 = bc ? { dx: bc.dx || 0, dy: bc.dy || 0, sx: bc.scaleX ?? bc.scale ?? 1, sy: bc.scaleY ?? bc.scale ?? 1 } : null;
 
     const onMove = (ev) => {
       const pt = _clientToSvg(ev.clientX, ev.clientY);
-      const dx = pt.x - sp.x, dy = pt.y - sp.y;
-      if (!changed && Math.hypot(dx, dy) < 1.5) return;
+      const wdx = pt.x - sp.x, wdy = pt.y - sp.y;
+      if (!changed && Math.hypot(wdx, wdy) < 1.5) return;
       if (!changed) { pushHistory(); changed = true; }
-      const box = _applyAnchoredBox(orig, handle, dx, dy, Boolean(ev.shiftKey));
+
+      // Project world delta into element's local rotated frame
+      const ldx = Math.abs(rotDeg) > 0.01 ? (wdx * cos + wdy * sin) : wdx;
+      const ldy = Math.abs(rotDeg) > 0.01 ? (-wdx * sin + wdy * cos) : wdy;
+      const box = _applyAnchoredBox(orig, handle, ldx, ldy, Boolean(ev.shiftKey));
+      const dcxL = (box.x + box.w / 2) - (orig.x + orig.w / 2);
+      const dcyL = (box.y + box.h / 2) - (orig.y + orig.h / 2);
+      const dcxW = Math.abs(rotDeg) > 0.01 ? (dcxL * cos - dcyL * sin) : dcxL;
+      const dcyW = Math.abs(rotDeg) > 0.01 ? (dcxL * sin + dcyL * cos) : dcyL;
 
       if (it.isAiRegion) {
         it.rect.x = Math.round(box.x); it.rect.y = Math.round(box.y);
         it.rect.w = Math.round(box.w); it.rect.h = Math.round(box.h);
       } else if (it.isAdded) {
         _ensureRawOrig(it, rawBb);
-        it.x = _r1(box.x); it.y = _r1(box.y);
-        it.w = _r1(box.w); it.h = _r1(box.h);
+        const newCx = (orig.x + orig.w / 2) + dcxW;
+        const newCy = (orig.y + orig.h / 2) + dcyW;
+        it.x = _r1(newCx - box.w / 2);
+        it.y = _r1(newCy - box.h / 2);
+        it.w = _r1(box.w);
+        it.h = _r1(box.h);
         if ("width" in it) it.width = it.w;
         if ("height" in it) it.height = it.h;
         if (it.addType === "raw_svg") it.scale = 1;
@@ -105,8 +157,8 @@ export function startFreeResize(e, ids, handle) {
         bc.scaleX = Math.round(nsx * 1000) / 1000;
         bc.scaleY = Math.round(nsy * 1000) / 1000;
         bc.scale = Math.round(((nsx + nsy) / 2) * 1000) / 1000;
-        bc.dx = _r1(bc0.dx + (box.x + box.w / 2) - (orig.x + orig.w / 2));
-        bc.dy = _r1(bc0.dy + (box.y + box.h / 2) - (orig.y + orig.h / 2));
+        bc.dx = _r1(bc0.dx + dcxW);
+        bc.dy = _r1(bc0.dy + dcyW);
       }
       _renderCanvas();
     };
@@ -215,11 +267,12 @@ export function startRotateDrag(e, ids) {
 
   let cx = 0, cy = 0;
   if (activeIds.length === 1) {
-    const curIt = findItem(activeIds[0], fig);
-    const rb = (curIt && !curIt.isAdded)
-      ? (APP.bboxMap[activeIds[0]] || APP.rawBboxMap[activeIds[0]])
-      : (APP.rawBboxMap[activeIds[0]] || APP.bboxMap[activeIds[0]]);
-    cx = rb.x + rb.width / 2; cy = rb.y + rb.height / 2;
+    const fr = getSingleItemOrientedFrame(activeIds[0], fig);
+    if (fr) { cx = fr.cx; cy = fr.cy; }
+    else {
+      const rb = APP.rawBboxMap[activeIds[0]] || APP.bboxMap[activeIds[0]];
+      cx = rb.x + rb.width / 2; cy = rb.y + rb.height / 2;
+    }
   } else {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const id of activeIds) {
@@ -234,12 +287,14 @@ export function startRotateDrag(e, ids) {
   const startAng = Math.atan2(sp.y - cy, sp.x - cx) * (180 / Math.PI);
   const snap = activeIds.map((id) => {
     const it = findItem(id, fig);
+    const fr = getSingleItemOrientedFrame(id, fig);
     const rb = APP.rawBboxMap[id] || APP.bboxMap[id];
     const bc = (!it?.isAdded && !it?.isAiRegion) ? getBc(fig.id, id) : null;
     return {
       id, it, bc,
       rot0: Number(it?.isAdded ? (it.rotate || 0) : (bc?.rotate || 0)) || 0,
-      mcx: rb.x + rb.width / 2, mcy: rb.y + rb.height / 2,
+      mcx: fr ? fr.cx : (rb.x + rb.width / 2),
+      mcy: fr ? fr.cy : (rb.y + rb.height / 2),
       x0: Number(it?.x ?? rb.x) || 0, y0: Number(it?.y ?? rb.y) || 0,
       dx0: bc ? (bc.dx || 0) : 0, dy0: bc ? (bc.dy || 0) : 0,
     };
@@ -254,20 +309,28 @@ export function startRotateDrag(e, ids) {
   const onMove = (ev) => {
     const pt = _clientToSvg(ev.clientX, ev.clientY);
     const rawDelta = Math.atan2(pt.y - cy, pt.x - cx) * (180 / Math.PI) - startAng;
-    if (!changed && Math.abs(rawDelta) < 0.8) return;
+    if (!changed && Math.abs(rawDelta) < 0.6) return;
     if (!changed) { pushHistory(); changed = true; }
     let delta = rawDelta;
     let displayDeg = 0;
+    let snapped = false;
 
     if (snap.length === 1) {
       let next = snap[0].rot0 + rawDelta;
-      if (ev.shiftKey) next = Math.round(next / 15) * 15;
+      if (ev.shiftKey) {
+        next = Math.round(next / 15) * 15;
+        snapped = true;
+      } else if (!ev.altKey) {
+        // Gentle magnetic snap to 0°, ±45°, ±90°, ±135°, 180° within ±2.5°
+        const nearest45 = Math.round(next / 45) * 45;
+        if (Math.abs(next - nearest45) <= 2.5) { next = nearest45; snapped = true; }
+      }
       const deg = _normDeg(next);
       displayDeg = deg;
       if (snap[0].it.isAdded) snap[0].it.rotate = deg;
       else if (snap[0].bc) snap[0].bc.rotate = deg;
     } else {
-      if (ev.shiftKey) delta = Math.round(rawDelta / 15) * 15;
+      if (ev.shiftKey) { delta = Math.round(rawDelta / 15) * 15; snapped = true; }
       displayDeg = _normDeg(delta);
       const rad = (delta * Math.PI) / 180;
       const cos = Math.cos(rad), sin = Math.sin(rad);
@@ -286,7 +349,7 @@ export function startRotateDrag(e, ids) {
       }
     }
     if (tag) {
-      tag.textContent = `${displayDeg}°${ev.shiftKey ? " · 15°步进" : ""}`;
+      tag.textContent = `${displayDeg}°${ev.shiftKey ? " · 15°" : (snapped ? " · 吸附" : "")}`;
       tag.style.left = `${ev.clientX + 14}px`;
       tag.style.top = `${ev.clientY - 26}px`;
       tag.style.display = "block";
@@ -304,21 +367,22 @@ export function startRotateDrag(e, ids) {
   window.addEventListener("pointerup", onUp);
 }
 
-export function renderTransformHandles(selG, rx, ry, rw, rh, ids, sc, coarse, fig) {
+export function renderTransformHandles(selG, rx, ry, rw, rh, ids, sc, coarse, fig, opts = {}) {
   const ns = "http://www.w3.org/2000/svg";
   const unlocked = ids.filter((id) => !isLocked(id, fig));
   if (!unlocked.length) return;
-  const hVis = coarse ? 11 : 9;
-  const hHit = coarse ? 28 : 15;
-  const cursors = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
+  const rotDeg = Number(opts.rot || 0) || 0;
+  const hVis = coarse ? 11 : 8.5;
+  const hHit = coarse ? 28 : 16;
 
-  // 4 Corner handles
+  // 4 Corner handles (oriented with the box!)
   for (const pt of [{ c: "nw", x: rx, y: ry }, { c: "ne", x: rx + rw, y: ry }, { c: "sw", x: rx, y: ry + rh }, { c: "se", x: rx + rw, y: ry + rh }]) {
+    const cur = _rotatedCursor(pt.c, rotDeg);
     const hit = document.createElementNS(ns, "rect");
     hit.setAttribute("class", "sel-handle"); hit.setAttribute("data-corner", pt.c);
     hit.setAttribute("x", (pt.x - hHit / 2).toFixed(1)); hit.setAttribute("y", (pt.y - hHit / 2).toFixed(1));
     hit.setAttribute("width", String(hHit)); hit.setAttribute("height", String(hHit));
-    hit.setAttribute("fill", "transparent"); hit.style.cursor = cursors[pt.c];
+    hit.setAttribute("fill", "transparent"); hit.style.cursor = cur;
     hit.addEventListener("pointerdown", (e) => startFreeResize(e, unlocked, pt.c));
     selG.appendChild(hit);
 
@@ -327,21 +391,22 @@ export function renderTransformHandles(selG, rx, ry, rw, rh, ids, sc, coarse, fi
     dot.setAttribute("cx", pt.x.toFixed(1)); dot.setAttribute("cy", pt.y.toFixed(1));
     dot.setAttribute("r", (hVis / 2).toFixed(1));
     dot.setAttribute("fill", "#ffffff"); dot.setAttribute("stroke", sc); dot.setAttribute("stroke-width", "1.6");
-    dot.style.cursor = cursors[pt.c];
+    dot.style.cursor = cur;
     dot.addEventListener("pointerdown", (e) => startFreeResize(e, unlocked, pt.c));
     selG.appendChild(dot);
   }
 
-  // 4 Edge midpoint stretch handles (N/S when wide enough, E/W when tall enough)
+  // 4 Edge midpoint stretch handles
   const edges = [];
-  if (rw >= 22) edges.push({ c: "n", x: rx + rw / 2, y: ry, w: 12, h: 5 }, { c: "s", x: rx + rw / 2, y: ry + rh, w: 12, h: 5 });
-  if (rh >= 22) edges.push({ c: "w", x: rx, y: ry + rh / 2, w: 5, h: 12 }, { c: "e", x: rx + rw, y: ry + rh / 2, w: 5, h: 12 });
+  if (rw >= 24) edges.push({ c: "n", x: rx + rw / 2, y: ry, w: 12, h: 4.6 }, { c: "s", x: rx + rw / 2, y: ry + rh, w: 12, h: 4.6 });
+  if (rh >= 24) edges.push({ c: "w", x: rx, y: ry + rh / 2, w: 4.6, h: 12 }, { c: "e", x: rx + rw, y: ry + rh / 2, w: 4.6, h: 12 });
   for (const ed of edges) {
+    const cur = _rotatedCursor(ed.c, rotDeg);
     const hit = document.createElementNS(ns, "rect");
     hit.setAttribute("class", "sel-handle"); hit.setAttribute("data-corner", ed.c);
-    hit.setAttribute("x", (ed.x - Math.max(ed.w, 14) / 2).toFixed(1)); hit.setAttribute("y", (ed.y - Math.max(ed.h, 14) / 2).toFixed(1));
-    hit.setAttribute("width", String(Math.max(ed.w, 14))); hit.setAttribute("height", String(Math.max(ed.h, 14)));
-    hit.setAttribute("fill", "transparent"); hit.style.cursor = cursors[ed.c];
+    hit.setAttribute("x", (ed.x - Math.max(ed.w, 15) / 2).toFixed(1)); hit.setAttribute("y", (ed.y - Math.max(ed.h, 15) / 2).toFixed(1));
+    hit.setAttribute("width", String(Math.max(ed.w, 15))); hit.setAttribute("height", String(Math.max(ed.h, 15)));
+    hit.setAttribute("fill", "transparent"); hit.style.cursor = cur;
     hit.addEventListener("pointerdown", (e) => startFreeResize(e, unlocked, ed.c));
     selG.appendChild(hit);
 
@@ -350,42 +415,46 @@ export function renderTransformHandles(selG, rx, ry, rw, rh, ids, sc, coarse, fi
     bar.setAttribute("x", (ed.x - ed.w / 2).toFixed(1)); bar.setAttribute("y", (ed.y - ed.h / 2).toFixed(1));
     bar.setAttribute("width", String(ed.w)); bar.setAttribute("height", String(ed.h)); bar.setAttribute("rx", "2.2");
     bar.setAttribute("fill", "#ffffff"); bar.setAttribute("stroke", sc); bar.setAttribute("stroke-width", "1.4");
-    bar.style.cursor = cursors[ed.c];
+    bar.style.cursor = cur;
     bar.addEventListener("pointerdown", (e) => startFreeResize(e, unlocked, ed.c));
     selG.appendChild(bar);
   }
 
-  // Top Lollipop Rotation Handle (for single rotatable item or group)
+  // Oriented Lollipop Rotation Handle (orbits cleanly with the box; never flips mid-drag!)
   const canRotate = unlocked.some((id) => {
     const it = findItem(id, fig);
     return it && !it.isAiRegion && it.addType !== "connector";
   });
   if (canRotate) {
-    const rmx = rx + rw / 2, rmy = ry - (coarse ? 26 : 21);
+    const rmx = rx + rw / 2;
+    const off = coarse ? 28 : 24;
+    const vh = Number(fig?.height || 540);
+    const placeBelow = APP.dragMode !== "rotate" && Math.abs(rotDeg) < 15 && ry < off + 8 && (ry + rh + off + 8) < vh;
+    const rmy = placeBelow ? (ry + rh + off) : (ry - off);
     const stem = document.createElementNS(ns, "line");
-    stem.setAttribute("x1", rmx.toFixed(1)); stem.setAttribute("y1", ry.toFixed(1));
-    stem.setAttribute("x2", rmx.toFixed(1)); stem.setAttribute("y2", (rmy + 6).toFixed(1));
-    stem.setAttribute("stroke", sc); stem.setAttribute("stroke-width", "1.3"); stem.setAttribute("pointer-events", "none");
+    stem.setAttribute("x1", rmx.toFixed(1)); stem.setAttribute("y1", (placeBelow ? (ry + rh) : ry).toFixed(1));
+    stem.setAttribute("x2", rmx.toFixed(1)); stem.setAttribute("y2", (placeBelow ? (rmy - 7) : (rmy + 7)).toFixed(1));
+    stem.setAttribute("stroke", sc); stem.setAttribute("stroke-width", "1.25"); stem.setAttribute("pointer-events", "none");
     selG.appendChild(stem);
 
     const rHit = document.createElementNS(ns, "circle");
     rHit.setAttribute("class", "rot-handle"); rHit.setAttribute("data-rotate", "1");
     rHit.setAttribute("cx", rmx.toFixed(1)); rHit.setAttribute("cy", rmy.toFixed(1));
-    rHit.setAttribute("r", String(coarse ? 16 : 11)); rHit.setAttribute("fill", "transparent");
+    rHit.setAttribute("r", String(coarse ? 18 : 13)); rHit.setAttribute("fill", "transparent");
     rHit.addEventListener("pointerdown", (e) => startRotateDrag(e, unlocked));
     selG.appendChild(rHit);
 
     const knob = document.createElementNS(ns, "circle");
     knob.setAttribute("class", "rot-handle"); knob.setAttribute("data-rotate", "1");
     knob.setAttribute("cx", rmx.toFixed(1)); knob.setAttribute("cy", rmy.toFixed(1));
-    knob.setAttribute("r", String(coarse ? 7.5 : 6));
+    knob.setAttribute("r", String(coarse ? 8.5 : 7));
     knob.setAttribute("fill", "#ffffff"); knob.setAttribute("stroke", sc); knob.setAttribute("stroke-width", "1.6");
     knob.addEventListener("pointerdown", (e) => startRotateDrag(e, unlocked));
     selG.appendChild(knob);
 
     const arc = document.createElementNS(ns, "path");
-    arc.setAttribute("d", `M${(rmx - 2.6).toFixed(1)},${(rmy - 0.8).toFixed(1)} A2.8,2.8 0 1,1 ${(rmx + 2.2).toFixed(1)},${(rmy + 1.8).toFixed(1)}`);
-    arc.setAttribute("fill", "none"); arc.setAttribute("stroke", sc); arc.setAttribute("stroke-width", "1.25");
+    arc.setAttribute("d", `M${(rmx - 3).toFixed(1)},${(rmy - 0.8).toFixed(1)} A3.1,3.1 0 1,1 ${(rmx + 2.4).toFixed(1)},${(rmy + 2.1).toFixed(1)}`);
+    arc.setAttribute("fill", "none"); arc.setAttribute("stroke", sc); arc.setAttribute("stroke-width", "1.35");
     arc.setAttribute("stroke-linecap", "round"); arc.setAttribute("pointer-events", "none");
     selG.appendChild(arc);
   }

@@ -29,7 +29,8 @@ import {
   closePairModal, initMobileUI, isPairModalOpen, openPairModal,
   registerMobileUiCallbacks, setMobileSheetOpen, updateMobilePairBanner, updateMobileSelectionBar,
 } from "/js/mobile-ui.js";
-import { applyCompositePanelLayout, registerOnboardingCallbacks, syncOnboardingCard } from "/js/onboarding.js";
+import { registerOnboardingCallbacks, syncOnboardingCard } from "/js/onboarding.js";
+import { closeLayoutModal, initPanelComposer, isLayoutModalOpen, openLayoutModal, registerPanelComposerCallbacks } from "/js/panel-composer.js";
 import { registerPickModeCallbacks, syncPickBar, togglePickMode } from "/js/pick-mode.js";
 import { initGlobalShortcuts, registerShortcutCallbacks } from "/js/shortcuts.js";
 import {
@@ -50,8 +51,8 @@ import {
   exitFormatPainter, groupSelected, setTool,
 } from "/js/wps-commands.js";
 import {
-  closeSettingsModal, initWpsChrome, isSettingsModalOpen, registerWpsChromeCallbacks,
-  renderLeftSlidePane, renderWpsDocTabs,
+  bindCanvasFileDrop, closeSettingsModal, initWpsChrome, isSettingsModalOpen, registerWpsChromeCallbacks,
+  renderLeftSlidePane, renderWpsDocTabs, runDeleteFigure, runImportLocalFiles, runRenameFigure,
 } from "/js/wps-ribbon.js";
 
 let _mobFigDrop = null;
@@ -118,6 +119,11 @@ async function createBlankFigure(name = "新建科研画布", width = 900, heigh
   return res.figure;
 }
 
+const _figOpsCtx = { switchFigureById, renderCanvas, renderSidebarAll };
+const deleteFigureById = (fid) => runDeleteFigure(fid, _figOpsCtx);
+const renameFigureById = (fid, nm) => runRenameFigure(fid, nm, _figOpsCtx);
+const importLocalFiles = (files, mode = "figure") => runImportLocalFiles(files, mode, _figOpsCtx);
+
 registerHooks({ renderCanvas, renderSidebar: renderSidebarAll, renderAiDrawerMeta });
 registerRenderCallbacks({ bindElementEvents, startConnectorHandleDrag, applyCanvasTransform, updateFloatBar });
 registerInteractionCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer });
@@ -127,7 +133,14 @@ registerIconStudioCallbacks({ onAiGenIcon: openAiChatWithPrompt });
 registerTemplateStudioCallbacks({ onAiGenTpl: openAiChatWithPrompt, onCreateBlankFig: createBlankFigure });
 registerContextMenuCallbacks({ renderSidebar: renderSidebarAll, toggleAiDrawer, openInlineTextEditor });
 registerTouchCallbacks({ clientToSvg, applyCanvasTransform, openInlineTextEditor, cancelMoveDrag: cancelActiveMoveDrag });
-registerWpsChromeCallbacks({ onSwitchFig: switchFigureById, onFitViewport: fitViewport, onCreateBlankFig: () => createBlankFigure() });
+registerWpsChromeCallbacks({
+  onSwitchFig: switchFigureById,
+  onFitViewport: fitViewport,
+  onCreateBlankFig: () => createBlankFigure(),
+  onDeleteFig: deleteFigureById,
+  onRenameFig: renameFigureById,
+  onImportFiles: importLocalFiles,
+});
 
 const POPOVERS = [
   { menuId: "shapeMenu", btnId: "btnShapeTool", preferUp: true },
@@ -208,6 +221,7 @@ registerOnboardingCallbacks({
   fitViewport,
   createBlankFigure,
 });
+registerPanelComposerCallbacks({ createBlankFigure, fitViewport, openChartModal });
 registerCollabUiCallbacks({ switchRightTab, serializeCleanSvg });
 
 async function bootApp() {
@@ -263,7 +277,7 @@ registerMobileUiCallbacks({
 function initUI() {
   initMotionScale(); initWpsChrome(); initQuickDropdowns(); initCollabUi();
   renderShapePicker(); renderTextboxDropdown();
-  initIconStudio(); initTemplateStudio(); initMathModal(); initChartModal();
+  initIconStudio(); initTemplateStudio(); initMathModal(); initChartModal(); initPanelComposer();
   initColorStudio(); initAiConfigUi(); initAiRefSearch();
 
   const shapeSearch = document.getElementById("shapeSearchInp");
@@ -318,16 +332,13 @@ function initUI() {
     showToast("在画布拖拽框出任意尺寸即可创建自定义文本框");
   });
   document.getElementById("btnIconStudio").onclick = () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openIconStudio(); };
+  document.getElementById("btnLayoutStudio")?.addEventListener("click", () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openLayoutModal(); });
   document.getElementById("btnTemplateStudio").onclick = () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openTemplateStudio("all"); };
   document.getElementById("btnMathTool").onclick = () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openMathModal(null); };
   document.getElementById("btnChartTool").onclick = () => { closeAllPopovers(); document.getElementById("toast")?.classList.remove("show"); openChartModal(null); };
   document.getElementById("btnInsSubfig").onclick = () => { closeAllPopovers(); insertAutoSubfigBadge(); };
 
   document.querySelectorAll("[data-ral]").forEach((b) => b.onclick = () => { closeAllPopovers(); alignDistributeSelected(b.dataset.ral); });
-  document.querySelectorAll("[data-comp-layout]").forEach((b) => b.onclick = () => {
-    closeAllPopovers();
-    applyCompositePanelLayout(b.dataset.compLayout, { preferNewCanvas: true });
-  });
 
   document.getElementById("btnEyedropTool").onclick = () => {
     pickColorWithEyedropper((hex) => {
@@ -465,7 +476,7 @@ function initUI() {
 
   registerShortcutCallbacks({
     isAnyModalOpen: () => Boolean(
-      isInlineEditorOpen() || isColorStudioOpen() || isIconModalOpen() || isTemplateModalOpen()
+      isInlineEditorOpen() || isColorStudioOpen() || isIconModalOpen() || isLayoutModalOpen() || isTemplateModalOpen()
       || isSettingsModalOpen() || isMathModalOpen() || isChartModalOpen() || isPairModalOpen() || isReviewModalOpen()
     ),
     closeTopModalOrOverlay: () => {
@@ -473,6 +484,7 @@ function initUI() {
       if (isCustomDropdownOpen()) { closeCustomDropdowns(); return true; }
       if (isQuickDropOpen()) { closeQuickDropdown(); return true; }
       if (isColorStudioOpen()) { closeColorStudio(); return true; }
+      if (isLayoutModalOpen()) { closeLayoutModal(); return true; }
       if (isIconModalOpen()) { closeIconModal(); return true; }
       if (isTemplateModalOpen()) { closeTemplateModal(); return true; }
       if (isSettingsModalOpen()) { closeSettingsModal(); return true; }
@@ -517,6 +529,7 @@ function initUI() {
   });
 
   initStageEvents();
+  bindCanvasFileDrop(document.getElementById("canvasStage"), (files) => importLocalFiles(files, "canvas"));
   initTouchGestures();
   initMobileUI();
   connectLiveEvents();

@@ -207,7 +207,7 @@ export function cropRealPixelRoiCallout(photoItem, roi = { rx: 0.2, ry: 0.24, rw
     const cv = document.createElement("canvas");
     cv.width = sw; cv.height = sh;
     cv.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-    const cropUri = cv.toDataURL("image/jpeg", 0.93);
+    const cropUri = cv.toDataURL("image/png");
 
     const sc = getScene(fig.id);
     const ts = Date.now().toString(36).slice(-4);

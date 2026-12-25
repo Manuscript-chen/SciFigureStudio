@@ -191,7 +191,7 @@ def _handle(msg: Dict[str, Any]) -> Dict[str, Any] | None:
                     out = _http_json(f"{SERVER_URL}/api/inspect?fig={fid}")
                 elif name == "canvas_apply_ops":
                     out = _http_json(f"{SERVER_URL}/api/ops", {
-                        "figId": fid, "actor": "ai",
+                        "figId": fid, "actor": "ai", "entryPoint": "mcp",
                         "note": args.get("note") or "AI 协助修改",
                         "ops": args.get("ops") or [],
                     })
