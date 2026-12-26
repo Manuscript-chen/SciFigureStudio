@@ -10,6 +10,7 @@ import {
 import { addItemsToProjectAssets, fetchProjectAssets, getProjectAssetsCache } from "/js/asset-pool-store.js";
 import { FEATURED_SCI_SECTIONS } from "/js/bioicons-zh.js";
 import { findOpenCanvasSlot } from "/js/canvas-placement.js";
+import { renderPartStudioTab } from "/js/part-studio-ui.js";
 import { renderProjectAssetsModalTab, triggerProjectAssetUploadPicker } from "/js/personal-assets-ui.js";
 import { insertPhotoOntoCanvas, keyWhiteFeathered } from "/js/specimen-tools.js";
 import { APP, apiGet, apiPost, commitChange, escAttr, findItem, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
@@ -18,9 +19,12 @@ const SWATCH_TINTS = ["#1c2026", "#1f3c63", "#2d7268", "#b85d3b", "#4a6f94", "#5
 
 export const SPECIMEN_CATEGORIES = [
   { id: "all", name: "全部实物微件" },
-  { id: "climate_sci", name: "气候生态与徽标" },
+  { id: "hci_home", name: "人机交互与居家" },
+  { id: "cs_edge_ai", name: "CS/AI 与边缘计算" },
+  { id: "med_device", name: "医疗器械与传感" },
   { id: "hardware", name: "端侧硬件设备" },
   { id: "energy_city", name: "能源交通与低空" },
+  { id: "climate_sci", name: "气候生态与徽标" },
   { id: "ai_algo", name: "算法微图元" },
   { id: "spatial_air", name: "空间构件" },
 ];
@@ -137,7 +141,7 @@ export function closeIconModal() {
 
 export async function openIconStudio(opts = {}) {
   _swapTargetId = opts.swapTargetId || null;
-  if (opts.mode === "featured" || opts.mode === "all_lib" || opts.mode === "photo" || opts.mode === "used" || opts.mode === "online") {
+  if (opts.mode === "featured" || opts.mode === "all_lib" || opts.mode === "photo" || opts.mode === "used" || opts.mode === "online" || opts.mode === "part_gen") {
     _mode = opts.mode;
   } else if (["sci_vector", "specimen", "bio", "lucide"].includes(opts.mode)) {
     _mode = "all_lib";
@@ -197,6 +201,7 @@ function renderIconStudioBody() {
       <button type="button" class="ic-mode-btn ${_mode === "all_lib" ? "active" : ""}" data-icmode="all_lib">全部素材库</button>
       <button type="button" class="ic-mode-btn ${_mode === "photo" ? "active" : ""}" data-icmode="photo">实景图片</button>
       <button type="button" class="ic-mode-btn ${_mode === "used" ? "active" : ""}" data-icmode="used">本项目素材${projCnt ? ` <span class="ic-cnt">${projCnt}</span>` : ""}</button>
+      <button type="button" class="ic-mode-btn ${_mode === "part_gen" ? "active" : ""}" data-icmode="part_gen">单件/3D生成</button>
       <button type="button" class="ic-mode-btn ${_mode === "online" ? "active" : ""}" data-icmode="online">在线检索</button>`;
     modeHost.querySelectorAll("[data-icmode]").forEach((b) => {
       b.onclick = () => { _mode = b.dataset.icmode; renderIconStudioBody(); };
@@ -223,6 +228,7 @@ function renderIconStudioBody() {
   const showTint = _mode === "featured" || (_mode === "all_lib" && _libSub === "lucide") || (_mode === "online" && _onlineKind === "icon");
   if (tintWrap) tintWrap.classList.toggle("is-hidden", !showTint);
   if (showTint) _renderTintBar();
+  document.getElementById("iconSearchInp")?.classList.toggle("is-hidden", _mode === "part_gen");
   gridHost.classList.toggle("is-bio", !(_mode === "featured" || (_mode === "all_lib" && _libSub === "lucide")));
 
   const q = (document.getElementById("iconSearchInp")?.value || "").trim().toLowerCase();
@@ -350,6 +356,12 @@ function renderIconStudioBody() {
       onInserted: closeIconModal, swapTargetId: _swapTargetId,
       isStillActive: () => _mode === "used",
     });
+    return;
+  }
+
+  // Mode 4b: High-Craft Single-Part Generator + Offline 3D Renderer
+  if (_mode === "part_gen") {
+    renderPartStudioTab({ tabsHost, gridHost, onInserted: closeIconModal });
     return;
   }
 

@@ -48,61 +48,42 @@ _GENERIC_QUERY_WORDS = {
     "model", "system", "power", "tower", "data", "analysis", "framework", "view", "map",
 }
 _BIOICONS_INDEX_CACHE: Optional[List[Dict[str, Any]]] = None
+_SPECIMENS_PRO_CACHE: Optional[List[Dict[str, Any]]] = None
+_SPECIMENS_PRO_MTIME = 0.0
 _BIOICONS_LOCK = threading.Lock()
 _WIKIMEDIA_LOCK = threading.Lock()
 _WIKIMEDIA_LAST_TS = 0.0
+_PRIORITY_SPEC_CATS = {"hci_home", "cs_edge_ai", "med_device"}
+_NONBIO_SYNONYMS: Dict[str, List[str]] = {
+    "pillbox": ["药盒", "dispenser", "medication", "pill"], "药盒": ["pillbox", "dispenser", "分装"],
+    "edge": ["边缘", "jetson", "nuc", "gateway"], "边缘": ["edge", "gateway", "主机"],
+    "server": ["主机", "服务器", "cluster", "edge"], "主机": ["server", "edge", "box"],
+    "elderly": ["适老", "老人", "senior", "elder"], "elder": ["elderly", "适老", "老人"],
+    "适老": ["elderly", "senior", "hci"], "老人": ["elderly", "senior", "elder"],
+    "camera": ["相机", "rgbd", "depth", "cam"], "相机": ["camera", "depth", "cam"],
+    "monitor": ["监护仪", "ecg", "patient"], "监护仪": ["monitor", "patient", "clinical"],
+    "radar": ["雷达", "mmwave", "lidar"], "雷达": ["radar", "mmwave", "lidar"],
+    "sensor": ["传感", "探头", "patch", "radar", "imu"], "传感器": ["sensor", "patch", "probe"],
+    "speaker": ["音箱", "voice", "audio"], "音箱": ["speaker", "voice"],
+    "wristband": ["手环", "wearable", "ppg"], "手环": ["wristband", "wearable"],
+    "transformer": ["注意力", "encoder", "attention"], "privacy": ["隐私", "shield", "isolation"],
+    "隐私": ["privacy", "shield", "isolation"], "医疗": ["medical", "clinical", "med_device"],
+    "medical": ["医疗", "clinical", "med_device"], "tablet": ["平板", "display", "screen"],
+}
 
 TILE_PROVIDERS: Dict[str, Dict[str, Any]] = {
-    "light_gray": {
-        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        "attr": "ESRI World Light Gray Base",
-    },
-    "positron_nolabels": {
-        "url": "https://a.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png",
-        "attr": "CARTO Positron (No Labels)",
-    },
-    "positron": {
-        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        "attr": "ESRI World Light Gray Base",
-    },
-    "dark_gray": {
-        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        "attr": "ESRI World Dark Gray Base",
-    },
-    "dark_nolabels": {
-        "url": "https://a.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
-        "attr": "CARTO Dark Matter (No Labels)",
-    },
-    "street_nolabels": {
-        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        "attr": "ESRI World Light Gray Base (Unlabeled Urban Road Network)",
-        "contrast": 1.35,
-    },
-    "street_gray": {
-        "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        "attr": "OpenStreetMap Contributors (Grayscale Street Layer)",
-        "grayscale": True,
-    },
-    "voyager_nolabels": {
-        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        "attr": "ESRI World Street Map",
-    },
-    "ocean_bathymetry": {
-        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}",
-        "attr": "ESRI World Ocean Base (GEBCO/NOAA)",
-    },
-    "world_physical": {
-        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}",
-        "attr": "ESRI World Physical Map (US NPS)",
-    },
-    "satellite": {
-        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        "attr": "ESRI World Imagery",
-    },
-    "osm": {
-        "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        "attr": "OpenStreetMap Contributors",
-    },
+    "light_gray": {"url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", "attr": "ESRI World Light Gray Base"},
+    "positron_nolabels": {"url": "https://a.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png", "attr": "CARTO Positron (No Labels)"},
+    "positron": {"url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", "attr": "ESRI World Light Gray Base"},
+    "dark_gray": {"url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", "attr": "ESRI World Dark Gray Base"},
+    "dark_nolabels": {"url": "https://a.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png", "attr": "CARTO Dark Matter (No Labels)"},
+    "street_nolabels": {"url": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", "attr": "ESRI World Light Gray Base (Unlabeled Urban Road Network)", "contrast": 1.35},
+    "street_gray": {"url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "attr": "OpenStreetMap Contributors (Grayscale Street Layer)", "grayscale": True},
+    "voyager_nolabels": {"url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", "attr": "ESRI World Street Map"},
+    "ocean_bathymetry": {"url": "https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}", "attr": "ESRI World Ocean Base (GEBCO/NOAA)"},
+    "world_physical": {"url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}", "attr": "ESRI World Physical Map (US NPS)"},
+    "satellite": {"url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "attr": "ESRI World Imagery"},
+    "osm": {"url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "attr": "OpenStreetMap Contributors"},
 }
 
 
@@ -214,44 +195,34 @@ def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, 
         tok_groups.append(list(dict.fromkeys(alts)))
     scored: List[Tuple[float, Dict[str, Any]]] = []
     for item in catalog:
-        name = str(item.get("name") or "")
-        cat = str(item.get("category") or "")
+        name, cat = str(item.get("name") or ""), str(item.get("category") or "")
         nl, cl = name.lower(), cat.lower()
         nl_toks = [w for w in re.split(r"[-_\s]+", nl) if w]
-        nl_set = set(nl_toks)
-        cl_set = {w for w in re.split(r"[-_\s]+", cl) if w}
+        nl_set, cl_set = set(nl_toks), {w for w in re.split(r"[-_\s]+", cl) if w}
         score = 0.0
         for alts in tok_groups:
             best_t = 0.0
             for tok in alts:
-                is_gen = tok in _GENERIC_QUERY_WORDS
+                g = tok in _GENERIC_QUERY_WORDS
                 if tok == nl:
                     best_t = max(best_t, 8.0)
                 elif tok in nl_set:
-                    best_t = max(best_t, 5.5 if not is_gen else 1.8)
+                    best_t = max(best_t, 5.5 if not g else 1.8)
                 elif len(tok) >= 4 and any(w.startswith(tok) for w in nl_toks):
-                    best_t = max(best_t, 3.4 if not is_gen else 1.2)
+                    best_t = max(best_t, 3.4 if not g else 1.2)
                 elif tok in cl_set:
-                    best_t = max(best_t, 2.2 if not is_gen else 0.8)
+                    best_t = max(best_t, 2.2 if not g else 0.8)
                 elif len(tok) >= 5 and any(w.startswith(tok) for w in cl_set):
-                    best_t = max(best_t, 1.4 if not is_gen else 0.5)
+                    best_t = max(best_t, 1.4 if not g else 0.5)
             score += best_t
         if score >= 3.2:
-            if str(item.get("license") or "").lower().startswith("cc-0"):
-                score += 0.4
-            scored.append((score, item))
+            scored.append((score + (0.4 if str(item.get("license") or "").lower().startswith("cc-0") else 0.0), item))
     scored.sort(key=lambda pair: (-pair[0], len(str(pair[1].get("name") or ""))))
     out: List[Dict[str, Any]] = []
     cache_dir.mkdir(parents=True, exist_ok=True)
     for sc_val, item in scored[: max_results * 2]:
-        lic = str(item.get("license") or "cc-0")
-        cat = str(item.get("category") or "")
-        author = str(item.get("author") or "")
-        name = str(item.get("name") or "")
-        svg_url = (
-            f"https://bioicons.com/icons/{urllib.parse.quote(lic)}/"
-            f"{urllib.parse.quote(cat)}/{urllib.parse.quote(author)}/{urllib.parse.quote(name)}.svg"
-        )
+        lic, cat, author, name = str(item.get("license") or "cc-0"), str(item.get("category") or ""), str(item.get("author") or ""), str(item.get("name") or "")
+        svg_url = f"https://bioicons.com/icons/{urllib.parse.quote(lic)}/{urllib.parse.quote(cat)}/{urllib.parse.quote(author)}/{urllib.parse.quote(name)}.svg"
         local_path = ""
         if download:
             target = cache_dir / f"{_safe_stem(f'{cat}_{author}_{name}', 'bio')}.svg"
@@ -268,32 +239,17 @@ def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, 
             if not local_path:
                 continue
         out.append({
-            "source": "Bioicons Scientific SVG",
-            "kind": "sci_vector",
-            "query": query,
-            "id": f"bioicons:{cat}/{name}",
-            "title": f"{name} ({cat})",
-            "category": cat,
-            "author": author,
-            "license": lic.upper(),
-            "relevance": round(sc_val, 1),
-            "imageUrl": svg_url,
-            "localPath": local_path,
-            **_svg_viewbox_info(local_path),
+            "source": "Bioicons Scientific SVG", "kind": "sci_vector", "query": query,
+            "id": f"bioicons:{cat}/{name}", "title": f"{name} ({cat})", "category": cat,
+            "author": author, "license": lic.upper(), "relevance": round(sc_val, 1),
+            "imageUrl": svg_url, "localPath": local_path, **_svg_viewbox_info(local_path),
         })
         if len(out) >= max_results:
             break
     return out
 
 
-def _search_wikipedia_media(
-    cache_dir: pathlib.Path,
-    query: str,
-    *,
-    kind: str = "photo",
-    max_results: int = 4,
-    download: bool = True,
-) -> List[Dict[str, Any]]:
+def _search_wikipedia_media(cache_dir: pathlib.Path, query: str, *, kind: str = "photo", max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
     """Fetch scientist-curated photos & clean technical diagrams via English Wikipedia media-list API."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     q_cache = cache_dir / f"{_safe_stem(f'wp_{kind}_{query}', 'wpq')}.json"
@@ -377,14 +333,8 @@ def _search_wikipedia_media(
                     continue
             caption = str(((it.get("caption") or {}).get("text") or "")).strip()[:120]
             out.append({
-                "source": f"Wikipedia Curated ({art_title})",
-                "kind": "svg" if is_svg else "photo",
-                "query": query,
-                "title": fname,
-                "caption": caption,
-                "license": "CC/PD (Wikimedia)",
-                "imageUrl": img_u,
-                "localPath": local_path,
+                "source": f"Wikipedia Curated ({art_title})", "kind": "svg" if is_svg else "photo", "query": query,
+                "title": fname, "caption": caption, "license": "CC/PD (Wikimedia)", "imageUrl": img_u, "localPath": local_path,
             })
             if len(out) >= max_results:
                 break
@@ -430,15 +380,9 @@ def _search_iconify_one(cache_dir: pathlib.Path, query: str, max_results: int = 
             except (urllib.error.URLError, OSError) as exc:
                 LOGGER.debug("Iconify download skipped (%s): %s", svg_url, exc)
         out.append({
-            "source": "Iconify Open SVG",
-            "kind": "icon",
-            "query": query,
-            "id": icon_id,
-            "title": icon_id,
-            "collection": col_meta.get("name", pref),
-            "license": lic,
-            "imageUrl": svg_url,
-            "localPath": local_path,
+            "source": "Iconify Open SVG", "kind": "icon", "query": query, "id": icon_id,
+            "title": icon_id, "collection": col_meta.get("name", pref), "license": lic,
+            "imageUrl": svg_url, "localPath": local_path,
         })
         if len(out) >= max_results:
             break
@@ -482,29 +426,16 @@ def _search_openverse(cache_dir: pathlib.Path, query: str, max_results: int = 4,
         if download and not local_path:
             continue
         out.append({
-            "source": f"Openverse ({item.get('source', 'cc')})",
-            "kind": "photo",
-            "query": query,
-            "title": title,
-            "license": lic,
-            "width": item.get("width", 0),
-            "height": item.get("height", 0),
-            "imageUrl": dl_url,
-            "pageUrl": item.get("foreign_landing_url", ""),
-            "localPath": local_path,
+            "source": f"Openverse ({item.get('source', 'cc')})", "kind": "photo", "query": query,
+            "title": title, "license": lic, "width": item.get("width", 0), "height": item.get("height", 0),
+            "imageUrl": dl_url, "pageUrl": item.get("foreign_landing_url", ""), "localPath": local_path,
         })
         if len(out) >= max_results:
             break
     return out
 
 
-def _search_commons_assets(
-    cache_dir: pathlib.Path,
-    query: str,
-    kind: str = "all",
-    max_results: int = 4,
-    download: bool = True,
-) -> List[Dict[str, Any]]:
+def _search_commons_assets(cache_dir: pathlib.Path, query: str, kind: str = "all", max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
     cache_dir.mkdir(parents=True, exist_ok=True)
     q_cache_file = cache_dir / f"{_safe_stem(f'{kind}_{query}', 'wcq')}.json"
     if q_cache_file.exists() and (time.time() - q_cache_file.stat().st_mtime) < 86400:
@@ -560,18 +491,12 @@ def _search_commons_assets(
                     try:
                         raw = _http_get(cand_url, timeout=10)
                         if len(raw) >= 256:
-                            if is_svg and b"<svg" in raw[:512]:
-                                if len(raw) > 220 * 1024:
-                                    continue
-                                ext = ".svg"
-                            elif raw[:3] == b"\xff\xd8\xff":
-                                ext = ".jpg"
-                            elif raw[:8] == b"\x89PNG\r\n\x1a\n":
-                                ext = ".png"
-                            elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
-                                ext = ".webp"
-                            else:
-                                ext = ""
+                            ext = (
+                                ".svg" if (is_svg and b"<svg" in raw[:512] and len(raw) <= 220 * 1024) else
+                                ".jpg" if raw[:3] == b"\xff\xd8\xff" else
+                                ".png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else
+                                ".webp" if (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP") else ""
+                            )
                             if ext:
                                 target = cache_dir / f"{stem}{ext}"
                                 target.write_bytes(raw)
@@ -580,16 +505,9 @@ def _search_commons_assets(
                     except (urllib.error.URLError, OSError) as exc:
                         LOGGER.debug("Commons download skipped (%s): %s", cand_url, exc)
         out.append({
-            "source": "Wikimedia Commons",
-            "kind": "svg" if is_svg else "photo",
-            "query": query,
-            "title": title,
-            "license": lic,
-            "width": ii.get("width", 0),
-            "height": ii.get("height", 0),
-            "imageUrl": dl_url,
-            "pageUrl": ii.get("descriptionurl", ""),
-            "localPath": local_path,
+            "source": "Wikimedia Commons", "kind": "svg" if is_svg else "photo", "query": query, "title": title,
+            "license": lic, "width": ii.get("width", 0), "height": ii.get("height", 0),
+            "imageUrl": dl_url, "pageUrl": ii.get("descriptionurl", ""), "localPath": local_path,
         })
         if len(out) >= max_results:
             break
@@ -608,6 +526,151 @@ def _search_commons_assets(
     return out
 
 
+def _load_specimens_pro() -> List[Dict[str, Any]]:
+    """Load and cache built-in unified-style non-bio vector parts from specimens_pro.json."""
+    global _SPECIMENS_PRO_CACHE, _SPECIMENS_PRO_MTIME
+    sp_path = pathlib.Path(__file__).resolve().parent / "web" / "assets" / "specimens_pro.json"
+    with _BIOICONS_LOCK:
+        try:
+            mt = sp_path.stat().st_mtime if sp_path.exists() else 0.0
+            if _SPECIMENS_PRO_CACHE is not None and mt == _SPECIMENS_PRO_MTIME:
+                return _SPECIMENS_PRO_CACHE
+            if sp_path.exists():
+                raw = json.loads(sp_path.read_text(encoding="utf-8"))
+                if isinstance(raw, list):
+                    _SPECIMENS_PRO_CACHE, _SPECIMENS_PRO_MTIME = raw, mt
+                    return raw
+        except (OSError, json.JSONDecodeError) as exc:
+            LOGGER.warning("specimens_pro.json load failed: %s", exc)
+        return _SPECIMENS_PRO_CACHE or []
+
+
+def _parse_vb_meta(vb: str) -> Dict[str, Any]:
+    try:
+        nums = [float(v) for v in re.split(r"[\s,]+", str(vb or "").strip()) if v]
+        if len(nums) == 4 and nums[2] > 0 and nums[3] > 0:
+            return {"viewBox": str(vb).strip(), "vbW": round(nums[2], 1), "vbH": round(nums[3], 1), "aspect": round(nums[2] / nums[3], 3)}
+    except ValueError as exc:
+        LOGGER.debug("Specimen viewBox parse skipped (%r): %s", vb, exc)
+    return {}
+
+
+def _search_specimens_pro(cache_dir: pathlib.Path, query: str, max_results: int = 6, download: bool = True) -> List[Dict[str, Any]]:
+    """Bilingual ZH/EN search over built-in unified-style non-bio specimens (hci_home/cs_edge_ai/med_device/hardware/ai_algo)."""
+    catalog = _load_specimens_pro()
+    if not catalog:
+        return []
+    clauses = [c.strip().lower() for c in re.split(r"[\s,/，、;；]+", query.strip()) if c.strip()]
+    if not clauses:
+        return []
+    clause_groups: List[Tuple[str, List[str], List[str]]] = []
+    for cl in clauses:
+        direct: List[str] = [cl]
+        for w in re.findall(r"[a-z0-9]+", cl):
+            if len(w) >= 2:
+                direct.append(w)
+                if w.endswith("es") and len(w) > 4:
+                    direct.append(w[:-2])
+                if w.endswith("s") and len(w) > 3:
+                    direct.append(w[:-1])
+        for cjk in re.findall(r"[\u4e00-\u9fff]{2,}", cl):
+            direct.append(cjk)
+            if len(cjk) >= 3:
+                direct.extend(cjk[i:i + 2] for i in range(0, len(cjk) - 1))
+        direct = list(dict.fromkeys(a for a in direct if len(a) >= 2))
+        syns = list(dict.fromkeys(s for t in direct for s in _NONBIO_SYNONYMS.get(t, []) if s not in direct and len(s) >= 2))
+        clause_groups.append((cl, direct, syns))
+
+    scored: List[Tuple[float, set, Dict[str, Any]]] = []
+    for item in catalog:
+        sid, cat, name, kw = str(item.get("id") or ""), str(item.get("c") or ""), str(item.get("n") or ""), str(item.get("k") or "")
+        nl, kl, sl, cl_low = name.lower(), kw.lower(), sid.lower(), cat.lower()
+        nk_toks = {w for w in re.split(r"[\s,/_-]+", f"{kl} {sl}") if w}
+        cat_toks = {w for w in re.split(r"[\s,/_-]+", cl_low) if w}
+        total, matched_idx = 0.0, set()
+        for ci, (raw_cl, direct, syns) in enumerate(clause_groups):
+            best = 0.0
+            hits_d = 0
+            if len(raw_cl) >= 2 and raw_cl not in _GENERIC_QUERY_WORDS:
+                if raw_cl in nl:
+                    best = 11.2
+                elif raw_cl in nk_toks:
+                    best = 9.6
+            for tok in direct:
+                g = tok in _GENERIC_QUERY_WORDS
+                if tok == nl or tok in nk_toks:
+                    best = max(best, 8.2 if not g else 2.2)
+                    hits_d += 1
+                elif tok in nl:
+                    best = max(best, 7.6 if not g else 2.0)
+                    hits_d += 1
+                elif tok in kl:
+                    best = max(best, 6.2 if not g else 1.5)
+                    hits_d += 1
+                elif len(tok) >= 4 and (tok in sl or any(w.startswith(tok) for w in nk_toks)):
+                    best = max(best, 4.4 if not g else 1.0)
+            for tok in syns:
+                if tok in nl or tok in nk_toks or tok in kl:
+                    best = max(best, 5.4 if tok not in _GENERIC_QUERY_WORDS else 1.4)
+                elif tok in cat_toks:
+                    best = max(best, 2.0)
+            if hits_d >= 2:
+                best += min(2.0, 0.8 * (hits_d - 1))
+            if best >= 4.0:
+                matched_idx.add(ci)
+            total += best
+        if total >= 4.2:
+            if cl_low in _PRIORITY_SPEC_CATS:
+                total += 2.4
+            elif cl_low in ("hardware", "ai_algo", "energy_city"):
+                total += 0.6
+            scored.append((total, matched_idx, item))
+    if not scored:
+        return []
+    scored.sort(key=lambda x: (-x[0], len(str(x[2].get("n") or ""))))
+    # Round-robin promote top hit of each matched clause so multi-topic queries surface every requested domain!
+    chosen: List[Tuple[float, Dict[str, Any]]] = []
+    used_ids: set = set()
+    if len(clause_groups) >= 2:
+        for ci in range(len(clause_groups)):
+            for sc, mset, it in scored:
+                sid = str(it.get("id") or "")
+                if ci in mset and sid not in used_ids:
+                    chosen.append((sc, it))
+                    used_ids.add(sid)
+                    break
+    for sc, _, it in scored:
+        sid = str(it.get("id") or "")
+        if sid not in used_ids:
+            chosen.append((sc, it))
+            used_ids.add(sid)
+        if len(chosen) >= max_results:
+            break
+
+    out: List[Dict[str, Any]] = []
+    if download:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    for sc, it in chosen[:max_results]:
+        sid, cat, name = str(it.get("id") or ""), str(it.get("c") or ""), str(it.get("n") or "")
+        vb, body = str(it.get("vb") or "0 0 120 96"), str(it.get("b") or "")
+        local_path = ""
+        if download and body:
+            target = cache_dir / f"{_safe_stem(sid, 'sp')}.svg"
+            try:
+                pref = f"sp{hashlib.sha1(sid.encode()).hexdigest()[:5]}_"
+                target.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb}">{body.replace("__P__", pref)}</svg>', encoding="utf-8")
+                local_path = str(target)
+            except OSError as exc:
+                LOGGER.debug("Specimen SVG write skipped (%s): %s", sid, exc)
+        out.append({
+            "source": "SciFigureStudio Pro Specimens", "kind": "specimen", "query": query,
+            "id": sid, "specimenId": sid, "title": f"{name} ({cat})", "category": cat,
+            "license": str(it.get("lic") or "CC0"), "relevance": round(sc, 1),
+            "localPath": local_path, **_parse_vb_meta(vb),
+        })
+    return out
+
+
 def _fetch_photo_best(cache_dir: pathlib.Path, sq: str, limit: int, download: bool) -> List[Dict[str, Any]]:
     """Curated-first scientific/domain photo retrieval: Wikipedia Media -> Openverse -> Wikimedia Commons."""
     res = _search_wikipedia_media(cache_dir, sq, kind="photo", max_results=limit, download=download)
@@ -619,8 +682,11 @@ def _fetch_photo_best(cache_dir: pathlib.Path, sq: str, limit: int, download: bo
 
 
 def _fetch_sci_vector_best(cache_dir: pathlib.Path, sq: str, limit: int, download: bool) -> List[Dict[str, Any]]:
-    """Illustrator-grade scientific vector retrieval: Bioicons (2,829 SVGs) -> Wikipedia/Commons SVGs -> Iconify."""
-    res = _search_bioicons(cache_dir, sq, max_results=limit, download=download)
+    """Unified-style scientific vector retrieval: Pro Specimens (non-bio first!) -> Bioicons -> Commons SVG -> Iconify."""
+    res = _search_specimens_pro(cache_dir, sq, max_results=limit, download=download)
+    has_nonbio = any(str(r.get("category") or "") in (_PRIORITY_SPEC_CATS | {"hardware", "ai_algo", "energy_city"}) for r in res)
+    if len(res) < limit and not has_nonbio:
+        res.extend(_search_bioicons(cache_dir, sq, max_results=limit - len(res), download=download))
     if len(res) < limit:
         res.extend(_search_commons_assets(cache_dir, sq, kind="svg", max_results=limit - len(res), download=download))
     if len(res) < limit:
@@ -629,112 +695,77 @@ def _fetch_sci_vector_best(cache_dir: pathlib.Path, sq: str, limit: int, downloa
 
 
 def search_visual_assets(
-    project_dir: pathlib.Path,
-    query: str,
-    *,
-    kind: str = "all",
-    max_results: int = 6,
-    download: bool = True,
-    exclude_urls: Optional[List[str]] = None,
-    batch: int = 0,
+    project_dir: pathlib.Path, query: str, *, kind: str = "all", max_results: int = 6,
+    download: bool = True, exclude_urls: Optional[List[str]] = None, batch: int = 0,
 ) -> Dict[str, Any]:
-    """Search open-licensed scientific SVGs (Bioicons 2,829 + Commons), curated domain photos (Wikipedia + Openverse) & Iconify.
-
-    Supports pipe-separated batch queries (`q1|q2|q3`) executed in parallel, plus next-batch exclusion.
-    """
+    """Search unified Pro Specimens, open-licensed SVGs (Bioicons + Commons), curated domain photos & Iconify."""
     raw_q = str(query or "").strip()
     if not raw_q:
         return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Asset search query cannot be empty."}
     sub_queries = [q.strip() for q in raw_q.split("|") if q.strip()][:12]
-    k = str(kind or "all").strip().lower()
-    batch_n = max(0, int(batch or 0))
+    k, batch_n = str(kind or "all").strip().lower(), max(0, int(batch or 0))
     excl_set = {str(x).strip() for x in (exclude_urls or []) if str(x).strip()}
     pool_limit = min(30, max_results + len(excl_set) + batch_n * max_results)
     cache_dir = project_dir / "drafts" / "ai_search_cache"
     results: List[Dict[str, Any]] = []
 
+    def _run_one(sq: str, lim: int) -> List[Dict[str, Any]]:
+        if k in ("specimen", "specimens", "part", "parts"):
+            return _search_specimens_pro(cache_dir, sq, max_results=lim, download=download)
+        if k in ("sci_vector", "bioicon", "scientific"):
+            return _fetch_sci_vector_best(cache_dir, sq, lim, download)
+        if k == "icon":
+            sp = _search_specimens_pro(cache_dir, sq, max_results=max(1, lim // 2), download=download)
+            if len(sp) >= lim:
+                return sp[:lim]
+            bio = [] if sp else _search_bioicons(cache_dir, sq, max_results=max(1, (lim - len(sp)) // 2), download=download)
+            rem = max(0, lim - len(sp) - len(bio))
+            return (sp + bio + (_search_iconify_one(cache_dir, sq, max_results=rem, download=download) if rem else []))[:lim]
+        if k == "svg":
+            sp = _search_specimens_pro(cache_dir, sq, max_results=max(1, lim // 2), download=download)
+            bio = [] if sp else _search_bioicons(cache_dir, sq, max_results=max(1, lim // 2), download=download)
+            rem = max(0, lim - len(sp) - len(bio))
+            return (sp + bio + (_search_commons_assets(cache_dir, sq, kind="svg", max_results=rem, download=download) if rem else []))[:lim]
+        if k in ("photo", "illustration", "diagram", "sci_photo"):
+            return _fetch_photo_best(cache_dir, sq, lim, download)
+        # kind == "all": surface built-in non-bio specimens FIRST before bioicons/photo backfill
+        sp = _search_specimens_pro(cache_dir, sq, max_results=lim, download=download)
+        if sp:
+            keep = sp[: max(2, min(len(sp), lim - (0 if not download and len(sp) >= lim else 2)))]
+            rem = max(0, lim - len(keep))
+            return keep + (_fetch_photo_best(cache_dir, sq, rem, download) if rem > 0 else [])
+        half = max(2, lim // 2)
+        vec = _fetch_sci_vector_best(cache_dir, sq, half, download)
+        return vec + _fetch_photo_best(cache_dir, sq, max(1, lim - len(vec)), download)
+
     if len(sub_queries) > 1:
         per_q = max(1, min(3, max_results))
-        def _run_one(sq: str) -> List[Dict[str, Any]]:
-            if k in ("sci_vector", "bioicon", "scientific"):
-                return _fetch_sci_vector_best(cache_dir, sq, per_q, download)
-            if k == "icon":
-                bio = _search_bioicons(cache_dir, sq, max_results=per_q, download=download)
-                return bio if bio else _search_iconify_one(cache_dir, sq, max_results=per_q, download=download)
-            if k == "svg":
-                bio = _search_bioicons(cache_dir, sq, max_results=max(1, per_q // 2), download=download)
-                rem = max(1, per_q - len(bio))
-                return (bio + _search_commons_assets(cache_dir, sq, kind="svg", max_results=rem, download=download))[:per_q]
-            if k in ("photo", "illustration", "diagram", "sci_photo"):
-                return _fetch_photo_best(cache_dir, sq, per_q, download)
-            return _fetch_sci_vector_best(cache_dir, sq, per_q, download)
-
         workers = 2 if k in ("photo", "illustration", "diagram", "sci_photo", "svg") else min(6, len(sub_queries))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = [pool.submit(_run_one, sq) for sq in sub_queries]
-            for fut in as_completed(futs):
+            for fut in as_completed([pool.submit(_run_one, sq, per_q) for sq in sub_queries]):
                 try:
                     results.extend(fut.result())
                 except Exception as exc:
                     LOGGER.warning("Batch asset search item failed: %s", exc)
     else:
-        sq = sub_queries[0]
-        if k in ("sci_vector", "bioicon", "scientific"):
-            results.extend(_fetch_sci_vector_best(cache_dir, sq, pool_limit, download))
-        elif k == "icon":
-            bio = _search_bioicons(cache_dir, sq, max_results=max(1, pool_limit // 2), download=download)
-            results.extend(bio)
-            rem = max(0, pool_limit - len(results))
-            if rem > 0:
-                results.extend(_search_iconify_one(cache_dir, sq, max_results=rem, download=download))
-        elif k == "svg":
-            bio = _search_bioicons(cache_dir, sq, max_results=max(1, pool_limit // 2), download=download)
-            results.extend(bio)
-            rem = max(0, pool_limit - len(results))
-            if rem > 0:
-                results.extend(_search_commons_assets(cache_dir, sq, kind="svg", max_results=rem, download=download))
-        elif k in ("photo", "illustration", "diagram", "sci_photo"):
-            results.extend(_fetch_photo_best(cache_dir, sq, pool_limit, download))
-        else:
-            half = max(2, pool_limit // 2)
-            results.extend(_fetch_sci_vector_best(cache_dir, sq, half, download))
-            results.extend(_fetch_photo_best(cache_dir, sq, max(1, pool_limit - len(results)), download))
+        results.extend(_run_one(sub_queries[0], pool_limit))
 
     if excl_set:
-        results = [
-            it for it in results
-            if not any(str(it.get(fk) or "").strip() in excl_set for fk in ("url", "imageUrl", "localPath", "id"))
-        ]
+        results = [it for it in results if not any(str(it.get(fk) or "").strip() in excl_set for fk in ("url", "imageUrl", "localPath", "id"))]
     top = results[:max_results]
     return {
-        "ok": True,
-        "mode": "asset",
-        "kind": k,
-        "query": raw_q,
-        "batch": batch_n,
-        "excludedCount": len(excl_set),
-        "hasMore": len(results) > len(top),
-        "count": len(top),
-        "results": top,
+        "ok": True, "mode": "asset", "kind": k, "query": raw_q, "batch": batch_n,
+        "excludedCount": len(excl_set), "hasMore": len(results) > len(top), "count": len(top), "results": top,
     }
 
 
 def _lonlat_to_tile_f(lon: float, lat: float, zoom: int) -> Tuple[float, float]:
-    lat_c = max(-85.0511, min(85.0511, lat))
-    lat_r = math.radians(lat_c)
+    lat_r = math.radians(max(-85.0511, min(85.0511, lat)))
     n = 2.0 ** zoom
-    xt = (lon + 180.0) / 360.0 * n
-    yt = (1.0 - math.log(math.tan(lat_r) + 1.0 / math.cos(lat_r)) / math.pi) / 2.0 * n
-    return xt, yt
+    return (lon + 180.0) / 360.0 * n, (1.0 - math.log(math.tan(lat_r) + 1.0 / math.cos(lat_r)) / math.pi) / 2.0 * n
 
 
-def fetch_basemap_tile(
-    project_dir: pathlib.Path,
-    bbox: List[float],
-    *,
-    style: str = "street_gray",
-    zoom: Optional[int] = None,
-) -> Dict[str, Any]:
+def fetch_basemap_tile(project_dir: pathlib.Path, bbox: List[float], *, style: str = "street_gray", zoom: Optional[int] = None) -> Dict[str, Any]:
     """Fetch & stitch real keyless open-access raster map tiles cropped strictly to [lon0, lat0, lon1, lat1]."""
     from PIL import Image, ImageEnhance, ImageOps
 
@@ -743,34 +774,27 @@ def fetch_basemap_tile(
     lon0, lat0, lon1, lat1 = [float(v) for v in bbox]
     if lon1 <= lon0 or lat1 <= lat0:
         return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Invalid bbox ordering"}
-
     st_key = str(style or "street_gray").strip().lower()
     prov = TILE_PROVIDERS.get(st_key) or TILE_PROVIDERS["street_gray"]
-
     if zoom is None:
-        chosen_z = 2
-        for z in range(14, 0, -1):
-            x0f, y1f = _lonlat_to_tile_f(lon0, lat1, z)
-            x1f, y0f = _lonlat_to_tile_f(lon1, lat0, z)
-            nx = int(math.floor(x1f)) - int(math.floor(x0f)) + 1
-            ny = int(math.floor(y0f)) - int(math.floor(y1f)) + 1
-            if nx * ny <= 16:
-                chosen_z = z
+        z = 2
+        for cand_z in range(14, 0, -1):
+            x0f, y1f = _lonlat_to_tile_f(lon0, lat1, cand_z)
+            x1f, y0f = _lonlat_to_tile_f(lon1, lat0, cand_z)
+            if (int(math.floor(x1f)) - int(math.floor(x0f)) + 1) * (int(math.floor(y0f)) - int(math.floor(y1f)) + 1) <= 16:
+                z = cand_z
                 break
-        z = chosen_z
     else:
         z = max(1, min(15, int(zoom)))
 
     x0f, y_top_f = _lonlat_to_tile_f(lon0, lat1, z)
     x1f, y_bot_f = _lonlat_to_tile_f(lon1, lat0, z)
-    tx0, tx1 = int(math.floor(x0f)), int(math.floor(x1f))
-    ty0, ty1 = int(math.floor(y_top_f)), int(math.floor(y_bot_f))
+    tx0, tx1, ty0, ty1 = int(math.floor(x0f)), int(math.floor(x1f)), int(math.floor(y_top_f)), int(math.floor(y_bot_f))
     while (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 25 and z > 1:
         z -= 1
         x0f, y_top_f = _lonlat_to_tile_f(lon0, lat1, z)
         x1f, y_bot_f = _lonlat_to_tile_f(lon1, lat0, z)
-        tx0, tx1 = int(math.floor(x0f)), int(math.floor(x1f))
-        ty0, ty1 = int(math.floor(y_top_f)), int(math.floor(y_bot_f))
+        tx0, tx1, ty0, ty1 = int(math.floor(x0f)), int(math.floor(x1f)), int(math.floor(y_top_f)), int(math.floor(y_bot_f))
 
     n_max = 2 ** z
     coords = [(tx, ty) for tx in range(tx0, tx1 + 1) for ty in range(ty0, ty1 + 1)]
@@ -778,18 +802,15 @@ def fetch_basemap_tile(
 
     def _get_one(tx: int, ty: int) -> Tuple[Tuple[int, int], Any]:
         u = prov["url"].format(z=z, x=tx % n_max, y=max(0, min(n_max - 1, ty)))
-        raw = _http_get(u, timeout=9)
-        return (tx, ty), Image.open(io.BytesIO(raw)).convert("RGBA")
+        return (tx, ty), Image.open(io.BytesIO(_http_get(u, timeout=9))).convert("RGBA")
 
     with ThreadPoolExecutor(max_workers=6) as pool:
-        futs = [pool.submit(_get_one, tx, ty) for tx, ty in coords]
-        for fut in as_completed(futs):
+        for fut in as_completed([pool.submit(_get_one, tx, ty) for tx, ty in coords]):
             try:
                 k_xy, im = fut.result()
                 tile_imgs[k_xy] = im
             except Exception as exc:
                 LOGGER.warning("Basemap tile fetch failed: %s", exc)
-
     if not tile_imgs:
         return {"ok": False, "code": "ERR_NETWORK", "error": f"Failed to download basemap tiles for style={st_key}"}
 
@@ -797,16 +818,10 @@ def fetch_basemap_tile(
     canvas = Image.new("RGBA", ((tx1 - tx0 + 1) * tw, (ty1 - ty0 + 1) * th), (240, 244, 248, 255))
     for (tx, ty), im in tile_imgs.items():
         canvas.paste(im.resize((tw, th)), ((tx - tx0) * tw, (ty - ty0) * th))
-
-    px0 = int(round((x0f - tx0) * tw))
-    py0 = int(round((y_top_f - ty0) * th))
-    px1 = int(round((x1f - tx0) * tw))
-    py1 = int(round((y_bot_f - ty0) * th))
+    px0, py0, px1, py1 = int(round((x0f - tx0) * tw)), int(round((y_top_f - ty0) * th)), int(round((x1f - tx0) * tw)), int(round((y_bot_f - ty0) * th))
     cropped = canvas.crop((max(0, px0), max(0, py0), min(canvas.width, max(px0 + 4, px1)), min(canvas.height, max(py0 + 4, py1))))
     if prov.get("grayscale"):
-        gray = ImageOps.grayscale(cropped.convert("RGB"))
-        gray = ImageEnhance.Contrast(gray).enhance(1.15)
-        cropped = gray.convert("RGBA")
+        cropped = ImageEnhance.Contrast(ImageOps.grayscale(cropped.convert("RGB"))).enhance(1.15).convert("RGBA")
     elif prov.get("contrast"):
         cropped = ImageEnhance.Contrast(cropped.convert("RGB")).enhance(float(prov["contrast"])).convert("RGBA")
 
@@ -816,14 +831,7 @@ def fetch_basemap_tile(
     out_path = cache_dir / f"basemap_{st_key}_z{z}_{sig}.png"
     cropped.save(out_path, format="PNG")
     return {
-        "ok": True,
-        "mode": "map_tile",
-        "style": st_key,
-        "zoom": z,
-        "bbox": [lon0, lat0, lon1, lat1],
-        "width": cropped.width,
-        "height": cropped.height,
-        "tilesFetched": len(tile_imgs),
-        "attribution": prov["attr"],
-        "localPath": str(out_path),
+        "ok": True, "mode": "map_tile", "style": st_key, "zoom": z, "bbox": [lon0, lat0, lon1, lat1],
+        "width": cropped.width, "height": cropped.height, "tilesFetched": len(tile_imgs),
+        "attribution": prov["attr"], "localPath": str(out_path),
     }

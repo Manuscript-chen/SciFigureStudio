@@ -40,6 +40,7 @@ from ai_prompts import (
     build_search_rerank_prompt,
     build_web_search_fallback_prompt,
 )
+from topology_matcher import apply_topology_rerank, augment_search_expansion
 
 LOGGER = logging.getLogger("scifigure.ai_search")
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36"
@@ -724,6 +725,7 @@ def run_builtin_ai_search(
         return False
 
     expanded = _expand_query_with_builtin_ai(agy_bin if use_ai_expand else "", q_clean, journal_hint, fig_type_hint)
+    expanded, query_meta = augment_search_expansion(f"{q_clean} {fig_type_hint}".strip(), expanded)
     en_queries = list(expanded.get("english_queries") or [q_clean])
     if batch_n > 0 and len(en_queries) > 1:
         rot = batch_n % len(en_queries)
@@ -771,8 +773,9 @@ def run_builtin_ai_search(
                 if item and not _is_excluded(item):
                     candidates.append(item)
 
-        # Count HIGH-RELEVANCE downloaded figures, NOT merely any random downloaded image!
-        rel_dl = len([c for c in candidates if c.get("localPath") and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
+        # Penalize cross-domain PMC hits before checking high-relevance threshold!
+        candidates = apply_topology_rerank(query_meta, candidates)
+        rel_dl = len([c for c in candidates if c.get("localPath") and c.get("domainCompatible", True) and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
         if rel_dl < 2 or batch_n > 0:
             channels_used.append("wikimedia")
             for cq in (expanded.get("commons_queries") or [en_queries[0]])[:3]:
@@ -793,7 +796,8 @@ def run_builtin_ai_search(
     # Trigger Channel 2 (Antigravity Web-Search Fallback) when high-relevance OA hits < 2 OR channel=="web"
     _append_open_asset_fallback(candidates, channels_used, q_clean, en_queries, cache_dir, download, max(max_results, fetch_cap))
     candidates = [c for c in candidates if not _is_excluded(c)]
-    rel_dl_after = len([c for c in candidates if c.get("localPath") and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
+    candidates = apply_topology_rerank(query_meta, candidates)
+    rel_dl_after = len([c for c in candidates if c.get("localPath") and c.get("domainCompatible", True) and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
     if (channel == "web" or (use_web_fallback and (rel_dl_after < 2 or (batch_n > 0 and len(candidates) < max_results)))) and agy_bin:
         channels_used.append("agy_web_fallback")
         web_items = _search_agy_web_fallback(
@@ -801,12 +805,11 @@ def run_builtin_ai_search(
         )
         candidates.extend([w for w in web_items if not _is_excluded(w)])
 
-    candidates.sort(
-        key=lambda x: (1 if x.get("localPath") else 0, int(x.get("relevanceScore") or 0), int(x.get("score") or 0)),
-        reverse=True,
-    )
+    candidates = apply_topology_rerank(query_meta, candidates)
     if agy_bin and use_ai_expand:
-        candidates = _rerank_candidates_with_builtin_ai(agy_bin, q_clean, fig_type_hint, candidates)
+        compat = [c for c in candidates if c.get("domainCompatible", True)]
+        incompat = [c for c in candidates if not c.get("domainCompatible", True)]
+        candidates = (_rerank_candidates_with_builtin_ai(agy_bin, q_clean, fig_type_hint, compat) if len(compat) >= 2 else compat) + incompat
 
     top = candidates[:max_results]
     return {
@@ -816,13 +819,17 @@ def run_builtin_ai_search(
         "excludedCount": len(excl_set),
         "hasMore": len(candidates) > len(top),
         "promptVersion": PROMPT_VERSION,
+        "topology": query_meta["topology"],
+        "topologyLabel": query_meta["topologyLabel"],
+        "domainFamily": query_meta["domainFamily"],
+        "domainLabel": query_meta["domainLabel"],
         "channelsUsed": channels_used,
         "expansionMode": expanded.get("mode", ""),
         "expandedQueries": en_queries,
         "journalFilters": j_filters,
         "structuralKeywords": structural_kw,
         "figureKeywords": fig_keywords,
-        "highRelevanceCount": len([c for c in top if c.get("localPath") and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE]),
+        "highRelevanceCount": len([c for c in top if c.get("localPath") and c.get("domainCompatible", True) and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE]),
         "downloadedCount": len([c for c in top if c.get("localPath")]),
         "count": len(top),
         "results": top,

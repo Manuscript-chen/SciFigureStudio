@@ -1,7 +1,7 @@
 /* Direct Human-Centric Canvas Size, Image Masking, Geometry (with Exact Angle + 0° Reset) & Connector Style Inspector Helpers */
 
 import { renderColorChipHtml, openColorStudio } from "/js/color-studio.js";
-import { cropRealPixelRoiCallout, togglePhotoCutout } from "/js/specimen-tools.js";
+import { applyPhysicalMatting, cropRealPixelRoiCallout } from "/js/specimen-tools.js";
 import { APP, apiPost, bindImeGuard, commitChange, escAttr, getBc, getScene, pushHistory, showToast } from "/js/state.js";
 import { renderCanvas } from "/js/svg-render.js";
 
@@ -114,11 +114,16 @@ export function renderImageCraftSection(it) {
       <button type="button" class="btn-sm ${it.frameBorder !== false ? "active" : ""}" id="btnImgBorder" style="flex:1;">边框</button>
       <button type="button" class="btn-sm ${it.softEdge ? "active" : ""}" id="btnImgSoftEdge" style="flex:1;">羽化边</button>
     </div>
-    <div class="row">
-      <button type="button" class="btn-sm ${it.cutoutActive ? "active" : ""}" id="btnImgCutout" style="flex:1;">${it.cutoutActive ? "恢复原底" : "去白底"}</button>
-      <button type="button" class="btn-sm ${it.groundedShadow ? "active" : ""}" id="btnImgGroundSh" style="flex:1;">接触影</button>
+    <div class="sec-hd" style="margin-top:4px;"><span>物理去白溢抠底</span><span class="sec-sub">无白边毛刺</span></div>
+    <div class="seg" id="imgMatteSeg">
+      <button type="button" class="${!it.cutoutActive ? "active" : ""}" data-imgmatte="orig">原底</button>
+      <button type="button" class="${it.cutoutActive && it.cutoutShadowMode !== "remove" ? "active" : ""}" data-imgmatte="preserve_soft">保留柔影</button>
+      <button type="button" class="${it.cutoutActive && it.cutoutShadowMode === "remove" ? "active" : ""}" data-imgmatte="remove">纯净透明</button>
     </div>
-    <button type="button" class="btn-sm ai btn-full" id="btnImgRoiZoom">生成 ROI 局部放大镜</button>
+    <div class="row">
+      <button type="button" class="btn-sm ${it.groundedShadow ? "active" : ""}" id="btnImgGroundSh" style="flex:1;">额外接触影</button>
+      <button type="button" class="btn-sm ai" id="btnImgRoiZoom" style="flex:1;">ROI 放大镜</button>
+    </div>
   </div>`;
 }
 
@@ -133,7 +138,9 @@ export function bindImageCraftSection(body, it) {
   });
   document.getElementById("btnImgSoftEdge")?.addEventListener("click", () => { pushHistory(); it.softEdge = !it.softEdge; commitChange(); });
   document.getElementById("btnImgBorder")?.addEventListener("click", () => { pushHistory(); it.frameBorder = it.frameBorder === false; commitChange(); });
-  document.getElementById("btnImgCutout")?.addEventListener("click", () => togglePhotoCutout(it));
+  body.querySelectorAll("[data-imgmatte]").forEach((b) => {
+    b.onclick = () => applyPhysicalMatting(it, b.dataset.imgmatte);
+  });
   document.getElementById("btnImgGroundSh")?.addEventListener("click", () => { pushHistory(); it.groundedShadow = !it.groundedShadow; commitChange(); });
   document.getElementById("btnImgRoiZoom")?.addEventListener("click", () => cropRealPixelRoiCallout(it));
   const slOp = document.getElementById("slImgOp");

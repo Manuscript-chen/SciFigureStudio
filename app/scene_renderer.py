@@ -276,6 +276,8 @@ def render_live_figure(
                             const geo = api.getGeometry();
                             const textLineHits = [];
                             const textBorderHits = [];
+                            const rawSvgTextOverlaps = [];
+                            const rawSvgPathHits = [];
                             const stickFigureWarnings = [];
                             const placeholderDotWarnings = [];
                             const borderedContainers = [];
@@ -334,18 +336,98 @@ def render_live_figure(
                                     const hasBg = Boolean(g.querySelector("rect:not([data-hit-pad='1'])") || g.querySelector("text[data-halo='true']") || g.querySelector("text[paint-order^='stroke']"));
                                     const tNode = g.querySelector("text") || g;
                                     try {
-                                        const b0 = tNode.getBBox();
-                                        const ctm = tNode.getCTM();
-                                        let b = b0;
-                                        if (b0 && ctm && rctm) {
-                                            const m = rctm.inverse().multiply(ctm);
-                                            const pt = (x, y) => ({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f });
-                                            const ps = [pt(b0.x, b0.y), pt(b0.x + b0.width, b0.y), pt(b0.x, b0.y + b0.height), pt(b0.x + b0.width, b0.y + b0.height)];
-                                            const xs = ps.map(p => p.x), ys = ps.map(p => p.y);
-                                            b = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
-                                        }
+                                        const b = mapBox(tNode);
                                         if (b && b.width > 2 && b.height > 2) texts.push({ bid, hasBg, b, txt: (tNode.textContent || "").trim().slice(0, 20) });
                                     } catch (e) {}
+                                }
+                                // True raw_svg internal <text> + cross-layer text overlap detection
+                                const allTextNodes = [];
+                                for (const g of Array.from(svgEl.querySelectorAll("#contentLayer g.svg-atom"))) {
+                                    if (g.getAttribute("data-hidden") === "1") continue;
+                                    const bid = g.getAttribute("data-bid") || "";
+                                    const isMicroplot = g.classList.contains("kind-microplot");
+                                    const isTopText = g.classList.contains("kind-text") || g.classList.contains("kind-formula");
+                                    const isRawSvg = bid.startsWith("add_vec_") || (!isTopText && !isMicroplot && !g.classList.contains("kind-connector"));
+                                    const tNodes = Array.from(g.querySelectorAll("text"));
+                                    if (isTopText && !tNodes.length) {
+                                        try {
+                                            const fb = mapBox(g);
+                                            if (fb && fb.width > 2 && fb.height > 2) allTextNodes.push({ bid, key: bid, isRawSvg: false, isMicroplot: false, isTopText: true, b: fb, txt: (g.getAttribute("data-label") || "formula").slice(0, 24) });
+                                        } catch (e) {}
+                                    }
+                                    tNodes.forEach((tEl, ti) => {
+                                        const cs = getComputedStyle(tEl);
+                                        if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity || "1") < 0.02) return;
+                                        const txt = (tEl.textContent || "").trim();
+                                        if (!txt) return;
+                                        try {
+                                            const tb = mapBox(tEl);
+                                            if (tb && tb.width > 1.5 && tb.height > 1.5) {
+                                                allTextNodes.push({ bid, key: isTopText ? bid : `${bid}#t${ti}`, isRawSvg, isMicroplot, isTopText, b: tb, txt: txt.slice(0, 24) });
+                                            }
+                                        } catch (e) {}
+                                    });
+                                }
+                                for (let i = 0; i < allTextNodes.length; i++) {
+                                    const a = allTextNodes[i];
+                                    for (let j = i + 1; j < allTextNodes.length; j++) {
+                                        const b = allTextNodes[j];
+                                        if ((a.isMicroplot && b.isMicroplot) || (a.isTopText && b.isTopText)) continue;
+                                        if (!(a.isRawSvg || b.isRawSvg || (a.isTopText && b.isMicroplot) || (a.isMicroplot && b.isTopText))) continue;
+                                        if (a.bid === b.bid && a.txt === b.txt && Math.abs(a.b.x - b.b.x) < 3 && Math.abs(a.b.y - b.b.y) < 3) continue;
+                                        const ox = Math.min(a.b.x + a.b.width, b.b.x + b.b.width) - Math.max(a.b.x, b.b.x);
+                                        const oy = Math.min(a.b.y + a.b.height, b.b.y + b.b.height) - Math.max(a.b.y, b.b.y);
+                                        if (ox > 2.5 && oy > 2.5) {
+                                            rawSvgTextOverlaps.push({
+                                                a: a.key, b: b.key, aId: a.bid, bId: b.bid, textA: a.txt, textB: b.txt,
+                                                kind: (a.isRawSvg || b.isRawSvg) ? "raw_svg_text_overlap" : "chart_text_overlap",
+                                                x: Number(Math.max(a.b.x, b.b.x).toFixed(1)), y: Number(Math.max(a.b.y, b.b.y).toFixed(1)),
+                                                w: Number(ox.toFixed(1)), h: Number(oy.toFixed(1)),
+                                            });
+                                        }
+                                    }
+                                }
+                                // Top-level bare text colliding with raw_svg internal stroked paths/shapes
+                                const topBareTexts = texts.filter((t) => !t.hasBg);
+                                const rawPathHitSeen = new Set();
+                                for (const g of Array.from(svgEl.querySelectorAll("#contentLayer g.svg-atom"))) {
+                                    const vid = g.getAttribute("data-bid") || "";
+                                    if (!vid.startsWith("add_vec_") || g.getAttribute("data-hidden") === "1" || !topBareTexts.length) continue;
+                                    let gb = null;
+                                    try { gb = mapBox(g); } catch (e) {}
+                                    const candTexts = gb ? topBareTexts.filter((t) => !(gb.x + gb.width < t.b.x - 2 || gb.x > t.b.x + t.b.width + 2 || gb.y + gb.height < t.b.y - 2 || gb.y > t.b.y + t.b.height + 2)) : topBareTexts;
+                                    if (!candTexts.length) continue;
+                                    for (const sEl of Array.from(g.querySelectorAll("path, line, polyline, polygon, rect, circle, ellipse"))) {
+                                        if (sEl.getAttribute("data-hit-pad") === "1") continue;
+                                        const cs = getComputedStyle(sEl);
+                                        const st = (sEl.getAttribute("stroke") || cs.stroke || "").toLowerCase();
+                                        const sw = parseFloat(sEl.getAttribute("stroke-width") || cs.strokeWidth || "0");
+                                        const sop = parseFloat(sEl.getAttribute("stroke-opacity") || cs.strokeOpacity || "1");
+                                        if (!st || st === "none" || st === "transparent" || !(sw > 0) || sop < 0.05) continue;
+                                        let len = 0;
+                                        try { len = sEl.getTotalLength(); } catch (e) { len = 0; }
+                                        if (len < 6) continue;
+                                        let sb = null;
+                                        try { sb = mapBox(sEl); } catch (e) {}
+                                        const ctm = sEl.getCTM();
+                                        if (!sb || !ctm || !rctm) continue;
+                                        const m = rctm.inverse().multiply(ctm);
+                                        const steps = Math.max(12, Math.min(72, Math.ceil((len * (Math.hypot(m.a, m.b) || 1)) / 6)));
+                                        for (const t of candTexts) {
+                                            const pk = `${t.bid}|${vid}`;
+                                            if (rawPathHitSeen.has(pk)) continue;
+                                            if (sb.x + sb.width < t.b.x || sb.x > t.b.x + t.b.width || sb.y + sb.height < t.b.y || sb.y > t.b.y + t.b.height) continue;
+                                            for (let k = 0; k <= steps; k++) {
+                                                const lp = sEl.getPointAtLength((len * k) / steps);
+                                                const wx = m.a * lp.x + m.c * lp.y + m.e, wy = m.b * lp.x + m.d * lp.y + m.f;
+                                                if (wx > t.b.x + 1 && wx < t.b.x + t.b.width - 1 && wy > t.b.y + 1 && wy < t.b.y + t.b.height - 1) {
+                                                    rawPathHitSeen.add(pk);
+                                                    rawSvgPathHits.push({ textId: t.bid, text: t.txt, connId: vid, rawSvgId: vid, shapeTag: sEl.tagName.toLowerCase(), kind: "raw_svg_path_hit" });
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                                 const connPaths = Array.from(svgEl.querySelectorAll("#contentLayer g.kind-connector path:not([data-hit-pad='1']), #contentLayer g.kind-connector line:not([data-hit-pad='1'])"));
                                 for (const p of connPaths) {
@@ -374,21 +456,7 @@ def render_live_figure(
                                     if (gOwn?.getAttribute("data-hidden") === "1") continue;
                                     const sid = gOwn?.getAttribute("data-bid") || "";
                                     let rb = null;
-                                    try {
-                                        const lb = r.getBBox();
-                                        const ctm = r.getCTM();
-                                        if (lb && lb.width >= 12 && lb.height >= 12 && ctm && rctm) {
-                                            const m = rctm.inverse().multiply(ctm);
-                                            const corners = [
-                                                [lb.x, lb.y], [lb.x + lb.width, lb.y],
-                                                [lb.x, lb.y + lb.height], [lb.x + lb.width, lb.y + lb.height]
-                                            ].map(([px, py]) => ({ x: m.a * px + m.c * py + m.e, y: m.b * px + m.d * py + m.f }));
-                                            const xs = corners.map(c => c.x), ys = corners.map(c => c.y);
-                                            rb = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
-                                        } else {
-                                            rb = lb;
-                                        }
-                                    } catch (e) {}
+                                    try { rb = mapBox(r); } catch (e) {}
                                     if (!rb || rb.width < 12 || rb.height < 12) continue;
                                     for (const t of texts) {
                                         const tb = t.b;
@@ -478,15 +546,18 @@ def render_live_figure(
                                 }
                             }
                             return {
-                                svgText, geo, textLineHits, textBorderHits, stickFigureWarnings, placeholderDotWarnings,
+                                svgText, geo, textLineHits, textBorderHits, rawSvgTextOverlaps, rawSvgPathHits,
+                                stickFigureWarnings, placeholderDotWarnings,
                                 structuralRaw: { borderedContainers, fontSizesPx, lineWidthsPx },
                             };
                         }"""
                     )
                     svg_text = str(meta.get("svgText") or "")
                     geo = meta.get("geo") or {}
-                    text_line_hits = meta.get("textLineHits") or []
+                    text_line_hits = list(meta.get("textLineHits") or [])
                     text_border_hits = meta.get("textBorderHits") or []
+                    raw_svg_text_overlaps = list(meta.get("rawSvgTextOverlaps") or [])
+                    raw_svg_path_hits = list(meta.get("rawSvgPathHits") or [])
                     stick_warnings = meta.get("stickFigureWarnings") or []
                     dot_warnings = meta.get("placeholderDotWarnings") or []
                     structural_raw = meta.get("structuralRaw") or {}
@@ -532,7 +603,9 @@ def render_live_figure(
                 sc["geometry"] = clean_geo
                 store.save_scene(fig_id, sc, bump_version=False)
 
-        overlaps = geo.get("overlapPairs") or []
+        overlaps = list(geo.get("overlapPairs") or []) + raw_svg_text_overlaps
+        text_line_hits = text_line_hits + raw_svg_path_hits
+        raw_svg_collisions = raw_svg_text_overlaps + raw_svg_path_hits
         oob_count = 0
         for b in bbox_map.values():
             if not isinstance(b, dict):
@@ -587,6 +660,8 @@ def render_live_figure(
                 "elementCount": len(bbox_map),
                 "overlapCount": len(overlaps),
                 "textLineHitCount": len(text_line_hits),
+                "textCrossingLineCount": len(text_line_hits),
+                "rawSvgCollisionCount": len(raw_svg_collisions),
                 "textBorderHitCount": len(text_border_hits),
                 "stickFigureCount": len(stick_warnings),
                 "placeholderDotCount": len(dot_warnings),
@@ -626,7 +701,10 @@ def render_live_figure(
             "overlapCount": len(overlaps),
             "overlaps": overlaps[:12],
             "textLineHitCount": len(text_line_hits),
+            "textCrossingLineCount": len(text_line_hits),
             "textLineHits": text_line_hits[:10],
+            "rawSvgCollisionCount": len(raw_svg_collisions),
+            "rawSvgCollisions": raw_svg_collisions[:12],
             "textBorderHitCount": len(text_border_hits),
             "textBorderHits": text_border_hits[:10],
             "stickFigureCount": len(stick_warnings),

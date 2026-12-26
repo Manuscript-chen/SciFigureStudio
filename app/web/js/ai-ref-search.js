@@ -2,6 +2,7 @@
 
 import { addItemsToProjectAssets } from "/js/asset-pool-store.js";
 import { findOpenCanvasSlot } from "/js/canvas-placement.js";
+import { runRefDetailCrop3x } from "/js/part-studio-ui.js";
 import { APP, apiGet, apiPost, commitChange, escAttr, getCurFig, humanError, pushHistory, showToast } from "/js/state.js";
 
 let _onSwitchToSwapTab = () => {};
@@ -107,10 +108,24 @@ export function initAiRefSearch() {
   const doClearRef = async () => {
     await apiPost("/api/ai/attach-ref", { figId: APP.figId, clear: true });
     clearAttachedRef();
+    document.getElementById("aiRefCropsHost")?.classList.add("is-hidden");
     showToast("已移除参考图");
   };
   btnClear?.addEventListener("click", doClearRef);
   btnClearPrev?.addEventListener("click", doClearRef);
+  document.getElementById("btnCropRef3x")?.addEventListener("click", () => {
+    runRefDetailCrop3x({
+      onAttachTile: async (tile) => {
+        const att = await apiPost("/api/ai/attach-ref", { figId: APP.figId, path: tile.outPath });
+        if (!att.ok) { showToast(humanError(att, "切换局部参考图失败")); return; }
+        APP.aiRefImagePath = att.refImagePath || tile.outPath;
+        APP.aiRefName = `3×切片 #${tile.index} (${tile.label})`;
+        APP.aiRefPreviewUrl = tile.previewUrl;
+        renderRefBadge();
+        showToast(`已锁定 3× 局部切片 #${tile.index}，可先精细雕琢单件`);
+      },
+    });
+  });
 
   btnToggleSearch?.addEventListener("click", () => {
     document.getElementById("aiToolsMenu")?.classList.remove("open");
@@ -210,6 +225,9 @@ export function initAiRefSearch() {
       return;
     }
 
+    const topoBanner = r.topologyLabel
+      ? `<div class="ai-sr-topo-bar"><span class="wf-pill is-panel">${escAttr(r.topologyLabel)}</span><span class="wf-pill">${escAttr(r.domainLabel || "")}</span></div>`
+      : "";
     resultsHost.innerHTML = `
       <div class="ai-sr-head">
         <span>命中 ${displayHits.length} 张${_batch > 0 ? ` · 第 ${_batch + 1} 批` : ""}</span>
@@ -219,15 +237,21 @@ export function initAiRefSearch() {
           <button type="button" class="btn-sm btn-xs" id="btnRequeryFocus">换词</button>
         </div>
       </div>
+      ${topoBanner}
       ${altChipsHtml}
       <div class="ai-sr-grid">
         ${displayHits.map((item, idx) => {
           const thumbSrc = item.localPath ? refThumbUrl(item.localPath) : "";
           const journalLbl = `${item.journal || item.source || "公开论文"}${item.year ? ` (${item.year})` : ""}`;
-          return `<div class="ai-sr-card">
+          const fitPct = item.topologyFitPct != null ? `${Math.round(item.topologyFitPct)}%` : "";
+          const compatTag = item.domainCompatible === false
+            ? `<span class="wf-pill is-warn">跨题材 ${fitPct}</span>`
+            : (fitPct ? `<span class="wf-pill is-panel">拓扑契合 ${fitPct}</span>` : "");
+          return `<div class="ai-sr-card ${item.domainCompatible === false ? "is-cross-domain" : ""}">
             ${thumbSrc ? `<div class="ai-sr-thumb-wrap"><img class="ai-sr-img" src="${escAttr(thumbSrc)}" alt="${escAttr(item.figureLabel || "参考图")}" loading="lazy"/></div>` : ""}
             <div class="ai-sr-body">
               <div class="ai-sr-title" title="${escAttr(journalLbl)}">${escAttr(journalLbl)} · ${escAttr(item.figureLabel || "Fig")}</div>
+              <div class="ai-sr-badges">${compatTag}${item.topologyLabel ? `<span class="wf-pill">${escAttr(item.topologyLabel)}</span>` : ""}</div>
               <div class="ai-sr-cap">${escAttr((item.caption || item.title || "").slice(0, 68))}</div>
               <div class="ai-sr-actions">
                 ${item.localPath ? `<button type="button" class="btn-sm btn-xs" data-ins-hit="${idx}">放到画布</button>` : ""}
@@ -280,7 +304,53 @@ export function initAiRefSearch() {
     });
   }
 
+  async function doMatchTopoLayouts() {
+    const q = (searchInp?.value || document.getElementById("aiPromptInput")?.value || "").trim();
+    if (!q || !resultsHost) { showToast("请先输入课题主题或机制描述"); searchInp?.focus(); return; }
+    resultsHost.innerHTML = `<div class="sec-sub" style="padding:8px 2px;">正在按“逻辑拓扑 × 题材族”匹配高契合版式...</div>`;
+    const r = await apiPost("/api/ai/prototypes", { intent: q, profile: "auto", topK: 3 });
+    const matches = Array.isArray(r.matches) ? r.matches : [];
+    if (!r.ok || !matches.length) {
+      resultsHost.innerHTML = `<div class="sec-sub" style="padding:8px 2px;">暂未匹配到合适版式，可点“搜原图”联网检索真实期刊参考。</div>`;
+      return;
+    }
+    resultsHost.innerHTML = `
+      <div class="ai-sr-head">
+        <span>逻辑拓扑 × 题材族匹配（Top ${matches.length}）</span>
+        <span class="wf-pill is-panel">${escAttr(r.queryTopologyLabel || "")} · ${escAttr(r.queryDomainLabel || "")}</span>
+      </div>
+      <div class="proto-topo-list">
+        ${matches.map((m, i) => `
+          <div class="proto-topo-card">
+            <div class="proto-topo-thumb">${m.thumbSvg && m.thumbSvg.includes("<svg") ? m.thumbSvg : `<span class="sec-sub">${escAttr(m.aspect || "版式")}</span>`}</div>
+            <div class="proto-topo-body">
+              <div class="ai-sr-title">${escAttr(m.name || m.id)}</div>
+              <div class="ai-sr-badges">
+                <span class="wf-pill is-panel">拓扑契合 ${Math.round(m.topologyFitPct || 0)}%</span>
+                <span class="wf-pill">${escAttr(m.topologyLabel || "")}</span>
+                <span class="wf-pill">${escAttr(m.domainLabel || "")}</span>
+              </div>
+              <div class="ai-sr-cap">${escAttr(String(m.narrativeScene || "").slice(0, 72))}</div>
+              <button type="button" class="btn-sm btn-xs active" data-pick-proto="${i}">选定此版式 → 先选素材再画</button>
+            </div>
+          </div>`).join("")}
+      </div>`;
+    resultsHost.querySelectorAll("[data-pick-proto]").forEach((b) => {
+      b.onclick = () => {
+        const picked = matches[Number(b.dataset.pickProto)];
+        if (!picked) return;
+        const inp = document.getElementById("aiPromptInput");
+        if (inp) {
+          inp.value = `我已选定版式参考【${picked.name}】（拓扑：${picked.topologyLabel}，题材：${picked.domainLabel}，画幅 ${picked.aspect}）。请先帮我按此版式的各个槽位检索或推荐统一画风的零件清单，再分步构建。`;
+          inp.focus();
+        }
+        showToast(`已锁定版式“${picked.name}”，可切换到 2·选素材 挑选零件`);
+      };
+    });
+  }
+
   _runSearchFn = doAcademicSearch;
+  document.getElementById("btnMatchTopoLayouts")?.addEventListener("click", doMatchTopoLayouts);
   btnRunSearch?.addEventListener("click", () => doAcademicSearch({ deepAi: false, nextBatch: false }));
   searchInp?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doAcademicSearch({ deepAi: false, nextBatch: false }); } });
 }

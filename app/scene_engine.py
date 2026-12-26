@@ -491,7 +491,7 @@ class SceneStore:
                     side = op.get("side", "top")
                     x = rb["x"] + rb["w"] / 2 - w / 2
                     y = (rb["y"] - h - 4) if side == "top" else (rb["y"] + rb["h"] + 4)
-            raw_align = str(op.get("align") or op.get("text_align") or "middle").strip().lower()
+            raw_align = str(op.get("align") or op.get("text_align") or op.get("anchor") or "middle").strip().lower()
             item = {
                 "id": nid, "isAdded": True, "addType": "text", "kind": "text",
                 "label": str(op.get("label") or op.get("text", "新文本框"))[:28],
@@ -556,8 +556,9 @@ class SceneStore:
         if act == "add_chart":
             from chart_renderer import render_chart_svg
             nid = f"add_chart_{uuid.uuid4().hex[:7]}"
+            _rp = str(op.get("realistic_preset") or op.get("realisticPreset") or op.get("preset") or "")
             spec = {
-                "chartType": str(op.get("chart_type") or op.get("chartType") or "scatter"),
+                "chartType": str(op.get("chart_type") or op.get("chartType") or ("" if _rp else "scatter")),
                 "title": str(op.get("title") or ""),
                 "xlabel": str(op.get("xlabel") or ""),
                 "ylabel": str(op.get("ylabel") or ""),
@@ -576,6 +577,7 @@ class SceneStore:
                 "showSig": bool(op.get("show_sig", False)),
                 "transparent": bool(op.get("transparent", False)),
                 "borderless": bool(op.get("borderless", False)),
+                "realisticPreset": _rp,
                 "styleSpec": op.get("style_spec") or op.get("styleSpec") or {},
             }
             rendered = render_chart_svg(spec)

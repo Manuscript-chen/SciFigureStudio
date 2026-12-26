@@ -209,14 +209,24 @@ export async function pasteOrDropFilesOntoCanvas(files, { origin = "paste", drop
       actionLabel: "顺手去白底",
       ms: 6000,
       onAction: async () => {
-        const cut = await keyWhiteFeathered(lastRasterDataUri);
         const live = findItem(lastRasterItem.id, getCurFig());
         if (!live) return;
+        const mRes = await apiPost("/api/assets/matte", {
+          assetId: live.projectAssetId || "",
+          dataUri: lastRasterDataUri,
+          shadowMode: "preserve_soft",
+          feather: 1.0,
+          trim: true,
+          returnDataUri: true,
+        });
+        const cut = (mRes.ok && mRes.dataUri) ? mRes.dataUri : await keyWhiteFeathered(lastRasterDataUri);
         pushHistory();
         live.cutoutUri = cut;
         live.cutoutActive = true;
+        live.cutoutShadowMode = "preserve_soft";
+        live.frameBorder = false;
         commitChange();
-        showToast("已去除白底（可 Ctrl+Z 撤销）");
+        showToast("已完成物理去白溢抠底（保留柔影，可 Ctrl+Z 撤销）");
       },
     });
   } else {

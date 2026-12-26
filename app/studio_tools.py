@@ -270,6 +270,9 @@ def main() -> int:
     p_pf.add_argument("--ref", default="")
     p_pf.add_argument("--blind", action="store_true")
 
+    from studio_tools_parts import dispatch_part_subcmd, register_part_subparsers
+    register_part_subparsers(sub)
+
     raw_argv = list(sys.argv[1:])
     norm_argv: List[str] = []
     i_arg = 0
@@ -282,6 +285,10 @@ def main() -> int:
             i_arg += 1
     args = ap.parse_args(norm_argv)
     srv = args.server.rstrip("/")
+
+    part_rc = dispatch_part_subcmd(args, srv, _http_json)
+    if part_rc is not None:
+        return part_rc
 
     if args.cmd == "list-specimens":
         assets_dir = pathlib.Path(__file__).resolve().parent / "web" / "assets"

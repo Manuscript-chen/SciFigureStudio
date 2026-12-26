@@ -258,17 +258,17 @@ def exec_extra_op(
             if not ok_sf or sfp is None:
                 return {"ok": False, "code": code_sf, "error": f"Invalid svg_file: {svg_file}"}
             raw_markup = sfp.read_text(encoding="utf-8", errors="replace")
-            if not raw_vb:
-                svg_open = re.search(r"<svg\b[^>]*>", raw_markup, flags=re.I)
-                head = svg_open.group(0) if svg_open else ""
-                vbm = re.search(r'\bviewBox="([^"]+)"', head, flags=re.I)
-                if vbm:
-                    raw_vb = vbm.group(1)
-                else:
-                    wm = re.search(r'\bwidth="([0-9.]+)', head, flags=re.I)
-                    hm = re.search(r'\bheight="([0-9.]+)', head, flags=re.I)
-                    if wm and hm:
-                        raw_vb = f"0 0 {wm.group(1)} {hm.group(1)}"
+        if raw_markup and not raw_vb:
+            svg_open = re.search(r"<svg\b[^>]*>", raw_markup, flags=re.I)
+            head = svg_open.group(0) if svg_open else ""
+            vbm = re.search(r'\bviewBox=["\']([^"\']+)["\']', head, flags=re.I)
+            if vbm:
+                raw_vb = vbm.group(1)
+            else:
+                wm = re.search(r'\bwidth=["\']([0-9.]+)', head, flags=re.I)
+                hm = re.search(r'\bheight=["\']([0-9.]+)', head, flags=re.I)
+                if wm and hm:
+                    raw_vb = f"0 0 {wm.group(1)} {hm.group(1)}"
         ok_s, clean_s = _sanitize_raw_svg(raw_markup)
         if not ok_s:
             return {"ok": False, "code": "ERR_INVALID_OP", "error": clean_s}

@@ -7,17 +7,21 @@ without blindly copying fixed coordinates.
 """
 from __future__ import annotations
 
+import html as _html
 import json
 import logging
 import pathlib
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from topology_matcher import classify_topology_and_domain, score_topology_domain_match
+
 LOGGER = logging.getLogger("scifigure.profiles")
 
 APP_DIR = pathlib.Path(__file__).resolve().parent
 PROFILES_DIR = APP_DIR / "style_profiles"
 BENCHMARK_TPL_PATH = APP_DIR / "web" / "assets" / "templates_benchmark.json"
+_BENCHMARK_CACHE: Dict[str, Any] = {"mtime_ns": 0, "entries": []}
 
 VALID_PROFILES = ("auto", "mcm", "cumcm", "nsfc", "nature_science")
 
@@ -109,6 +113,101 @@ def _tokenize(text: str) -> List[str]:
     return list(dict.fromkeys(en + zh_bigrams))
 
 
+def _build_compact_thumb_svg(tpl: Dict[str, Any]) -> str:
+    """Synthesize a lightweight structural preview SVG from template geometry when no thumb exists."""
+    w = max(120.0, float(tpl.get("width") or 900.0))
+    h = max(80.0, float(tpl.get("height") or 540.0))
+    tw, th = 240.0, 150.0
+    scale = min((tw - 12.0) / w, (th - 12.0) / h)
+    ox = (tw - w * scale) / 2.0
+    oy = (th - h * scale) / 2.0
+    pal = tpl.get("paletteSpec") if isinstance(tpl.get("paletteSpec"), dict) else {}
+    primary = str(pal.get("primary") or "#2563eb")
+    parts: List[str] = [
+        f'<svg viewBox="0 0 {int(tw)} {int(th)}" xmlns="http://www.w3.org/2000/svg">',
+        f'<rect width="{int(tw)}" height="{int(th)}" rx="6" fill="#f8fafc"/>',
+        f'<rect x="{ox:.1f}" y="{oy:.1f}" width="{w * scale:.1f}" height="{h * scale:.1f}" rx="3" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>',
+    ]
+    items = tpl.get("items") if isinstance(tpl.get("items"), list) else []
+    drawn = 0
+    for it in items:
+        if drawn >= 28 or not isinstance(it, dict) or it.get("hidden"):
+            continue
+        at = str(it.get("addType") or "")
+        if at not in ("shape", "chart", "image", "raw_svg", "text"):
+            continue
+        ix = ox + float(it.get("x") or 0.0) * scale
+        iy = oy + float(it.get("y") or 0.0) * scale
+        iw = max(3.0, float(it.get("w") or 40.0) * scale)
+        ih = max(2.0, float(it.get("h") or 14.0) * scale)
+        if at == "text":
+            parts.append(f'<rect x="{ix:.1f}" y="{iy:.1f}" width="{min(iw, 64.0):.1f}" height="{min(ih, 5.5):.1f}" rx="1.5" fill="#94a3b8" opacity="0.55"/>')
+        elif at == "chart":
+            parts.append(f'<rect x="{ix:.1f}" y="{iy:.1f}" width="{iw:.1f}" height="{ih:.1f}" rx="2" fill="#eff6ff" stroke="{_html.escape(primary)}" stroke-width="0.9"/>')
+        else:
+            fill = str(it.get("fillHex") or ("#e2e8f0" if at == "image" else "#f1f5f9"))
+            if str(it.get("fillMode") or "") == "none":
+                fill = "none"
+            stroke = str(it.get("strokeHex") or "#cbd5e1")
+            if str(it.get("strokeMode") or "") == "none":
+                stroke = "none"
+            parts.append(f'<rect x="{ix:.1f}" y="{iy:.1f}" width="{iw:.1f}" height="{ih:.1f}" rx="2" fill="{_html.escape(fill)}" fill-opacity="0.72" stroke="{_html.escape(stroke)}" stroke-width="0.8"/>')
+        drawn += 1
+    if drawn == 0:
+        parts.append(f'<rect x="24" y="24" width="192" height="102" rx="6" fill="#eff6ff" stroke="{_html.escape(primary)}" stroke-width="1.2"/>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _extract_thumb_svg(tpl: Dict[str, Any]) -> str:
+    for key in ("thumbSvg", "thumb"):
+        val = str(tpl.get(key) or "").strip()
+        if "<svg" in val:
+            return val
+    return _build_compact_thumb_svg(tpl)
+
+
+def _load_benchmark_catalog() -> List[Dict[str, Any]]:
+    if not BENCHMARK_TPL_PATH.exists():
+        return []
+    try:
+        mtime = BENCHMARK_TPL_PATH.stat().st_mtime_ns
+        if _BENCHMARK_CACHE["mtime_ns"] == mtime and _BENCHMARK_CACHE["entries"]:
+            return _BENCHMARK_CACHE["entries"]
+        loaded = json.loads(BENCHMARK_TPL_PATH.read_text(encoding="utf-8"))
+        if not isinstance(loaded, list):
+            return []
+        compact: List[Dict[str, Any]] = []
+        for tpl in loaded:
+            if not isinstance(tpl, dict):
+                continue
+            compact.append({
+                "id": tpl.get("id"),
+                "name": tpl.get("name"),
+                "profile": tpl.get("profile") or "",
+                "cat": tpl.get("cat") or tpl.get("category") or "",
+                "category": tpl.get("category") or tpl.get("cat") or "",
+                "venue": tpl.get("venue") or "",
+                "desc": tpl.get("desc") or "",
+                "narrativeScene": tpl.get("narrativeScene") or "",
+                "reusableSlots": tpl.get("reusableSlots") or "",
+                "tags": tpl.get("tags") or [],
+                "status": tpl.get("status") or "",
+                "width": tpl.get("width") or 900,
+                "height": tpl.get("height") or 540,
+                "paletteSpec": tpl.get("paletteSpec") or {},
+                "densityLimit": tpl.get("densityLimit") or {},
+                "pitfalls": tpl.get("pitfalls") or [],
+                "thumbSvg": _extract_thumb_svg(tpl),
+            })
+        _BENCHMARK_CACHE["mtime_ns"] = mtime
+        _BENCHMARK_CACHE["entries"] = compact
+        return compact
+    except (OSError, json.JSONDecodeError) as exc:
+        LOGGER.warning("Failed reading benchmark prototype library: %s", exc)
+        return []
+
+
 def match_design_prototypes(
     intent: str,
     profile: str = "auto",
@@ -117,21 +216,15 @@ def match_design_prototypes(
 ) -> Dict[str, Any]:
     """Match scientific narrative intent against the Scene-Structure Design Prototype Library.
 
-    Returns structural prototype guidance (narrative scene, palette, density limit, reusable
-    slots, pitfalls) WITHOUT copying fixed coordinates, empowering organic original design.
+    Uses Logic Topology x Domain Family scoring with hard cross-domain penalties so CS/HCI/hardware
+    prompts never match spatial-omics / wet-lab biology templates.
     """
     resolved_prof = resolve_style_profile(profile, intent)
     eff_prof_id = resolved_prof["id"] if resolved_prof else ""
     tokens = _tokenize(intent)
+    query_meta = classify_topology_and_domain(intent)
 
-    pool: List[Dict[str, Any]] = []
-    if BENCHMARK_TPL_PATH.exists():
-        try:
-            loaded = json.loads(BENCHMARK_TPL_PATH.read_text(encoding="utf-8"))
-            if isinstance(loaded, list):
-                pool.extend(loaded)
-        except (OSError, json.JSONDecodeError) as exc:
-            LOGGER.warning("Failed reading benchmark prototype library: %s", exc)
+    pool: List[Dict[str, Any]] = list(_load_benchmark_catalog())
     if extra_templates:
         seen_ids = {str(t.get("id") or "") for t in pool if isinstance(t, dict)}
         for et in extra_templates:
@@ -139,38 +232,39 @@ def match_design_prototypes(
                 pool.append(et)
                 seen_ids.add(str(et.get("id") or ""))
 
-    scored: List[Tuple[float, Dict[str, Any]]] = []
+    scored: List[Tuple[int, float, Dict[str, Any], Dict[str, Any]]] = []
     for tpl in pool:
-        if not isinstance(tpl, dict):
-            continue
-        if tpl.get("status") == "pending_review":
+        if not isinstance(tpl, dict) or tpl.get("status") == "pending_review":
             continue
         t_prof = str(tpl.get("profile") or "").lower()
         hay = " ".join([
+            str(tpl.get("id") or ""),
             str(tpl.get("name") or ""),
             str(tpl.get("narrativeScene") or ""),
             str(tpl.get("desc") or ""),
             str(tpl.get("reusableSlots") or ""),
             str(tpl.get("venue") or ""),
-            str(tpl.get("cat") or ""),
+            str(tpl.get("cat") or tpl.get("category") or ""),
             " ".join(tpl.get("tags") or []) if isinstance(tpl.get("tags"), list) else str(tpl.get("tags") or ""),
         ]).lower()
-        score = 0.0
+        td = score_topology_domain_match(query_meta, hay, cand_profile=t_prof)
+        score = float(td["scoreDelta"])
         if eff_prof_id and t_prof == eff_prof_id:
-            score += 6.0
+            score += 5.0 if td["domainCompatible"] else 1.0
         for tok in tokens:
             if tok in hay:
-                score += 2.2 if len(tok) >= 3 else 1.1
+                score += (1.8 if len(tok) >= 3 else 0.9) if td["domainCompatible"] else 0.35
         if tpl.get("narrativeScene"):
             score += 0.5
-        scored.append((score, tpl))
+        scored.append((1 if td["domainCompatible"] else 0, score, tpl, td))
 
-    scored.sort(key=lambda pair: pair[0], reverse=True)
+    scored.sort(key=lambda tup: (tup[0], tup[1]), reverse=True)
     matches = []
-    capped_k = max(1, min(3, int(top_k)))
-    for sc_val, tpl in scored[:capped_k]:
+    capped_k = max(1, min(6, int(top_k)))
+    for _, sc_val, tpl, td in scored[:capped_k]:
         matches.append({
             "id": tpl.get("id"),
+            "templateId": tpl.get("id"),
             "name": tpl.get("name"),
             "profile": tpl.get("profile") or "",
             "category": tpl.get("cat") or tpl.get("category") or "",
@@ -181,6 +275,13 @@ def match_design_prototypes(
             "paletteSpec": tpl.get("paletteSpec") or {},
             "densityLimit": tpl.get("densityLimit") or {},
             "pitfalls": tpl.get("pitfalls") or [],
+            "topology": td["topology"],
+            "topologyLabel": td["topologyLabel"],
+            "domainFamily": td["domainFamily"],
+            "domainLabel": td["domainLabel"],
+            "topologyFitPct": td["topologyFitPct"],
+            "domainCompatible": td["domainCompatible"],
+            "thumbSvg": _extract_thumb_svg(tpl),
             "matchScore": round(sc_val, 2),
         })
 
@@ -189,6 +290,12 @@ def match_design_prototypes(
         "intent": intent,
         "requestedProfile": profile,
         "resolvedProfile": eff_prof_id or "universal",
+        "queryTopology": query_meta["topology"],
+        "queryTopologyLabel": query_meta["topologyLabel"],
+        "queryDomain": query_meta["domainFamily"],
+        "queryDomainLabel": query_meta["domainLabel"],
+        "queryConfidence": query_meta["confidence"],
+        "structuralAnchors": query_meta["structuralAnchors"],
         "searchJournalHints": (resolved_prof or {}).get("searchJournalHints") or ["Nature Communications", "Science Advances"],
         "prototypeCount": len(pool),
         "matches": matches,

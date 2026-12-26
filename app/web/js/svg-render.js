@@ -87,7 +87,28 @@ function computeOverlaps(fig, sc) {
         } catch (err) { void err; }
       }
     }
-    texts.push({ id, b: tb });
+    texts.push({ id, b: tb, owner: id, isRaw: false });
+  }
+  // Include inline <text> nodes inside raw_svg (add_vec_*) so live overlap badge NEVER misses raw_svg collisions!
+  if (mainSvg && rctm) {
+    for (const rawG of Array.from(mainSvg.querySelectorAll('#contentLayer g.svg-atom[data-bid^="add_vec_"]'))) {
+      if (rawG.getAttribute("data-hidden") === "1") continue;
+      const ownerId = rawG.getAttribute("data-bid") || "";
+      let tIdx = 0;
+      for (const tEl of Array.from(rawG.querySelectorAll("text"))) {
+        if (!(tEl.textContent || "").trim()) continue;
+        try {
+          const r = tEl.getBBox();
+          const ctm = typeof tEl.getCTM === "function" ? tEl.getCTM() : null;
+          if (!r || r.width <= 1 || r.height <= 1 || !ctm) continue;
+          const m = rctm.inverse().multiply(ctm);
+          const pts = [[r.x, r.y], [r.x + r.width, r.y], [r.x, r.y + r.height], [r.x + r.width, r.y + r.height]]
+            .map(([px, py]) => ({ x: m.a * px + m.c * py + m.e, y: m.b * px + m.d * py + m.f }));
+          const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+          texts.push({ id: `${ownerId}#t${tIdx++}`, owner: ownerId, isRaw: true, b: { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) } });
+        } catch (err) { void err; }
+      }
+    }
   }
   const pairs = [];
   for (let i = 0; i < texts.length; i++) {

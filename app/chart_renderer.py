@@ -31,6 +31,7 @@ import numpy as np
 
 from chart_advanced import ADVANCED_CHART_TYPES, apply_advanced_layout, render_advanced_into_figure
 from chart_pro_types import PRO_CHART_TYPES, render_pro_chart_into_figure
+from chart_realistic_data import apply_realistic_preset, apply_signal_overlays, draw_dumbbell_chart
 
 LOGGER = logging.getLogger("scifigure.chart")
 _CHART_LOCK = threading.Lock()
@@ -53,7 +54,7 @@ CMAPS: Dict[str, str] = {
 
 VALID_CHART_TYPES = {
     "scatter", "bar_err", "line_band", "box_jitter", "violin", "heatmap", "radar",
-    "roc", "hist_kde", "waveform", "pie", "hbar", "area", "bubble", "waterfall", "funnel",
+    "roc", "hist_kde", "waveform", "pie", "hbar", "area", "bubble", "waterfall", "funnel", "dumbbell",
 } | ADVANCED_CHART_TYPES | PRO_CHART_TYPES
 
 _ERR_KEYS = ("sd", "err", "std", "ci", "sem", "误差", "标准差", "置信", "波动")
@@ -92,12 +93,13 @@ def _draw_scatter(ax: Any, headers: List[str], rows: List[List[str]], colors: Li
     if not groups:
         raise ValueError("散点图需要至少 2 列数值（x, y[, 分组]）。")
     all_x, all_y, markers = [], [], ["o", "s", "^", "D", "v", "P"]
+    spec = opts.get("styleSpec") if isinstance(opts.get("styleSpec"), dict) else {}
+    ms = float(spec.get("markerSize", 24 if len(rows) >= 80 else 42))
     for idx, (gname, (xs, ys)) in enumerate(groups.items()):
         c = colors[idx % len(colors)]
-        ax.scatter(xs, ys, s=42, color=c, alpha=0.9, edgecolors="#ffffff", linewidths=0.9, marker=markers[idx % len(markers)], label=gname, zorder=4)
+        ax.scatter(xs, ys, s=ms, color=c, alpha=0.88, edgecolors="#ffffff", linewidths=0.75, marker=markers[idx % len(markers)], label=gname, zorder=4)
         all_x.extend(xs)
         all_y.extend(ys)
-    spec = opts.get("styleSpec") if isinstance(opts.get("styleSpec"), dict) else {}
     if spec.get("identityLine") and len(all_x) >= 2:
         lo_id = min(float(np.min(all_x)), float(np.min(all_y)))
         hi_id = max(float(np.max(all_x)), float(np.max(all_y)))
@@ -475,19 +477,21 @@ def _draw_waveform(ax: Any, headers: List[str], rows: List[List[str]], colors: L
         elif len(ts) >= 4:
             ax.axvspan(float(np.percentile(ts, 28)), float(np.percentile(ts, 60)), color=colors[1], alpha=0.12, label="触发窗", zorder=1)
 
+    spec_w = opts.get("styleSpec") if isinstance(opts.get("styleSpec"), dict) else {}
     for si, (name, ys) in enumerate(sig_cols):
         c = colors[si % len(colors)]
-        sx, sy = _smooth_curve(ts[:len(ys)], ys, 180)
-        ax.plot(sx, sy, color=c, linewidth=2.0, label=name, zorder=4)
+        sx, sy = (ts[:len(ys)], ys) if len(ys) >= 140 else _smooth_curve(ts[:len(ys)], ys, 180)
+        ax.plot(sx, sy, color=c, linewidth=float(spec_w.get("lineWidth", 1.15 if len(ys) >= 200 else 2.0)), label=name, zorder=4)
         if si == 0:
-            ax.fill_between(sx, 0, sy, color=c, alpha=0.13, edgecolor="none", zorder=2)
+            ax.fill_between(sx, 0, sy, color=c, alpha=0.14, edgecolor="none", zorder=2)
 
-    if opts.get("showSig", True):
+    if opts.get("showSig", True) and not spec_w.get("hideAutoThreshold"):
         thr = float(np.mean(thr_vals)) if thr_vals is not None and len(thr_vals) else float(np.percentile(sig_cols[0][1], 75))
         ax.axhline(thr, color=colors[2 % len(colors)], linestyle="--", linewidth=1.25, label=f"门限 ({thr:.2f})", zorder=3)
+    apply_signal_overlays(ax, spec_w, opts["fontSize"])
     ax.margins(x=0.04, y=0.14)
     if opts.get("showLegend", True):
-        ax.legend(frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.4), loc="upper right")
+        ax.legend(frameon=False, fontsize=max(7.2, opts["fontSize"] - 1.4), loc=str(spec_w.get("legendLoc", "upper right")))
 
 
 def _draw_pie(ax: Any, headers: List[str], rows: List[List[str]], colors: List[str], opts: Dict[str, Any]) -> None:
@@ -680,6 +684,7 @@ def _draw_funnel(ax: Any, headers: List[str], rows: List[List[str]], colors: Lis
 
 def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
     """Render a publication-grade scientific chart into flat vector SVG <g> + preview SVG."""
+    spec = apply_realistic_preset(spec)
     chart_type = str(spec.get("chartType") or "scatter").strip().lower()
     if chart_type not in VALID_CHART_TYPES:
         return {"ok": False, "code": "ERR_CHART_DATA", "error": f"Unsupported chart type: {chart_type}"}
@@ -762,7 +767,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
                         "box_jitter": _draw_box_jitter, "violin": _draw_violin, "radar": _draw_radar,
                         "roc": _draw_roc, "hist_kde": _draw_hist_kde, "waveform": _draw_waveform,
                         "pie": _draw_pie, "hbar": _draw_hbar, "area": _draw_area,
-                        "bubble": _draw_bubble, "waterfall": _draw_waterfall, "funnel": _draw_funnel,
+                        "bubble": _draw_bubble, "waterfall": _draw_waterfall, "funnel": _draw_funnel, "dumbbell": draw_dumbbell_chart,
                     }
                     if chart_type == "heatmap":
                         _draw_heatmap(fig, ax, headers, rows, cmap_name, opts)
@@ -773,14 +778,14 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
                         if eff_title:
                             ax.set_title(eff_title, fontsize=font_size + 1.2, fontweight="bold", color="#111827", pad=12 if chart_type == "radar" else 8)
                     else:
-                        g_axis = "both" if chart_type in ("scatter", "bubble", "roc") else ("x" if chart_type == "hbar" else "y")
+                        g_axis = "both" if chart_type in ("scatter", "bubble", "roc") else ("x" if chart_type in ("hbar", "dumbbell") else "y")
                         _style_axes(
-                            ax, eff_title if chart_type != "bubble" else "", "" if opts["borderless"] else xlabel, "" if opts["borderless"] else ylabel,
+                            ax, eff_title if chart_type not in ("bubble", "dumbbell") else "", "" if opts["borderless"] else xlabel, "" if opts["borderless"] else ylabel,
                             clean_spines=(clean_spines and chart_type != "heatmap"),
                             show_grid=(show_grid and chart_type != "heatmap"),
                             font_size=font_size, grid_axis=g_axis,
                         )
-                        if chart_type == "bubble" and eff_title:
+                        if chart_type in ("bubble", "dumbbell") and eff_title:
                             ax.set_title(eff_title, fontsize=font_size + 1.4, fontweight="bold", color="#111827", pad=22)
                     if opts["borderless"]:
                         ax.set_xticks([]); ax.set_yticks([])
@@ -825,7 +830,7 @@ def render_chart_svg(spec: Dict[str, Any]) -> Dict[str, Any]:
         inner = re.sub(r"</svg>\s*$", "", inner, count=1).strip()
 
         return {
-            "ok": True, "chartType": chart_type, "svg": svg, "innerGroup": inner,
+            "ok": True, "chartType": chart_type, "svg": svg, "innerGroup": inner, "nPoints": int(spec.get("_presetNPoints") or len(rows)),
             "rawW": rw, "rawH": rh, "width": round(width_px, 1), "height": round(height_px, 1),
             "fontTiers": locked_tiers,
             "warnings": plot_warnings, "qualityPass": len(plot_warnings) == 0,

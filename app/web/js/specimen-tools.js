@@ -6,7 +6,7 @@
  * 5. Gossamer spatial primitives (#51 feathered diamond, #69 fade slab, #63 ellipsoid, #47 bus tree)
  */
 
-import { APP, commitChange, escAttr, getCurFig, getScene, hexRgba, pushHistory, showToast } from "/js/state.js";
+import { APP, apiPost, commitChange, escAttr, getCurFig, getScene, hexRgba, pushHistory, showToast } from "/js/state.js";
 
 export function keyWhiteFeathered(dataUri, threshold = 224) {
   return new Promise((resolve) => {
@@ -174,24 +174,53 @@ export function insertPhotoOntoCanvas(photoMeta, opts = {}) {
   return item;
 }
 
-export async function togglePhotoCutout(item) {
-  if (!item || item.addType !== "image") return;
-  pushHistory();
-  if (item.cutoutActive) {
+export async function applyPhysicalMatting(item, shadowMode = "preserve_soft") {
+  if (!item || item.addType !== "image") return false;
+  if (shadowMode === "orig") {
+    pushHistory();
     item.cutoutActive = false;
+    item.cutoutShadowMode = "";
     item.frameBorder = true;
     commitChange();
     showToast("已恢复原始实景图");
-    return;
+    return true;
   }
-  if (!item.cutoutUri) {
-    item.cutoutUri = await keyWhiteFeathered(item.dataUri);
+  showToast("正在物理去白溢抠底...", { sticky: true });
+  let outUri = "";
+  let auditMsg = "";
+  const r = await apiPost("/api/assets/matte", {
+    dataUri: item.dataUri || "",
+    assetId: item.projectAssetId || "",
+    path: item.assetFile || "",
+    name: item.label || "part",
+    shadowMode,
+    feather: 1.0,
+    trim: true,
+    returnDataUri: true,
+  });
+  if (r.ok && r.dataUri) {
+    outUri = r.dataUri;
+    const fr = r.audit?.whiteFringeRatio != null ? `（白边率 ${(r.audit.whiteFringeRatio * 100).toFixed(1)}%）` : "";
+    auditMsg = fr;
+  } else {
+    outUri = await keyWhiteFeathered(item.dataUri);
   }
+  pushHistory();
+  item.cutoutUri = outUri;
   item.cutoutActive = true;
-  item.groundedShadow = true;
+  item.cutoutShadowMode = shadowMode;
+  item.groundedShadow = false;
   item.frameBorder = false;
   commitChange();
-  showToast("已完成羽化去白底并垫入贴地接触影");
+  showToast(shadowMode === "remove" ? `已完成纯净透明抠底${auditMsg}，可 Ctrl+Z 撤销` : `已完成物理抠底并保留柔和投影${auditMsg}，可 Ctrl+Z 撤销`);
+  return true;
+}
+
+export async function togglePhotoCutout(item, mode = "") {
+  if (!item || item.addType !== "image") return;
+  if (mode) { await applyPhysicalMatting(item, mode); return; }
+  if (item.cutoutActive) { await applyPhysicalMatting(item, "orig"); return; }
+  await applyPhysicalMatting(item, "preserve_soft");
 }
 
 export function cropRealPixelRoiCallout(photoItem, roi = { rx: 0.2, ry: 0.24, rw: 0.34, rh: 0.38 }, labelText = "目标 ROI 0.94") {

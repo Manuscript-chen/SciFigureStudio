@@ -43,6 +43,7 @@ from chart_recommender import generate_reproducible_python, import_tabular_file,
 from chart_renderer import render_chart_svg
 from math_renderer import render_latex_svg, run_fast_local_fix
 from mobile_pairing import LanBridgeServer, MobilePairingManager, detect_lan_ip, render_qr_terminal
+from part_routes import handle_crop_ref, handle_generate_part, handle_part_matte, handle_render_3d_part
 from publisher import export_fast_png_bytes, export_native_pptx, export_publication_pdf, export_publication_png, save_quick_export
 from scene_engine import SceneStore
 from server_helpers import EventHub, launch_desktop_window, open_local_folder, pick_project_directory, replace_stale_server, stream_sse_events
@@ -672,21 +673,15 @@ def make_handler(rt: AppRuntime):
                     rt.hub.broadcast("templates_updated", {"deletedId": str(body.get("id") or "")})
                 return self._send_json(res, 200 if res.get("ok") else 400)
 
-            if path == "/api/bioicons/fetch":
-                st_bf, res_bf = handle_bioicons_fetch(rt, body)
-                return self._send_json(res_bf, st_bf)
-            if path == "/api/assets/save-to-project":
-                st_sp, res_sp = handle_save_asset_to_project(rt, body)
-                return self._send_json(res_sp, st_sp)
-            if path == "/api/assets/import-shortlist":
-                st_is, res_is = handle_import_shortlist(rt, body)
-                return self._send_json(res_is, st_is)
-            if path == "/api/assets/project":
-                st_ps, res_ps = handle_project_assets_save(rt, body)
-                return self._send_json(res_ps, st_ps)
-            if path == "/api/assets/project/delete":
-                st_pd, res_pd = handle_project_assets_delete(rt, body)
-                return self._send_json(res_pd, st_pd)
+            if path == "/api/bioicons/fetch": st_bf, res_bf = handle_bioicons_fetch(rt, body); return self._send_json(res_bf, st_bf)
+            if path == "/api/assets/save-to-project": st_sp, res_sp = handle_save_asset_to_project(rt, body); return self._send_json(res_sp, st_sp)
+            if path == "/api/assets/import-shortlist": st_is, res_is = handle_import_shortlist(rt, body); return self._send_json(res_is, st_is)
+            if path == "/api/assets/project": st_ps, res_ps = handle_project_assets_save(rt, body); return self._send_json(res_ps, st_ps)
+            if path == "/api/assets/project/delete": st_pd, res_pd = handle_project_assets_delete(rt, body); return self._send_json(res_pd, st_pd)
+            if path == "/api/assets/matte": st_mt, res_mt = handle_part_matte(rt, body); return self._send_json(res_mt, st_mt)
+            if path == "/api/assets/generate-part": st_gp, res_gp = handle_generate_part(rt, body); return self._send_json(res_gp, st_gp)
+            if path == "/api/assets/render-3d": st_3d, res_3d = handle_render_3d_part(rt, body); return self._send_json(res_3d, st_3d)
+            if path == "/api/ai/crop-ref": st_cr, res_cr = handle_crop_ref(rt, body); return self._send_json(res_cr, st_cr)
             if path == "/api/icons/favorite":
                 res = rt.templates.toggle_favorite(str(body.get("iconId") or ""))
                 return self._send_json(res, 200 if res.get("ok") else 400)

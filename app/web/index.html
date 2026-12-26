@@ -292,10 +292,11 @@
       </div>
     </div>
 
-    <!-- On-Demand Academic Reference Search Panel (Hidden until picked from Tools) -->
+    <!-- On-Demand Academic Reference & Topology Layout Search Panel -->
     <div class="ai-search-panel is-hidden" id="aiSearchPanel">
       <div class="row" style="gap:6px;">
-        <input type="search" class="in-text" id="aiSearchQueryInp" placeholder="搜顶刊参考原图（如 Nature 架构图）..." style="flex:1;" />
+        <input type="search" class="in-text" id="aiSearchQueryInp" placeholder="搜顶刊参考原图或匹配拓扑版式（如 居家适老视觉陪伴）..." style="flex:1;" />
+        <button type="button" class="btn-sm btn-xs" id="btnMatchTopoLayouts">拓扑版式</button>
         <button type="button" class="btn-sm btn-xs ai" id="btnRunAiSearch">搜原图</button>
         <button type="button" class="tb-btn tb-icon-only" id="btnCloseAiSearch" title="关闭检索" aria-label="关闭检索">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -332,8 +333,10 @@
             <span class="ai-ref-prev-name" id="aiRefPreviewName">参考图</span>
             <span class="sec-sub">AI 将结合这张图执行修改</span>
           </div>
+          <button type="button" class="btn-sm btn-xs" id="btnCropRef3x">3×切片</button>
           <button type="button" class="btn-sm btn-xs" id="btnClearAiRefPrev">移除</button>
         </div>
+        <div class="ai-ref-crops is-hidden" id="aiRefCropsHost"></div>
         <textarea class="ai-textarea" id="aiPromptInput" placeholder="描述你想如何修改这张图（可直接提问或框选局部区域）..."></textarea>
         <input type="file" id="aiRefFileInp" accept=".png,.jpg,.jpeg,.webp" class="is-hidden" />
         <div class="ai-comp-foot">

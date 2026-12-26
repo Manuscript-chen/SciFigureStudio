@@ -3,12 +3,80 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import html
+import logging
 import pathlib
 import re
 import shutil
 from typing import Any, Dict, List, Tuple
 
 from storage_guard import atomic_write_text
+
+LOGGER = logging.getLogger("scifigure.inspector")
+_RAW_TEXT_RE = re.compile(r"<text\b([^>]*)>(.*?)</text>", re.I | re.S)
+_ATTR_RE = re.compile(r'([\w:-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')')
+_TRANS_RE = re.compile(r"translate\(\s*([-+]?\d*\.?\d+)(?:[\s,]+([-+]?\d*\.?\d+))?\s*\)", re.I)
+
+
+def _safe_num(val: Any, default: float = 0.0) -> float:
+    m = re.search(r"[-+]?\d*\.?\d+", str(val or ""))
+    if not m:
+        return default
+    try:
+        return float(m.group(0))
+    except ValueError as exc:
+        LOGGER.debug("Numeric attribute fallback (%r): %s", val, exc)
+        return default
+
+
+def _extract_raw_svg_text_boxes(item: Dict[str, Any]) -> List[Tuple[str, str, Dict[str, float]]]:
+    """Extract approximate root-canvas text bboxes for inline <text> nodes inside raw_svg items."""
+    markup = str(item.get("svgMarkup") or "")
+    if "<text" not in markup.lower():
+        return []
+    ix, iy = _safe_num(item.get("x"), 0.0), _safe_num(item.get("y"), 0.0)
+    raw_vb = str(item.get("rawViewBox") or "").strip()
+    if raw_vb:
+        nums = [float(v) for v in re.findall(r"[-+]?\d*\.?\d+", raw_vb)]
+        vx, vy = (nums[0], nums[1]) if len(nums) >= 2 else (0.0, 0.0)
+        vw0, vh0 = (max(nums[2], 1.0), max(nums[3], 1.0)) if len(nums) >= 4 else (100.0, 100.0)
+        tw = max(_safe_num(item.get("w"), vw0), 8.0)
+        th = max(_safe_num(item.get("h"), vh0), 8.0)
+        sx, sy, ox, oy = tw / vw0, th / vh0, vx, vy
+    else:
+        ox, oy = _safe_num(item.get("origX"), 0.0), _safe_num(item.get("origY"), 0.0)
+        ow = max(_safe_num(item.get("origW") or item.get("w"), 20.0), 1.0)
+        oh = max(_safe_num(item.get("origH") or item.get("h"), 20.0), 1.0)
+        sc = _safe_num(item.get("scale"), 1.0) or 1.0
+        sx = (_safe_num(item.get("w"), ow) / ow) * sc
+        sy = (_safe_num(item.get("h"), oh) / oh) * sc
+
+    out: List[Tuple[str, str, Dict[str, float]]] = []
+    bid = str(item.get("id") or "raw_svg")
+    for idx, m in enumerate(_RAW_TEXT_RE.finditer(markup)):
+        attrs = {k.lower(): (v1 or v2 or "") for k, v1, v2 in _ATTR_RE.findall(m.group(1))}
+        style = attrs.get("style", "")
+        raw_body = re.sub(r"</tspan\s*>", "\n", m.group(2), flags=re.I)
+        lines = [ln.strip() for ln in html.unescape(re.sub(r"<[^>]+>", "", raw_body)).splitlines() if ln.strip()]
+        if not lines:
+            continue
+        clean_txt = " ".join(lines)
+        fs_m = re.search(r"font-size\s*:\s*([\d.]+)", style, re.I)
+        fs = _safe_num(attrs.get("font-size") or (fs_m.group(1) if fs_m else ""), 12.0)
+        lx, ly = _safe_num(attrs.get("x"), 0.0), _safe_num(attrs.get("y"), 0.0)
+        tm = _TRANS_RE.search(attrs.get("transform", ""))
+        if tm:
+            lx += float(tm.group(1))
+            ly += float(tm.group(2) or 0.0)
+        lw = max(fs * 0.6, max(sum(fs * (0.98 if ord(ch) > 127 else (0.64 if ch.isupper() else 0.54)) for ch in ln) for ln in lines))
+        lh = max(fs * 1.15, len(lines) * fs * 1.2)
+        anchor = attrs.get("text-anchor", "start").lower()
+        lx0 = lx - lw / 2.0 if anchor == "middle" else (lx - lw if anchor == "end" else lx)
+        base = attrs.get("dominant-baseline", "alphabetic").lower()
+        ly0 = ly - lh / 2.0 if base in ("middle", "central") else (ly if base in ("hanging", "text-before-edge") else ly - fs * 0.85)
+        bbox = {"x": round(ix + (lx0 - ox) * sx, 1), "y": round(iy + (ly0 - oy) * sy, 1), "w": round(max(2.0, lw * sx), 1), "h": round(max(2.0, lh * sy), 1)}
+        out.append((f"{bid}#t{idx}", clean_txt, bbox))
+    return out
 
 
 def inspect_scene_impl(store: Any, fig_id: str) -> Dict[str, Any]:
@@ -58,6 +126,8 @@ def inspect_scene_impl(store: Any, fig_id: str) -> Dict[str, Any]:
             elements.append(rec)
             if it.get("addType") == "text" and bb:
                 text_boxes.append((it["id"], it.get("text", ""), bb))
+            elif it.get("addType") == "raw_svg":
+                text_boxes.extend(_extract_raw_svg_text_boxes(it))
 
         for reg in sc.get("aiRegions", []):
             bc = sc.get("blocks", {}).get(reg["id"]) or {}
@@ -76,6 +146,8 @@ def inspect_scene_impl(store: Any, fig_id: str) -> Dict[str, Any]:
                 issues.append({"code": "OUT_OF_BOUNDS", "id": id1, "text": t1, "bbox": b1})
             for j in range(i + 1, len(text_boxes)):
                 id2, t2, b2 = text_boxes[j]
+                if id1.split("#")[0] == id2.split("#")[0] and t1 == t2 and abs(b1["x"] - b2["x"]) < 2.5 and abs(b1["y"] - b2["y"]) < 2.5:
+                    continue
                 ox = min(b1["x"] + b1["w"], b2["x"] + b2["w"]) - max(b1["x"], b2["x"])
                 oy = min(b1["y"] + b1["h"], b2["y"] + b2["h"]) - max(b1["y"], b2["y"])
                 if ox > 2.5 and oy > 2.5:
