@@ -44,6 +44,23 @@ def _load_json(path: pathlib.Path, default: Any) -> Any:
 
 def _summarize_template(t: Dict[str, Any]) -> Dict[str, Any]:
     items = t.get("items")
+    ge = t.get("gateEvaluation") if isinstance(t.get("gateEvaluation"), dict) else {}
+    rm = t.get("renderMetrics") if isinstance(t.get("renderMetrics"), dict) else {}
+    gate_summary = {
+        "passed": ge.get("passed"),
+        "status": ge.get("status"),
+        "code": ge.get("code", ""),
+        "blockingCount": len(ge.get("blockingReasons") or []),
+        "softWarningCount": len(ge.get("softWarnings") or []),
+    } if ge else {}
+    metrics_summary = {
+        k: rm[k]
+        for k in (
+            "overlapCount", "textLineHitCount", "textBorderHitCount",
+            "rawSvgCollisionCount", "oobCount", "colorHistCorr", "textureRatio", "grayCorr", "mae",
+        )
+        if k in rm and rm[k] is not None
+    }
     return {
         "id": t.get("id", ""),
         "name": t.get("name", ""),
@@ -58,6 +75,9 @@ def _summarize_template(t: Dict[str, Any]) -> Dict[str, Any]:
         "width": t.get("width", 900),
         "height": t.get("height", 540),
         "thumbSvg": t.get("thumbSvg", ""),
+        "status": str(t.get("status") or ge.get("status") or "draft_custom"),
+        "gateEvaluation": gate_summary,
+        "renderMetrics": metrics_summary,
         "createdAt": t.get("createdAt", 0),
         "updatedAt": t.get("updatedAt", t.get("createdAt", 0)),
         "itemCount": len(items) if isinstance(items, list) else int(t.get("itemCount") or 0),
@@ -137,8 +157,11 @@ class TemplatesStore:
             "height": float(payload.get("height") or 540),
             "items": items,
             "thumbSvg": thumb_svg,
+            "status": str(payload.get("status") or "draft_custom").strip()[:32],
             "provenance": payload.get("provenance") if isinstance(payload.get("provenance"), dict) else {},
             "structuralAudit": payload.get("structuralAudit") if isinstance(payload.get("structuralAudit"), dict) else {},
+            "gateEvaluation": payload.get("gateEvaluation") if isinstance(payload.get("gateEvaluation"), dict) else {},
+            "renderMetrics": payload.get("renderMetrics") if isinstance(payload.get("renderMetrics"), dict) else {},
             "createdAt": int(time.time()),
             "updatedAt": now_ms,
         }

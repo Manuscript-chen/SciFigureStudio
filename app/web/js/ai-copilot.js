@@ -328,6 +328,7 @@ export function renderAiDrawerMeta() {
   if (APP.aiDrawerOpen) {
     renderAiChatFeed();
     renderAiSplitPropertyDock();
+    window.dispatchEvent(new CustomEvent("sfs:ai-meta-updated"));
     if (document.getElementById("aiDrawer")?.classList.contains("is-wide")) refreshWideFigureThumb();
   }
 }

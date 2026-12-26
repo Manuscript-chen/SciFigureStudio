@@ -4,6 +4,7 @@ import { isAiInlineBarOpen, openAiInlineBar, positionAiInlineBar } from "/js/ai-
 import { searchSimilarForSelection } from "/js/ai-region-tools.js";
 import { openChartModal } from "/js/chart-modal.js";
 import { openMathModal } from "/js/math-modal.js";
+import { openSaveLibraryModal } from "/js/save-library-modal.js";
 import { APP, commitChange, escAttr, expandWithGroups, findGroupOf, findItem, getBc, getCurFig, isLocked, pushHistory } from "/js/state.js";
 import { renderCanvas } from "/js/svg-render.js";
 import {
@@ -236,6 +237,7 @@ export function openContextMenu(clientX, clientY, svgPt) {
       html += `<button type="button" class="ctx-item" data-act="ungroup"><span class="ctx-lbl">取消组合</span></button>`;
     }
     html += `<button type="button" class="ctx-item" data-act="brush"><span class="ctx-lbl">格式刷吸取样式</span></button>
+      <button type="button" class="ctx-item" data-act="save_asset"><span class="ctx-lbl">存为可复用素材</span></button>
       <button type="button" class="ctx-item" data-act="lock"><span class="ctx-lbl">${locked ? "解锁对象" : "锁定防误改"}</span></button>
       <button type="button" class="ctx-item" data-act="dup"><span class="ctx-lbl">${touchUi ? "复制一份" : "复制 (Ctrl+D)"}</span></button>
       <div class="drop-sep"></div>
@@ -280,6 +282,7 @@ export function openContextMenu(clientX, clientY, svgPt) {
       else if (act === "group") groupSelected();
       else if (act === "ungroup") ungroupSelected();
       else if (act === "brush") activateFormatPainter(1);
+      else if (act === "save_asset") openSaveLibraryModal({ figId: fig.id, mode: "asset", range: "selected" });
       else if (act === "lock") toggleLockSelected();
       else if (act === "dup") duplicateSelected(true);
       else if (act === "del") deleteSelected();

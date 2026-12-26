@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import pathlib
 import re
 import shutil
@@ -13,7 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from storage_guard import atomic_write_json, load_json_checked, validate_safe_path
 from svg_sanitizer import sanitize_svg_markup
@@ -21,11 +22,19 @@ from svg_sanitizer import sanitize_svg_markup
 LOGGER = logging.getLogger("scifigure.bioicons")
 APP_DIR = pathlib.Path(__file__).resolve().parent
 BUNDLED_INDEX_PATH = APP_DIR / "web" / "assets" / "bioicons_index.json"
+BUNDLED_SVG_DIR = APP_DIR / "web" / "assets" / "bioicons_svg"
 USER_AGENT = "SciFigureStudio/4.5 (Desktop Academic Diagram Workbench)"
 
+_PER_URL_TIMEOUT = 4.0
+_FAIL_TTL_SEC = 180.0
 _INDEX_LOCK = threading.Lock()
 _INDEX_ITEMS: Optional[List[Dict[str, Any]]] = None
 _INDEX_BY_ID: Dict[str, Dict[str, Any]] = {}
+_SLUG_BY_ID: Dict[str, str] = {}
+_FAIL_LOCK = threading.Lock()
+_ICON_FAIL_CACHE: Dict[str, Tuple[float, str]] = {}
+_HOST_FAIL_UNTIL: Dict[str, float] = {}
+_NET_SEMAPHORE = threading.BoundedSemaphore(6)
 
 _ZH_EN_HINTS: Dict[str, List[str]] = {
     "细胞": ["cell", "membrane", "nucleus", "organelle"],
@@ -71,19 +80,53 @@ def _make_item_id(entry: Dict[str, Any]) -> str:
     return f"biofull:{lic}/{cat}/{author}/{name}"
 
 
+def _bioicon_rel_path(entry: Dict[str, Any]) -> str:
+    lic = urllib.parse.quote(str(entry.get("license") or "cc-0"), safe="")
+    cat = urllib.parse.quote(str(entry.get("category") or ""), safe="")
+    author = urllib.parse.quote(str(entry.get("author") or ""), safe="")
+    name = urllib.parse.quote(str(entry.get("name") or ""), safe="")
+    return f"{lic}/{cat}/{author}/{name}.svg"
+
+
+def _bioicon_mirror_urls(entry: Dict[str, Any]) -> List[str]:
+    rel = _bioicon_rel_path(entry)
+    return [
+        f"https://cdn.jsdelivr.net/gh/duerrsimon/bioicons@main/static/icons/{rel}",
+        f"https://bioicons.com/icons/{rel}",
+        f"https://raw.githubusercontent.com/duerrsimon/bioicons/main/static/icons/{rel}",
+    ]
+
+
 def _bioicon_svg_url(entry: Dict[str, Any]) -> str:
-    lic = str(entry.get("license") or "cc-0")
-    cat = str(entry.get("category") or "")
-    author = str(entry.get("author") or "")
-    name = str(entry.get("name") or "")
-    return (
-        f"https://bioicons.com/icons/{urllib.parse.quote(lic)}/"
-        f"{urllib.parse.quote(cat)}/{urllib.parse.quote(author)}/{urllib.parse.quote(name)}.svg"
-    )
+    return _bioicon_mirror_urls(entry)[0]
+
+
+def _fetch_url_bounded(url: str, timeout: float = _PER_URL_TIMEOUT) -> bytes:
+    """Wall-clock bounded HTTP GET so Windows DNS/TLS stalls never exceed timeout."""
+    eff_t = max(0.8, min(_PER_URL_TIMEOUT, float(timeout or _PER_URL_TIMEOUT)))
+    box: Dict[str, Any] = {}
+    done = threading.Event()
+
+    def _run() -> None:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=eff_t) as resp:
+                box["data"] = resp.read()
+        except Exception as exc:  # noqa: BLE001
+            box["err"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=_run, daemon=True).start()
+    if not done.wait(timeout=eff_t + 0.35):
+        raise TimeoutError(f"Timed out after {eff_t:.1f}s")
+    if "err" in box:
+        raise box["err"]
+    return box.get("data") or b""
 
 
 def load_bioicons_index() -> List[Dict[str, Any]]:
-    global _INDEX_ITEMS, _INDEX_BY_ID
+    global _INDEX_ITEMS, _INDEX_BY_ID, _SLUG_BY_ID
     with _INDEX_LOCK:
         if _INDEX_ITEMS is not None:
             return _INDEX_ITEMS
@@ -93,17 +136,21 @@ def load_bioicons_index() -> List[Dict[str, Any]]:
             if isinstance(loaded, list):
                 raw = loaded
         if not raw:
-            try:
-                req = urllib.request.Request("https://bioicons.com/icons/icons.json", headers={"User-Agent": USER_AGENT})
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    arr = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for idx_u in (
+                "https://cdn.jsdelivr.net/gh/duerrsimon/bioicons@main/static/icons/icons.json",
+                "https://bioicons.com/icons/icons.json",
+            ):
+                try:
+                    arr = json.loads(_fetch_url_bounded(idx_u, timeout=_PER_URL_TIMEOUT).decode("utf-8", errors="replace"))
                     if isinstance(arr, list) and arr:
                         raw = arr
                         atomic_write_json(BUNDLED_INDEX_PATH, arr)
-            except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
-                LOGGER.warning("Live Bioicons index fetch failed: %s", exc)
+                        break
+                except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
+                    LOGGER.warning("Live Bioicons index fetch failed (%s): %s", idx_u, exc)
         out: List[Dict[str, Any]] = []
         by_id: Dict[str, Dict[str, Any]] = {}
+        slug_by_id: Dict[str, str] = {}
         seen = set()
         for it in raw:
             if not isinstance(it, dict) or not it.get("name"):
@@ -122,8 +169,10 @@ def load_bioicons_index() -> List[Dict[str, Any]]:
             }
             out.append(rec)
             by_id[iid] = rec
+            slug_by_id[iid] = _safe_slug(iid)
         _INDEX_ITEMS = out
         _INDEX_BY_ID = by_id
+        _SLUG_BY_ID = slug_by_id
         return out
 
 
@@ -194,6 +243,31 @@ def _default_icon_rank(it: Dict[str, Any]) -> Tuple[int, int, str]:
     return (-score, len(nl), nl)
 
 
+def _shared_bio_cache_dir() -> pathlib.Path:
+    d = pathlib.Path.home() / ".cache" / "scifigure" / "bioicons_full"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _collect_cached_slugs(project_dir: pathlib.Path) -> Set[str]:
+    slugs: Set[str] = set()
+    for d in (_bio_cache_dir(project_dir), _shared_bio_cache_dir(), BUNDLED_SVG_DIR):
+        if not d.exists():
+            continue
+        try:
+            with os.scandir(d) as entries:
+                for ent in entries:
+                    if ent.name.endswith(".svg") and ent.is_file():
+                        try:
+                            if ent.stat().st_size >= 60:
+                                slugs.add(ent.name[:-4])
+                        except OSError as exc:
+                            LOGGER.debug("Skip unreadable Bioicon cache entry %s: %s", ent.name, exc)
+        except OSError as exc:
+            LOGGER.debug("Skip unreadable Bioicon cache dir %s: %s", d, exc)
+    return slugs
+
+
 def query_bioicons(
     project_dir: pathlib.Path,
     *,
@@ -201,13 +275,23 @@ def query_bioicons(
     cat: str = "all",
     page: int = 1,
     page_size: int = 48,
+    offline_only: bool = False,
 ) -> Dict[str, Any]:
     items = load_bioicons_index()
+    cached_slugs = _collect_cached_slugs(project_dir)
+
+    def _is_cached(it: Dict[str, Any]) -> bool:
+        slug = _SLUG_BY_ID.get(it["id"]) or _safe_slug(it["id"])
+        return slug in cached_slugs
+
+    cached_count = sum(1 for it in items if _is_cached(it))
+    pool_items = [it for it in items if _is_cached(it)] if offline_only else items
+
     cat_counts: Dict[str, int] = {}
-    for it in items:
+    for it in pool_items:
         c = it["category"]
         cat_counts[c] = cat_counts.get(c, 0) + 1
-    categories = [{"id": "all", "name": "全部分类", "count": len(items)}] + [
+    categories = [{"id": "all", "name": "全部分类", "count": len(pool_items)}] + [
         {"id": k, "name": _CAT_ZH.get(k, k.replace("_", " ")), "count": v}
         for k, v in sorted(cat_counts.items(), key=lambda kv: (-kv[1], kv[0]))
     ]
@@ -226,7 +310,7 @@ def query_bioicons(
         toks = list(dict.fromkeys(toks))
 
     matched: List[Tuple[float, Dict[str, Any]]] = []
-    for it in items:
+    for it in pool_items:
         if cat_clean and cat_clean != "all" and it["category"] != cat_clean:
             continue
         if not toks:
@@ -246,40 +330,43 @@ def query_bioicons(
             matched.append((sc, it))
 
     if toks:
-        matched.sort(key=lambda pair: (-pair[0], len(pair[1]["name"]), pair[1]["name"]))
+        matched.sort(key=lambda pair: (-pair[0], 0 if _is_cached(pair[1]) else 1, len(pair[1]["name"]), pair[1]["name"]))
     else:
-        matched.sort(key=lambda pair: _default_icon_rank(pair[1]))
+        matched.sort(key=lambda pair: (0 if _is_cached(pair[1]) else 1, *_default_icon_rank(pair[1])))
         if cat_clean == "all":
-            # Diversify page 1: pick at most 1 icon per stem/keyword before repeating variants (avoids dna_1..dna_7 runs)
+            # Diversify page 1 within cached-first and remote tiers (avoids foam-cell-1..5 / dna-1..7 runs)
             seen_stems: Dict[str, int] = {}
-            tiered: List[Tuple[int, int, Tuple[float, Dict[str, Any]]]] = []
+            tiered: List[Tuple[int, int, int, Tuple[float, Dict[str, Any]]]] = []
             for idx, pair in enumerate(matched):
+                c_tier = 0 if _is_cached(pair[1]) else 1
                 nl = str(pair[1].get("name") or "").lower()
                 stem = re.sub(r"[\d_\-\s]+$", "", nl).split("_")[0].split("-")[0][:10] or nl
-                cnt = seen_stems.get(stem, 0)
-                seen_stems[stem] = cnt + 1
-                tiered.append((cnt, idx, pair))
-            tiered.sort(key=lambda t: (t[0] if t[1] < 240 else t[0] + 10, t[1]))
-            matched = [t[2] for t in tiered]
+                key_s = f"{c_tier}:{stem}"
+                cnt = seen_stems.get(key_s, 0)
+                seen_stems[key_s] = cnt + 1
+                tiered.append((c_tier, cnt, idx, pair))
+            tiered.sort(key=lambda t: (t[0], t[1] if t[2] < 240 else t[1] + 10, t[2]))
+            matched = [t[3] for t in tiered]
 
     ps = max(12, min(120, int(page_size or 48)))
     total_filtered = len(matched)
     total_pages = max(1, (total_filtered + ps - 1) // ps)
     pg = max(1, min(total_pages, int(page or 1)))
     start = (pg - 1) * ps
-    cache_dir = _bio_cache_dir(project_dir)
-    page_items = []
-    for _, it in matched[start:start + ps]:
-        cfile = cache_dir / f"{_safe_slug(it['id'])}.svg"
-        page_items.append({
+    page_items = [
+        {
             **it,
-            "cached": cfile.exists() and cfile.stat().st_size >= 60,
+            "cached": _is_cached(it),
             "previewUrl": f"/api/bioicons/preview?id={urllib.parse.quote(it['id'])}",
-        })
+        }
+        for _, it in matched[start:start + ps]
+    ]
 
     return {
         "ok": True,
         "total": len(items),
+        "cachedCount": cached_count,
+        "offlineOnly": bool(offline_only),
         "filteredTotal": total_filtered,
         "page": pg,
         "pageSize": ps,
@@ -289,41 +376,96 @@ def query_bioicons(
     }
 
 
-def _shared_bio_cache_dir() -> pathlib.Path:
-    d = pathlib.Path.home() / ".cache" / "scifigure" / "bioicons_full"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
-def _ensure_bioicon_bytes(project_dir: pathlib.Path, icon_id: str, timeout: float = 8.0) -> Tuple[Optional[Dict[str, Any]], Optional[bytes], str]:
+def _ensure_bioicon_bytes(
+    project_dir: pathlib.Path,
+    icon_id: str,
+    timeout: float = _PER_URL_TIMEOUT,
+    *,
+    total_budget: float = 9.0,
+    is_preview: bool = False,
+) -> Tuple[Optional[Dict[str, Any]], Optional[bytes], str]:
     load_bioicons_index()
     rec = _INDEX_BY_ID.get(str(icon_id or "").strip())
     if not rec:
-        return None, None, "Bioicon ID not found in catalog."
-    fname = f"{_safe_slug(rec['id'])}.svg"
+        return None, None, "未在 Bioicons 图标库中找到该图标编号。"
+
+    fname = f"{_SLUG_BY_ID.get(rec['id']) or _safe_slug(rec['id'])}.svg"
     cache_file = _bio_cache_dir(project_dir) / fname
     if cache_file.exists() and cache_file.stat().st_size >= 60:
         return rec, cache_file.read_bytes(), ""
-    shared_file = _shared_bio_cache_dir() / fname
-    if shared_file.exists() and shared_file.stat().st_size >= 60:
-        raw = shared_file.read_bytes()
-        cache_file.write_bytes(raw)
-        return rec, raw, ""
-    try:
-        req = urllib.request.Request(rec["svgUrl"], headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
-        if b"<svg" not in raw[:1024].lower():
-            return rec, None, "Downloaded payload is not valid SVG."
-        cache_file.write_bytes(raw)
+
+    for local_src in (_shared_bio_cache_dir() / fname, BUNDLED_SVG_DIR / fname):
+        if local_src.exists() and local_src.stat().st_size >= 60:
+            raw = local_src.read_bytes()
+            try:
+                cache_file.write_bytes(raw)
+            except OSError as exc:
+                LOGGER.debug("Project bioicon cache mirror write skipped: %s", exc)
+            return rec, raw, ""
+
+    now = time.monotonic()
+    with _FAIL_LOCK:
+        cached_fail = _ICON_FAIL_CACHE.get(rec["id"])
+        if cached_fail and now < cached_fail[0]:
+            return rec, None, cached_fail[1]
+
+    deadline = now + max(1.5, float(total_budget))
+    per_t = max(1.0, min(_PER_URL_TIMEOUT, float(timeout or _PER_URL_TIMEOUT)))
+    saw_404 = False
+    saw_bad_svg = False
+    tried_any = False
+
+    for mirror_url in _bioicon_mirror_urls(rec):
+        rem = deadline - time.monotonic()
+        if rem <= 0.4:
+            break
+        host = urllib.parse.urlparse(mirror_url).netloc.lower()
+        with _FAIL_LOCK:
+            host_down = time.monotonic() < _HOST_FAIL_UNTIL.get(host, 0.0)
+        if host_down:
+            continue
+        if not _NET_SEMAPHORE.acquire(timeout=0.25 if is_preview else min(2.0, rem)):
+            break
+        tried_any = True
         try:
-            shared_file.write_bytes(raw)
-        except OSError as exc:
-            LOGGER.debug("Shared bioicon cache write skipped: %s", exc)
-        return rec, raw, ""
-    except (urllib.error.URLError, OSError) as exc:
-        LOGGER.warning("Bioicon SVG download failed (%s): %s", rec["svgUrl"], exc)
-        return rec, None, f"Failed to fetch Bioicon SVG: {exc}"
+            raw = _fetch_url_bounded(mirror_url, timeout=min(per_t, rem))
+            if b"<svg" in raw[:1024].lower():
+                try:
+                    cache_file.write_bytes(raw)
+                except OSError as exc:
+                    LOGGER.debug("Project bioicon cache write skipped: %s", exc)
+                try:
+                    (_shared_bio_cache_dir() / fname).write_bytes(raw)
+                except OSError as exc:
+                    LOGGER.debug("Shared bioicon cache write skipped: %s", exc)
+                with _FAIL_LOCK:
+                    _ICON_FAIL_CACHE.pop(rec["id"], None)
+                return rec, raw, ""
+            saw_bad_svg = True
+            LOGGER.warning("Bioicon mirror returned non-SVG payload (%s)", mirror_url)
+        except urllib.error.HTTPError as exc:
+            LOGGER.warning("Bioicon mirror HTTP %s (%s)", exc.code, mirror_url)
+            if exc.code in (404, 410):
+                saw_404 = True
+            elif exc.code >= 500 or exc.code == 429:
+                with _FAIL_LOCK:
+                    _HOST_FAIL_UNTIL[host] = time.monotonic() + _FAIL_TTL_SEC
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            LOGGER.warning("Bioicon mirror unreachable (%s): %s", host, exc)
+            with _FAIL_LOCK:
+                _HOST_FAIL_UNTIL[host] = time.monotonic() + _FAIL_TTL_SEC
+        finally:
+            _NET_SEMAPHORE.release()
+
+    if saw_bad_svg:
+        zh_err = "远程返回的图标不是有效的 SVG 矢量文件，请换用其他图标。"
+    elif saw_404:
+        zh_err = "远程镜像暂未收录该图标文件，请优先选择带本地缓存标记的科研矢量图标。"
+    else:
+        zh_err = "当前网络无法快速拉取该在线科研矢量（已尝试 CDN 与官方镜像），请优先使用本地已缓存图标或稍后重试。"
+    with _FAIL_LOCK:
+        _ICON_FAIL_CACHE[rec["id"]] = (time.monotonic() + _FAIL_TTL_SEC, zh_err)
+    return rec, None, zh_err
 
 
 def _fallback_preview_svg(rec: Optional[Dict[str, Any]]) -> bytes:
@@ -331,16 +473,17 @@ def _fallback_preview_svg(rec: Optional[Dict[str, Any]]) -> bytes:
     cat = re.sub(r"[<>&\"']", "", str((rec or {}).get("category") or "Bioicons")).replace("_", " ")[:18]
     xml = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 84">'
-        '<rect x="6" y="6" width="108" height="72" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>'
-        f'<text x="60" y="39" text-anchor="middle" font-family="Arial,sans-serif" font-size="11" font-weight="600" fill="#1e3a5f">{name}</text>'
-        f'<text x="60" y="57" text-anchor="middle" font-family="Arial,sans-serif" font-size="9" fill="#64748b">{cat}</text>'
+        '<rect x="6" y="6" width="108" height="72" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="3 2"/>'
+        f'<text x="60" y="34" text-anchor="middle" font-family="Arial,sans-serif" font-size="10.5" font-weight="600" fill="#1e3a5f">{name}</text>'
+        f'<text x="60" y="50" text-anchor="middle" font-family="Arial,sans-serif" font-size="8.5" fill="#64748b">{cat}</text>'
+        '<text x="60" y="66" text-anchor="middle" font-family="Arial,sans-serif" font-size="8" fill="#94a3b8">需联网缓存</text>'
         "</svg>"
     )
     return xml.encode("utf-8")
 
 
 def get_bioicon_preview_bytes(project_dir: pathlib.Path, icon_id: str) -> Tuple[Optional[bytes], str]:
-    rec, raw, err = _ensure_bioicon_bytes(project_dir, icon_id, timeout=3.5)
+    rec, raw, err = _ensure_bioicon_bytes(project_dir, icon_id, timeout=3.0, total_budget=4.5, is_preview=True)
     if raw:
         return raw, ""
     if rec:
@@ -384,16 +527,48 @@ def _namespace_svg_inner(inner: str, prefix: str) -> str:
     return out
 
 
+def _strip_hidden_bioicon_nodes(svg_text: str) -> str:
+    """Remove SwissBioPics hidden tooltip <text visibility='hidden'> (inflates getBBox) and web credit watermarks."""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(svg_text)
+    except ET.ParseError:
+        return svg_text
+
+    def _prune(parent: ET.Element) -> None:
+        for ch in list(parent):
+            tag = ch.tag.split("}", 1)[-1].lower() if "}" in ch.tag else ch.tag.lower()
+            vis = str(ch.attrib.get("visibility") or "").strip().lower()
+            disp = str(ch.attrib.get("display") or "").strip().lower()
+            cid = str(ch.attrib.get("id") or "").strip().lower()
+            cls = str(ch.attrib.get("class") or "").strip().lower()
+            st = str(ch.attrib.get("style") or "").replace(" ", "").lower()
+            if (
+                vis == "hidden"
+                or disp == "none"
+                or "visibility:hidden" in st
+                or "display:none" in st
+                or cid in ("sib_copyright", "copyright", "credits")
+                or (tag == "text" and ("subcell_description" in cls or "subcell_name" in cls))
+            ):
+                parent.remove(ch)
+                continue
+            _prune(ch)
+
+    _prune(root)
+    return ET.tostring(root, encoding="unicode")
+
+
 def fetch_bioicon_editable(
     project_dir: pathlib.Path,
     icon_id: str,
     *,
     save_to_project: bool = True,
 ) -> Dict[str, Any]:
-    rec, raw, err = _ensure_bioicon_bytes(project_dir, icon_id)
+    rec, raw, err = _ensure_bioicon_bytes(project_dir, icon_id, timeout=_PER_URL_TIMEOUT, total_budget=9.0, is_preview=False)
     if not rec or not raw:
-        return {"ok": False, "code": "ERR_NOT_FOUND", "error": err or "Bioicon not available."}
-    svg_text = raw.decode("utf-8", errors="replace")
+        return {"ok": False, "code": "ERR_NOT_FOUND", "error": err or "暂时无法获取该科研矢量图标，请稍后重试或选用本地缓存图标。"}
+    svg_text = _strip_hidden_bioicon_nodes(raw.decode("utf-8", errors="replace"))
     ok_s, clean_inner = sanitize_svg_markup(svg_text, allow_image=False)
     if not ok_s and "image" in str(clean_inner).lower():
         vec_count = len(re.findall(r"<(?:path|circle|rect|polygon|ellipse|polyline|line)\b", svg_text, flags=re.I))
@@ -403,7 +578,12 @@ def fetch_bioicon_editable(
         else:
             ok_s, clean_inner = sanitize_svg_markup(svg_text, allow_image=True)
     if not ok_s:
-        return {"ok": False, "code": "ERR_INVALID_OP", "error": f"Bioicon failed SVG sanitization: {clean_inner}"}
+        LOGGER.warning("Bioicon %s rejected by SVG sanitizer: %s", rec["id"], clean_inner)
+        return {
+            "ok": False,
+            "code": "ERR_INVALID_OP",
+            "error": f"图标“{rec['name']}”包含暂不支持的 SVG 结构，已拦截以保证画布安全，请换用其他图标。",
+        }
     vb = _extract_svg_viewbox(svg_text)
     uid_pref = f"bf_{hashlib.sha1(rec['id'].encode('utf-8')).hexdigest()[:6]}_"
     scoped = _namespace_svg_inner(clean_inner, uid_pref)

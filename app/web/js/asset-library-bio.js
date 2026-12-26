@@ -3,7 +3,14 @@
 import { translateBioCategory, translateBioiconName } from "/js/bioicons-zh.js";
 import { findOpenCanvasSlot } from "/js/canvas-placement.js";
 import { insertPhotoOntoCanvas } from "/js/specimen-tools.js";
-import { APP, apiGet, apiPost, commitChange, escAttr, findItem, getCurFig, getScene, isLatestSeq, nextSeq, pushHistory, showToast } from "/js/state.js";
+import { APP, apiGet, apiPost, commitChange, escAttr, findItem, getCurFig, getScene, humanError, isLatestSeq, nextSeq, pushHistory, showToast } from "/js/state.js";
+
+function _friendlyBioError(res, fallback) {
+  const raw = String(humanError(res, fallback) || "").trim();
+  if (!raw || /Traceback|Errno|URLError|TimeoutError|HTTPError|Exception|File "/i.test(raw)) return fallback;
+  if (raw.length > 96 && !/[\u4e00-\u9fff]/.test(raw)) return fallback;
+  return raw;
+}
 
 const _bioState = {
   cat: "all",
@@ -11,6 +18,8 @@ const _bioState = {
   pageSize: 24,
   total: 2829,
   filteredTotal: 0,
+  cachedCount: 0,
+  offlineOnly: false,
   totalPages: 1,
   categories: [],
   items: [],
@@ -28,8 +37,9 @@ export function getBioFullTotal() {
 
 export async function refreshProjectSavedAssets() {
   const r = await apiGet("/api/assets/project");
-  if (r.ok && Array.isArray(r.assets)) {
-    _projAssets = r.assets;
+  const list = Array.isArray(r?.items) ? r.items : (Array.isArray(r?.assets) ? r.assets : null);
+  if (r.ok && list) {
+    _projAssets = list;
     _projAssetsLoaded = true;
   }
   return _projAssets;
@@ -53,7 +63,7 @@ export async function saveOnlineAssetToProject(asset) {
     showToast(`已永久保存到项目素材库：${r.asset?.title || asset.title}`);
     return true;
   }
-  showToast(r.error || "保存到项目素材库失败");
+  showToast(_friendlyBioError(r, "保存到项目素材库失败，请稍后重试"));
   return false;
 }
 
@@ -61,7 +71,7 @@ export async function renderBioiconsFullTab({
   tabsHost, gridHost, query, favorites, onToggleFav, onInserted, swapTargetId, isStillActive = () => true,
 }) {
   const q = String(query || "").trim();
-  const key = `${q}|${_bioState.cat}|${_bioState.page}`;
+  const key = `${q}|${_bioState.cat}|${_bioState.page}|${_bioState.offlineOnly ? 1 : 0}`;
   if (key !== _bioState.lastQueryKey) {
     _bioState.loading = true;
     _bioState.lastQueryKey = key;
@@ -70,26 +80,37 @@ export async function renderBioiconsFullTab({
     const qs = new URLSearchParams({
       q, cat: _bioState.cat, page: String(_bioState.page), pageSize: String(_bioState.pageSize),
     });
+    if (_bioState.offlineOnly) qs.set("offlineOnly", "1");
     const res = await apiGet(`/api/bioicons/index?${qs.toString()}`);
     if (!isLatestSeq("bioicons_full", seq) || !isStillActive()) return;
     _bioState.loading = false;
     if (res.ok) {
       _bioState.total = res.total || 2829;
       _bioState.filteredTotal = res.filteredTotal || 0;
+      if (typeof res.cachedCount === "number") _bioState.cachedCount = res.cachedCount;
       _bioState.page = res.page || 1;
       _bioState.totalPages = res.totalPages || 1;
       _bioState.categories = res.categories || [];
       _bioState.items = res.items || [];
     } else {
       _bioState.items = [];
+      showToast(_friendlyBioError(res, "生物医学矢量索引读取失败，请稍后重试"));
     }
   }
 
   const cats = _bioState.categories.length ? _bioState.categories : [{ id: "all", name: "全部分类", count: _bioState.total }];
-  const shownCats = _bioState.showAllCats ? cats : cats.slice(0, 10);
-  tabsHost.innerHTML = shownCats.map((c) => `<button type="button" class="ic-tab ${_bioState.cat === c.id ? "active" : ""}" data-bfcat="${escAttr(c.id)}">${escAttr(translateBioCategory(c.id, c.name))} (${c.count})</button>`).join("")
-    + (cats.length > 10 ? `<button type="button" class="ic-tab" id="btnToggleBfCats">${_bioState.showAllCats ? "收起分类" : `展开全部 ${cats.length} 类`}</button>` : "");
+  const shownCats = _bioState.showAllCats ? cats : cats.slice(0, 9);
+  const offlinePill = `<button type="button" class="ic-tab bf-offline-pill ${_bioState.offlineOnly ? "active" : ""}" id="btnBfOfflineOnly" aria-pressed="${_bioState.offlineOnly}">仅看离线秒用${_bioState.cachedCount > 0 ? ` (${_bioState.cachedCount})` : ""}</button>`;
+  tabsHost.innerHTML = offlinePill
+    + shownCats.map((c) => `<button type="button" class="ic-tab ${_bioState.cat === c.id ? "active" : ""}" data-bfcat="${escAttr(c.id)}">${escAttr(translateBioCategory(c.id, c.name))} (${c.count})</button>`).join("")
+    + (cats.length > 9 ? `<button type="button" class="ic-tab" id="btnToggleBfCats">${_bioState.showAllCats ? "收起分类" : `展开全部 ${cats.length} 类`}</button>` : "");
 
+  document.getElementById("btnBfOfflineOnly")?.addEventListener("click", () => {
+    _bioState.offlineOnly = !_bioState.offlineOnly;
+    _bioState.page = 1;
+    _bioState.lastQueryKey = "";
+    renderBioiconsFullTab({ tabsHost, gridHost, query, favorites, onToggleFav, onInserted, swapTargetId, isStillActive });
+  });
   tabsHost.querySelectorAll("[data-bfcat]").forEach((b) => {
     b.onclick = () => {
       _bioState.cat = b.dataset.bfcat;
@@ -104,7 +125,15 @@ export async function renderBioiconsFullTab({
   });
 
   if (!_bioState.items.length) {
-    gridHost.innerHTML = `<div class="wps-empty-hint" style="grid-column:1/-1;padding:28px;">未找到匹配的 Bioicons 科研矢量（支持中英文搜索，如 cell、antibody、microscope、细胞、DNA）</div>`;
+    gridHost.innerHTML = _bioState.offlineOnly
+      ? `<div class="wps-empty-hint" style="grid-column:1/-1;padding:28px;">当前筛选下暂无本地离线缓存的 Bioicons 矢量。<button type="button" class="btn-sm btn-xs" id="btnBfShowAll" style="margin-left:8px;">查看全部 ${_bioState.total} 枚</button></div>`
+      : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:28px;">未找到匹配的 Bioicons 科研矢量（支持中英文搜索，如 cell、antibody、microscope、细胞、DNA）</div>`;
+    document.getElementById("btnBfShowAll")?.addEventListener("click", () => {
+      _bioState.offlineOnly = false;
+      _bioState.page = 1;
+      _bioState.lastQueryKey = "";
+      renderBioiconsFullTab({ tabsHost, gridHost, query, favorites, onToggleFav, onInserted, swapTargetId, isStillActive });
+    });
     return;
   }
 
@@ -113,11 +142,12 @@ export async function renderBioiconsFullTab({
     const isFav = favorites.has(it.id);
     const label = translateBioiconName(it.name, it.category);
     const catZh = translateBioCategory(it.category);
+    const readyTag = it.cached ? `<span class="bf-ready-tag">离线就绪</span>` : "";
     return `<div class="ic-tile-wrap">
       <button type="button" class="ic-tile bio-tile" data-pick-bf="${escAttr(it.id)}">
         <div class="bio-stage"><img src="${BLANK_PX}" data-bf-src="${escAttr(it.previewUrl)}" alt="${escAttr(label)}" style="opacity:0;transition:opacity 0.14s ease;"/></div>
         <span>${escAttr(label.slice(0, 20))}</span>
-        <span class="bio-meta">${escAttr(catZh.slice(0, 12))}</span>
+        <span class="bio-meta">${escAttr(catZh.slice(0, 10))}${readyTag}</span>
       </button>
       <button type="button" class="ic-fav-btn ${isFav ? "active" : ""}" data-fav-bf="${escAttr(it.id)}" aria-label="收藏 ${escAttr(label)}"><svg viewBox="0 0 16 16"><polygon points="8,2 9.9,6 14.2,6.5 11,9.5 11.8,13.8 8,11.7 4.2,13.8 5,9.5 1.8,6.5 6.1,6"/></svg></button>
     </div>`;
@@ -182,7 +212,7 @@ export async function insertBioiconFullItem(iconId, { swapTargetId = null, onIns
   showToast("正在加载可编辑科研矢量...", { sticky: true });
   const r = await apiPost("/api/bioicons/fetch", { id: iconId, saveToProject: true });
   if (!r.ok || !r.svgMarkup) {
-    showToast(r.error || "加载 Bioicons 矢量失败");
+    showToast(_friendlyBioError(r, "当前网络暂不可达或该矢量拉取失败，可先切“仅看离线秒用”选用本地就绪矢量"));
     return;
   }
   const sc = getScene(fig.id);

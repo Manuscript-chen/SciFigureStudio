@@ -141,6 +141,7 @@ def main() -> int:
     p_rn.add_argument("--no-auto-panels", action="store_true", help="Disable automatic per-panel local acceptance on composite panel boxes")
     p_rn.add_argument("--crop-config", default="", help="Optional custom benchmark_crop_config.json path")
     p_rn.add_argument("--scale", type=float, default=2.0)
+    p_rn.add_argument("--strict-gate", action="store_true", help="Exit 2 if gateEvaluation.passed is False")
 
     p_sc = sub.add_parser("set-crop", help="Register a fixed body-only compare-crop in benchmark_crop_config.json")
     p_sc.add_argument("--key", required=True, help="Benchmark reference stem or figure ID")
@@ -269,6 +270,7 @@ def main() -> int:
     p_pf.add_argument("--ids", default="")
     p_pf.add_argument("--ref", default="")
     p_pf.add_argument("--blind", action="store_true")
+    p_pf.add_argument("--offline", action="store_true", help="Run full offline 9-branch x 4-profile prompt budget audit without server")
 
     from studio_tools_parts import dispatch_part_subcmd, register_part_subparsers
     register_part_subparsers(sub)
@@ -343,6 +345,12 @@ def main() -> int:
         return 0
 
     if args.cmd == "prompt-preflight":
+        if args.offline:
+            sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+            from prompt_orchestrator import run_offline_prompt_audit
+            rep = run_offline_prompt_audit()
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+            return 0 if rep.get("ok") else 2
         fid_pf = _resolve_fig(srv, args.fig)
         sel = [x.strip() for x in args.ids.split(",") if x.strip()]
         res = _http_json(f"{srv}/api/ai/preview", {
@@ -405,7 +413,11 @@ def main() -> int:
             "cropConfig": args.crop_config, "scale": args.scale,
         }, timeout=90)
         print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0 if res.get("ok") else 1
+        if not res.get("ok"):
+            return 1
+        if args.strict_gate and not (res.get("gateEvaluation") or {}).get("passed", False):
+            return 2
+        return 0
 
     if args.cmd == "zoom":
         from PIL import Image, ImageDraw
@@ -584,54 +596,58 @@ def main() -> int:
     if args.cmd == "save-template":
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
         from acceptance_gate import evaluate_acceptance_gate, normalize_provenance
+        from guard_prefs import effective_gate_enforcement
+        from storage_guard import atomic_write_text
         boot = _http_json(f"{srv}/api/bootstrap?fig={fig_id}")
         sc = (boot.get("scenes") or {}).get(fig_id) or {}
         fig_meta = next((f for f in ((boot.get("payload") or {}).get("figures") or []) if f.get("id") == fig_id), {})
-        gate_verdict: Dict[str, Any] = {"passed": True, "status": "verified", "visualWarnings": [], "mechanicalFailures": {}, "structuralAudit": {}}
-        if args.builtin:
-            render_req: Dict[str, Any] = {"figId": fig_id, "scale": 1.5}
-            if args.compare:
-                render_req["compareRef"] = args.compare
-            if args.compare_crop:
-                render_req["compareCrop"] = args.compare_crop
-            if args.regions:
-                render_req["compareRegions"] = args.regions
-            gate_ren = _http_json(f"{srv}/api/render", render_req, timeout=90)
-            merged_gate_input: Dict[str, Any] = dict(gate_ren) if isinstance(gate_ren, dict) else {}
-            # Merge previously recorded visual metrics/warnings from scene meta or --meta-file if current render had no compareRef
-            prior_meta: Dict[str, Any] = {}
-            if args.meta_file:
-                mfp = pathlib.Path(args.meta_file)
-                if not mfp.exists():
-                    print(json.dumps({"ok": False, "code": "ERR_NOT_FOUND", "error": f"--meta-file not found: {args.meta_file}"}, ensure_ascii=False))
-                    return 2
-                raw_mf = json.loads(mfp.read_text(encoding="utf-8"))
-                prior_meta = dict(raw_mf.get("render") or raw_mf) if isinstance(raw_mf, dict) else {}
-            elif isinstance((sc.get("meta") or {}).get("lastRender"), dict):
-                prior_meta = dict(sc["meta"]["lastRender"])
-            if not args.compare and prior_meta:
-                for k in ("colorHistCorr", "textureRatio", "grayCorr", "mae", "visualFidelityWarnings", "localPanelWarnings", "panelMetrics", "cropCalibration"):
-                    if k not in merged_gate_input or merged_gate_input.get(k) in (None, [], {}):
-                        if k in prior_meta:
-                            merged_gate_input[k] = prior_meta[k]
-            exc_rec = None
-            if args.exception_file and pathlib.Path(args.exception_file).exists():
-                exc_rec = json.loads(pathlib.Path(args.exception_file).read_text(encoding="utf-8"))
-            elif args.exception_reason or args.exception_approver or args.exception_at:
-                exc_rec = {"reason": args.exception_reason, "approver": args.exception_approver, "approvedAt": args.exception_at}
-            gate_verdict = evaluate_acceptance_gate(merged_gate_input, exception=exc_rec, allow_draft=bool(args.allow_draft), require_fixed_crop=True)
-            if not gate_verdict["passed"]:
-                print(json.dumps({
-                    "ok": False,
-                    "code": gate_verdict["code"] or "ERR_TEMPLATE_GATE",
-                    "error": "Built-in template hard gate blocked promotion.",
-                    "blockingReasons": gate_verdict["blockingReasons"],
-                    "metrics": gate_verdict["mechanicalFailures"],
-                    "visualWarnings": gate_verdict["visualWarnings"],
-                    "cropCalibration": gate_verdict["cropCalibration"],
-                    "structuralAudit": gate_verdict["structuralAudit"],
-                }, ensure_ascii=False, indent=2))
+        prior_meta: Dict[str, Any] = {}
+        if args.meta_file:
+            mfp = pathlib.Path(args.meta_file)
+            if not mfp.exists():
+                print(json.dumps({"ok": False, "code": "ERR_NOT_FOUND", "error": f"--meta-file not found: {args.meta_file}"}, ensure_ascii=False))
                 return 2
+            raw_mf = json.loads(mfp.read_text(encoding="utf-8"))
+            prior_meta = dict(raw_mf.get("render") or raw_mf) if isinstance(raw_mf, dict) else {}
+        elif isinstance((sc.get("meta") or {}).get("lastRender"), dict):
+            prior_meta = dict(sc["meta"]["lastRender"])
+        render_req: Dict[str, Any] = {"figId": fig_id, "scale": 1.5}
+        if args.compare:
+            render_req["compareRef"] = args.compare
+        if args.compare_crop:
+            render_req["compareCrop"] = args.compare_crop
+        if args.regions:
+            render_req["compareRegions"] = args.regions
+        need_ren = bool(args.builtin or args.compare or not prior_meta)
+        gate_ren = _http_json(f"{srv}/api/render", render_req, timeout=90) if need_ren else dict(prior_meta)
+        merged_gate_input: Dict[str, Any] = dict(gate_ren) if isinstance(gate_ren, dict) else {}
+        if not args.compare and prior_meta:
+            for k in ("colorHistCorr", "textureRatio", "grayCorr", "mae", "visualFidelityWarnings", "localPanelWarnings", "panelMetrics", "cropCalibration", "structuralAudit"):
+                if (k not in merged_gate_input or merged_gate_input.get(k) in (None, [], {})) and k in prior_meta:
+                    merged_gate_input[k] = prior_meta[k]
+        exc_rec = None
+        if args.exception_file and pathlib.Path(args.exception_file).exists():
+            exc_rec = json.loads(pathlib.Path(args.exception_file).read_text(encoding="utf-8"))
+        elif args.exception_reason or args.exception_approver or args.exception_at:
+            exc_rec = {"reason": args.exception_reason, "approver": args.exception_approver, "approvedAt": args.exception_at}
+        if args.builtin:
+            gate_verdict = evaluate_acceptance_gate(
+                merged_gate_input, exception=exc_rec, allow_draft=bool(args.allow_draft),
+                require_fixed_crop=True, enforcement_override=effective_gate_enforcement(builtin=True),
+            )
+            if not gate_verdict["passed"]:
+                print(json.dumps({"ok": False, "code": gate_verdict["code"] or "ERR_TEMPLATE_GATE", "error": "Built-in template hard gate blocked promotion.", "blockingReasons": gate_verdict["blockingReasons"], "metrics": gate_verdict["mechanicalFailures"], "visualWarnings": gate_verdict["visualWarnings"], "cropCalibration": gate_verdict["cropCalibration"], "structuralAudit": gate_verdict["structuralAudit"]}, ensure_ascii=False, indent=2))
+                return 2
+            tpl_status = gate_verdict["status"]
+        else:
+            has_metrics = bool(merged_gate_input.get("ok") is not False and (merged_gate_input.get("renderedAt") or merged_gate_input.get("elementCount") is not None))
+            gate_verdict = evaluate_acceptance_gate(
+                merged_gate_input, exception=exc_rec, allow_draft=False,
+                require_fixed_crop=False, enforcement_override=effective_gate_enforcement(builtin=False),
+            ) if has_metrics else {"passed": False, "status": "draft_custom", "code": "", "visualWarnings": [], "mechanicalFailures": {}, "structuralAudit": {}, "blockingReasons": ["未完成渲染核验"]}
+            tpl_status = "verified" if (has_metrics and gate_verdict["passed"]) else "draft_custom"
+        _m_keys = ("renderedAt", "width", "height", "elementCount", "overlapCount", "textLineHitCount", "textBorderHitCount", "rawSvgCollisionCount", "oobCount", "stickFigureCount", "placeholderDotCount", "mae", "grayCorr", "colorHistCorr", "textureRatio", "watermarkDetected", "wmRobustGrayCorr", "wmRobustEdgeCorr", "wmRobustTextureRatio", "visualFidelityWarnings", "localPanelWarnings", "panelMetrics", "cropCalibration", "structuralAudit")
+        render_metrics = {k: merged_gate_input[k] for k in _m_keys if k in merged_gate_input and merged_gate_input[k] is not None}
         items = sc.get("addedItems") or []
         prev_prov = (sc.get("meta") or {}).get("provenance") if isinstance(sc.get("meta"), dict) else {}
         provenance = normalize_provenance(
@@ -644,7 +660,9 @@ def main() -> int:
             "id": args.id, "name": args.name, "category": args.category, "venue": args.venue,
             "desc": args.desc, "sourceRef": args.source_ref, "reusableSlots": args.reusable_slots,
             "tags": args.tags, "width": fig_meta.get("width", 900), "height": fig_meta.get("height", 540),
-            "items": items, "provenance": provenance, "structuralAudit": gate_verdict.get("structuralAudit") or {},
+            "items": items, "status": tpl_status, "provenance": provenance,
+            "structuralAudit": gate_verdict.get("structuralAudit") or {},
+            "gateEvaluation": gate_verdict, "renderMetrics": render_metrics,
         }
         res = _http_json(f"{srv}/api/templates", tpl_payload)
         if args.builtin and res.get("ok"):
@@ -654,16 +672,18 @@ def main() -> int:
             entry = dict(res.get("template") or tpl_payload)
             entry["cat"] = cat_map.get(args.category, args.category if args.category in ("isometric", "flowchart", "architecture", "mcm_cumcm", "roadmap", "radial", "pathway", "lens", "diagram") else "mcm_cumcm")
             entry["benchmark"] = True
-            entry["status"] = gate_verdict["status"]
+            entry["status"] = tpl_status
             entry["provenance"] = provenance
             entry["structuralAudit"] = gate_verdict.get("structuralAudit") or {}
             entry["cropCalibration"] = gate_verdict.get("cropCalibration") or {}
+            entry["renderMetrics"] = render_metrics
+            entry["gateEvaluation"] = gate_verdict
             if gate_verdict.get("exception"):
                 entry["exception"] = gate_verdict["exception"]
             cur_list = [t for t in cur_list if str(t.get("id")) != str(entry.get("id"))]
             cur_list.append(entry)
-            bp.write_text(json.dumps(cur_list, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        print(json.dumps({"ok": res.get("ok"), "id": (res.get("template") or {}).get("id"), "builtinSynced": bool(args.builtin and res.get("ok")), "status": gate_verdict["status"], "provenance": provenance, "exception": gate_verdict.get("exception"), "totalCustom": len(res.get("templates") or [])}, ensure_ascii=False, indent=2))
+            atomic_write_text(bp, json.dumps(cur_list, ensure_ascii=False, separators=(",", ":")))
+        print(json.dumps({"ok": res.get("ok"), "id": (res.get("template") or {}).get("id"), "builtinSynced": bool(args.builtin and res.get("ok")), "status": tpl_status, "gatePassed": bool(gate_verdict.get("passed")), "provenance": provenance, "exception": gate_verdict.get("exception"), "totalCustom": len(res.get("templates") or [])}, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 
     if args.cmd == "inspect":

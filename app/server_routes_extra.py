@@ -30,12 +30,14 @@ LOGGER = logging.getLogger("scifigure.routes_extra")
 def handle_bioicons_index(rt: Any, qs: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     q = (qs.get("q") or [""])[0]
     cat = (qs.get("cat") or ["all"])[0]
+    off_raw = str((qs.get("offlineOnly") or qs.get("offline_only") or [""])[0]).strip().lower()
+    offline_only = off_raw in ("1", "true", "yes", "on")
     try:
         page = int((qs.get("page") or ["1"])[0])
         page_size = int((qs.get("pageSize") or ["48"])[0])
     except ValueError:
         page, page_size = 1, 48
-    return 200, query_bioicons(rt.store.project_dir, q=q, cat=cat, page=page, page_size=page_size)
+    return 200, query_bioicons(rt.store.project_dir, q=q, cat=cat, page=page, page_size=page_size, offline_only=offline_only)
 
 
 def handle_bioicons_preview(rt: Any, qs: Dict[str, Any]) -> Tuple[int, Optional[bytes], str]:
@@ -55,43 +57,51 @@ def handle_bioicons_fetch(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str,
 
 def handle_project_assets_list(rt: Any, qs: Optional[Dict[str, Any]] = None) -> Tuple[int, Dict[str, Any]]:
     qs = qs or {}
+    scope = str((qs.get("scope") or ["project"])[0]).strip().lower() or "project"
     aid = str((qs.get("id") or [""])[0]).strip()
     if aid:
-        res = get_project_asset_item(rt.store.project_dir, aid)
+        res = get_project_asset_item(rt.store.project_dir, aid, scope=scope if scope in ("project", "personal") else "all")
         return (200 if res.get("ok") else 404), res
     q = str((qs.get("q") or [""])[0]).strip()
-    return 200, list_project_assets(rt.store.project_dir, query=q)
+    return 200, list_project_assets(rt.store.project_dir, query=q, scope=scope)
 
 
 def handle_project_asset_file(rt: Any, qs: Dict[str, Any]) -> Tuple[Optional[pathlib.Path], str]:
     aid = str((qs.get("id") or [""])[0]).strip()
-    return get_project_asset_file(rt.store.project_dir, aid)
+    scope = str((qs.get("scope") or ["project"])[0]).strip().lower() or "project"
+    return get_project_asset_file(rt.store.project_dir, aid, scope=scope)
+
+
+handle_project_assets_file = handle_project_asset_file
 
 
 def handle_project_assets_save(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    scope = str(body.get("scope") or "project").strip().lower() or "project"
     items = body.get("items")
     if isinstance(items, list) and items:
         res = save_project_assets_batch(
             rt.store.project_dir, items,
             origin=str(body.get("origin") or "ai"),
             allowed_roots=rt.store.allowed_asset_roots(),
+            scope=scope,
         )
         if res.get("ok"):
-            rt.hub.broadcast("project_assets_updated", {"count": res.get("savedCount", 0)})
+            rt.hub.broadcast("project_assets_updated", {"count": res.get("savedCount", 0), "scope": res.get("scope", scope)})
             return 200, res
         return 400, res
-    res = save_project_asset(rt.store.project_dir, body, allowed_roots=rt.store.allowed_asset_roots())
+    res = save_project_asset(rt.store.project_dir, body, allowed_roots=rt.store.allowed_asset_roots(), scope=scope)
     if res.get("ok"):
-        rt.hub.broadcast("project_assets_updated", {"id": (res.get("asset") or {}).get("id", "")})
+        rt.hub.broadcast("project_assets_updated", {"id": (res.get("asset") or {}).get("id", ""), "scope": res.get("scope", scope)})
         return 200, res
     return 400, res
 
 
 def handle_project_assets_delete(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     aid = str(body.get("id") or "").strip()
-    res = delete_project_asset(rt.store.project_dir, aid)
+    scope = str(body.get("scope") or "project").strip().lower() or "project"
+    res = delete_project_asset(rt.store.project_dir, aid, scope=scope)
     if res.get("ok"):
-        rt.hub.broadcast("project_assets_updated", {"deletedId": aid})
+        rt.hub.broadcast("project_assets_updated", {"deletedId": aid, "scope": res.get("scope", scope)})
         return 200, res
     return 404, res
 
@@ -100,19 +110,15 @@ def handle_save_asset_to_project(rt: Any, body: Dict[str, Any]) -> Tuple[int, Di
     raw_path = str(body.get("path") or body.get("localPath") or "").strip()
     if not raw_path:
         return 400, {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Missing asset path."}
+    scope = str(body.get("scope") or "project").strip().lower() or "project"
     res = save_project_asset(
         rt.store.project_dir,
-        {
-            "sourcePath": raw_path,
-            "name": str(body.get("title") or body.get("name") or ""),
-            "kind": str(body.get("kind") or "photo"),
-            "origin": str(body.get("origin") or "search"),
-            "source": str(body.get("source") or "检索收入"),
-        },
+        {"sourcePath": raw_path, "name": str(body.get("title") or body.get("name") or ""), "kind": str(body.get("kind") or "photo"), "origin": str(body.get("origin") or "search"), "source": str(body.get("source") or "检索收入"), "scope": scope},
         allowed_roots=rt.store.allowed_asset_roots(),
+        scope=scope,
     )
     if res.get("ok"):
-        rt.hub.broadcast("project_assets_updated", {"id": (res.get("asset") or {}).get("id", "")})
+        rt.hub.broadcast("project_assets_updated", {"id": (res.get("asset") or {}).get("id", ""), "scope": res.get("scope", scope)})
         return 200, res
     return 400, res
 
@@ -561,8 +567,9 @@ def handle_import_shortlist(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[st
             resolved_pks.append("")
             unassigned_total += 1
 
+    from learning_memory import get_memory_dir
     skipped: list[Dict[str, Any]] = []
-    allowed_roots = rt.store.allowed_asset_roots()
+    allowed_roots = list(rt.store.allowed_asset_roots()) + [get_memory_dir() / "personal_assets"]
     unassigned_idx = 0
 
     for idx, entry in enumerate(raw_items):
@@ -628,7 +635,7 @@ def handle_import_shortlist(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[st
 
         # 0. Project-level asset pool lookup (pa_*)
         if is_project_asset or asset_id:
-            pa_res = get_project_asset_item(rt.store.project_dir, asset_id)
+            pa_res = get_project_asset_item(rt.store.project_dir, asset_id, scope=str(entry.get("scope") or "all"))
             if pa_res.get("ok") and isinstance(pa_res.get("asset"), dict):
                 pa_obj = pa_res["asset"]
                 if pa_obj.get("localPath"):
@@ -754,3 +761,68 @@ def handle_import_shortlist(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[st
         "version": sc_final.get("version", 1),
         "scene": sc_final,
     }
+
+
+def handle_save_template(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    """Save custom/built-in template with honest lastRender metrics, gate evaluation, and optional hard gate."""
+    from acceptance_gate import evaluate_acceptance_gate, normalize_provenance
+    payload = dict(body) if isinstance(body, dict) else {}
+    fid = str(payload.get("figId") or getattr(rt, "active_fig_id", "") or "").strip()
+    sc = rt.store.get_scene(fid) if fid and fid in getattr(rt.store, "scenes", {}) else {}
+    sc_meta = sc.get("meta") if isinstance(sc.get("meta"), dict) else {}
+    require_gate = bool(payload.get("requireGate") or payload.get("builtin"))
+    last_ren = sc_meta.get("lastRender") if isinstance(sc_meta.get("lastRender"), dict) else {}
+    if not last_ren and not require_gate and isinstance(payload.get("lastRender"), dict):
+        last_ren = dict(payload["lastRender"])
+    allow_draft = bool(payload.get("allowDraft", not require_gate))
+    exc_rec = payload.get("exception") if isinstance(payload.get("exception"), dict) else None
+
+    gate_eval: Optional[Dict[str, Any]] = None
+    if last_ren:
+        try:
+            from guard_prefs import effective_gate_enforcement
+            enf_ov = effective_gate_enforcement(builtin=bool(payload.get("builtin")))
+        except ImportError:
+            enf_ov = None
+        gate_eval = evaluate_acceptance_gate(last_ren, exception=exc_rec, allow_draft=allow_draft, require_fixed_crop=require_gate, enforcement_override=enf_ov)
+    elif require_gate:
+        return 400, {"ok": False, "code": "ERR_TEMPLATE_GATE", "status": "rejected", "error": "入库门禁要求先完成渲染与质量验收（缺少 scene.meta.lastRender 指标）。", "blockingReasons": ["Missing scene.meta.lastRender metrics for hard gate verification."]}
+    if require_gate and gate_eval is not None and not gate_eval.get("passed"):
+        return 400, {"ok": False, "code": gate_eval.get("code") or "ERR_TEMPLATE_GATE", "status": gate_eval.get("status") or "rejected", "error": "模板未通过硬验收门禁，已阻止入库。", "gateEvaluation": gate_eval, "blockingReasons": gate_eval.get("blockingReasons") or []}
+
+    status = str(gate_eval.get("status") or "draft_custom") if gate_eval is not None else "draft_custom"
+    prev_prov = sc_meta.get("provenance") if isinstance(sc_meta.get("provenance"), dict) else {}
+    payload.setdefault("provenance", normalize_provenance(prev_prov, actor="human", entry_point="ui"))
+    if last_ren and not payload.get("structuralAudit") and isinstance(last_ren.get("structuralAudit"), dict):
+        payload["structuralAudit"] = last_ren["structuralAudit"]
+    payload["status"], payload["renderMetrics"] = status, dict(last_ren)
+    payload["gateEvaluation"] = gate_eval or {"passed": False, "status": status, "reason": "未运行渲染验收，保存为个人草稿模板。"}
+
+    res = rt.templates.save_template(payload)
+    if not res.get("ok"):
+        return 400, res
+    tpl = res.get("template")
+    if isinstance(tpl, dict):
+        tpl.setdefault("status", status)
+        tpl.setdefault("renderMetrics", payload["renderMetrics"])
+        tpl.setdefault("gateEvaluation", payload["gateEvaluation"])
+    res["status"], res["renderMetrics"], res["gateEvaluation"] = status, payload["renderMetrics"], payload["gateEvaluation"]
+    if getattr(rt, "hub", None) is not None:
+        rt.hub.broadcast("templates_updated", {"id": (tpl or {}).get("id", ""), "updatedAt": (tpl or {}).get("updatedAt", 0), "status": status})
+    return 200, res
+
+
+def handle_guards_config_get(rt: Any) -> Tuple[int, Dict[str, Any]]:
+    from guard_prefs import get_guard_prefs_payload
+    return 200, get_guard_prefs_payload()
+
+
+def handle_guards_config_post(rt: Any, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    from guard_prefs import get_guard_prefs_payload, save_guard_prefs
+    saved = save_guard_prefs(body if isinstance(body, dict) else {})
+    payload = get_guard_prefs_payload()
+    if isinstance(saved, dict) and not payload.get("config"):
+        payload["config"] = saved
+    if getattr(rt, "hub", None) is not None:
+        rt.hub.broadcast("guards_config_updated", {"config": payload.get("config") or saved})
+    return 200, payload

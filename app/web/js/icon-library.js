@@ -11,7 +11,7 @@ import { addItemsToProjectAssets, fetchProjectAssets, getProjectAssetsCache } fr
 import { FEATURED_SCI_SECTIONS } from "/js/bioicons-zh.js";
 import { findOpenCanvasSlot } from "/js/canvas-placement.js";
 import { renderPartStudioTab } from "/js/part-studio-ui.js";
-import { renderProjectAssetsModalTab, triggerProjectAssetUploadPicker } from "/js/personal-assets-ui.js";
+import { renderProjectAssetsModalTab, setProjectAssetsFilter, triggerProjectAssetUploadPicker } from "/js/personal-assets-ui.js";
 import { insertPhotoOntoCanvas, keyWhiteFeathered } from "/js/specimen-tools.js";
 import { APP, apiGet, apiPost, commitChange, escAttr, findItem, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
 
@@ -384,14 +384,14 @@ function renderIconStudioBody() {
     : (_onlineItems.length
       ? _onlineItems.map((it, idx) => {
         const prevSrc = it.localPath ? `/api/assets/preview?path=${encodeURIComponent(it.localPath)}` : "";
-        return `<div class="ic-tile-wrap"><button type="button" class="ic-tile bio-tile" data-pick-ol="${idx}">
-          <div class="bio-stage" style="height:64px;width:100%;overflow:hidden;border-radius:5px;display:flex;align-items:center;justify-content:center;">
-            ${prevSrc ? `<img src="${escAttr(prevSrc)}" alt="${escAttr(it.title)}" style="max-width:100%;max-height:100%;object-fit:${it.kind === "photo" ? "cover" : "contain"};display:block;"/>` : `<span class="bio-meta">无预览</span>`}
-          </div>
+        const imgCls = it.kind === "icon" ? "ol-icon-img" : (it.kind === "photo" ? "ol-photo-img" : "ol-svg-img");
+        return `<div class="ic-tile-wrap pa-card-wrap"><button type="button" class="ic-tile bio-tile" data-pick-ol="${idx}">
+          <div class="bio-stage ol-stage">${prevSrc ? `<img class="${imgCls}" src="${escAttr(prevSrc)}" alt="${escAttr(it.title)}"/>` : `<span class="bio-meta">无预览</span>`}</div>
           <span>${escAttr(String(it.title || "").slice(0, 22))}</span>
           <span class="bio-meta">${escAttr(it.license || it.source || "开源")}</span></button>
-          <div class="ol-act-strip">
-            <button type="button" class="ol-save-btn" data-save-ol-proj="${idx}">收入项目</button>
+          <div class="pa-card-acts">
+            <button type="button" class="pa-card-btn" data-pick-ol="${idx}">放到画布</button>
+            <button type="button" class="pa-card-btn is-accent" data-save-ol-proj="${idx}">收入项目</button>
           </div></div>`;
       }).join("")
       : `<div class="wps-empty-hint" style="grid-column:1/-1;padding:24px;">在上方搜索框输入关键词（如 显微镜、细胞、earth、microscope），按回车或点“立即搜索”；点卡片放到画布，或点“收入项目”供全项目画布共享。</div>`);
@@ -567,6 +567,7 @@ export function initIconStudio() {
     triggerProjectAssetUploadPicker({
       onDone: (saved) => {
         if (saved.length) {
+          setProjectAssetsFilter("all");
           _mode = "used";
           renderIconStudioBody();
         }

@@ -1,16 +1,18 @@
 {
-  "version": "5.1",
-  "note": "Hard preflight prompt length/token budgets aligned to v5.1 lean architecture (plan/retrieve/draw/review + single style profile).",
+  "version": "5.5",
+  "note": "Hard preflight prompt length/token budgets tightened for v5.5+ lean architecture (plan/retrieve/draw/review + single style profile + raw JSON size cap).",
   "enforce": true,
-  "mainRulesMaxChars": 5500,
-  "styleProfileMaxChars": 1200,
-  "totalPromptMaxChars": 9500,
-  "totalPromptMaxTokens": 5000,
+  "mainRulesMaxChars": 5550,
+  "styleProfileMaxChars": 950,
+  "styleProfileJsonMaxChars": 1600,
+  "systemMaxChars": 6800,
+  "totalPromptMaxChars": 8200,
+  "totalPromptMaxTokens": 4000,
   "prototypesTopKMax": 3,
   "stageLimits": {
-    "plan": { "maxChars": 4500, "maxTokens": 2600 },
-    "retrieve": { "maxChars": 3200, "maxTokens": 1800 },
-    "draw": { "maxChars": 8800, "maxTokens": 4600 },
-    "review": { "maxChars": 4200, "maxTokens": 2400 }
+    "plan": { "mainRulesMaxChars": 2100, "systemMaxChars": 3400, "maxChars": 4400, "maxTokens": 2700 },
+    "retrieve": { "mainRulesMaxChars": 1650, "systemMaxChars": 1750, "maxChars": 2900, "maxTokens": 1600 },
+    "draw": { "mainRulesMaxChars": 4800, "systemMaxChars": 7200, "maxChars": 8200, "maxTokens": 3800 },
+    "review": { "mainRulesMaxChars": 1100, "systemMaxChars": 2600, "maxChars": 3600, "maxTokens": 2100 }
   }
 }

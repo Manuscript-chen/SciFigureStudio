@@ -8,8 +8,16 @@ import {
 } from "/js/state.js";
 
 let _projectAssets = [];
+let _personalAssets = [];
 let _loaded = false;
+let _personalLoaded = false;
 let _loadedProjectDir = "";
+
+function _extractItems(r) {
+  if (Array.isArray(r?.items)) return r.items;
+  if (Array.isArray(r?.assets)) return r.assets;
+  return [];
+}
 
 function _notifyUpdated(detail = {}) {
   window.dispatchEvent(new CustomEvent("sfs:project-assets-updated", { detail }));
@@ -19,8 +27,13 @@ export function getProjectAssetsCache() {
   return _projectAssets;
 }
 
+export function getPersonalAssetsCache() {
+  return _personalAssets;
+}
+
 export function invalidateProjectAssetsCache() {
   _loaded = false;
+  _personalLoaded = false;
   _loadedProjectDir = "";
 }
 
@@ -29,39 +42,105 @@ export async function fetchProjectAssets(force = false) {
   if (_loaded && !force && (!curProj || _loadedProjectDir === curProj)) {
     return _projectAssets;
   }
-  const r = await apiGet("/api/assets/project");
-  if (r.ok && Array.isArray(r.assets)) {
-    _projectAssets = r.assets;
+  const r = await apiGet("/api/assets/project?scope=all");
+  if (r.ok) {
+    const raw = _extractItems(r);
+    _projectAssets = raw.filter((x) => x && x.scope !== "personal");
+    const pers = raw.filter((x) => x && x.scope === "personal");
+    if (pers.length || r.personalCount === 0 || force) {
+      _personalAssets = pers;
+      _personalLoaded = true;
+    }
     _loaded = true;
     _loadedProjectDir = String(r.projectDir || curProj);
   }
   return _projectAssets;
 }
 
-export async function addItemsToProjectAssets(items, { origin = "ai", silent = false } = {}) {
+export async function fetchPersonalAssets(force = false) {
+  if (_personalLoaded && !force) return _personalAssets;
+  const r = await apiGet("/api/assets/project?scope=personal");
+  if (r.ok) {
+    _personalAssets = _extractItems(r).map((x) => ({ ...x, scope: "personal" }));
+    _personalLoaded = true;
+  }
+  return _personalAssets;
+}
+
+export async function addItemsToProjectAssets(items, { origin = "ai", scope = "project", silent = false } = {}) {
   const list = Array.isArray(items) ? items.filter(Boolean) : (items ? [items] : []);
   if (!list.length) return [];
-  const r = await apiPost("/api/assets/project", { items: list, origin });
+  const r = await apiPost("/api/assets/project", { items: list, origin, scope });
   if (r.ok) {
-    if (Array.isArray(r.assets)) {
-      _projectAssets = r.assets;
-      _loaded = true;
-    } else {
-      await fetchProjectAssets(true);
-    }
-    _notifyUpdated({ count: r.savedCount || list.length, origin });
-    return r.saved || [];
+    await fetchProjectAssets(true);
+    _notifyUpdated({ count: r.savedCount || list.length, origin, scope });
+    return r.saved || (r.asset ? [r.asset] : []);
   }
-  if (!silent) showToast(humanError(r, "收入本项目素材失败"));
+  if (!silent) showToast(humanError(r, "收入素材库失败"));
   return [];
 }
 
-export async function deleteProjectAssetById(id) {
-  const r = await apiPost("/api/assets/project/delete", { id });
+export async function saveComponentToAssetLibrary({
+  name, svgMarkup = "", viewBox = "", kind = "svg", scope = "project", tags = "", source = "画布组件",
+} = {}) {
+  const r = await apiPost("/api/assets/project", {
+    name, svgMarkup, viewBox, kind, scope, tags, source, origin: "canvas",
+  });
+  if (!r.ok) {
+    showToast(humanError(r, "保存可复用素材失败"));
+    return null;
+  }
+  await fetchProjectAssets(true);
+  if (scope === "personal") await fetchPersonalAssets(true);
+  _notifyUpdated({ count: 1, origin: "canvas", scope });
+  return r.asset || r.saved?.[0] || { ok: true, name, scope };
+}
+
+export async function promoteAssetToPersonal(asset) {
+  if (!asset) return false;
+  let full = asset;
+  if (asset.id && !asset.svgMarkup && asset.kind === "svg") {
+    const rFull = await apiGet(`/api/assets/project?id=${encodeURIComponent(asset.id)}&scope=${encodeURIComponent(asset.scope || "project")}`);
+    if (rFull.ok && rFull.asset) full = { ...asset, ...rFull.asset };
+  }
+  const payload = {
+    scope: "personal",
+    name: full.name || "个人素材",
+    kind: full.kind || "image",
+    source: full.source || "跨项目收藏",
+    origin: "personal",
+  };
+  if (full.kind === "svg" && full.svgMarkup) {
+    payload.svgMarkup = full.svgMarkup;
+    payload.viewBox = full.viewBox || "0 0 120 120";
+  } else if (full.localPath) {
+    payload.sourcePath = full.localPath;
+  } else if (full.assetId) {
+    payload.assetId = full.assetId;
+    payload.sourceLib = full.sourceLib || full.kind || "specimen";
+  }
+  const r = await apiPost("/api/assets/project", payload);
   if (r.ok) {
-    _projectAssets = Array.isArray(r.assets) ? r.assets : _projectAssets.filter((x) => x.id !== id);
-    _notifyUpdated({ deletedId: id });
-    showToast("已从本项目素材中移除");
+    await fetchPersonalAssets(true);
+    _notifyUpdated({ count: 1, origin: "personal", scope: "personal" });
+    showToast(`已存到个人跨项目库：《${payload.name}》`);
+    return true;
+  }
+  showToast(humanError(r, "存到个人库失败"));
+  return false;
+}
+
+export async function deleteProjectAssetById(id, scope = "project") {
+  const r = await apiPost("/api/assets/project/delete", { id, scope });
+  if (r.ok) {
+    if (scope === "personal") {
+      _personalAssets = _personalAssets.filter((x) => x.id !== id);
+    } else {
+      const next = _extractItems(r);
+      _projectAssets = next.length || r.items ? next.filter((x) => x.scope !== "personal") : _projectAssets.filter((x) => x.id !== id);
+    }
+    _notifyUpdated({ deletedId: id, scope });
+    showToast(scope === "personal" ? "已从个人跨项目库移出" : "已从本项目素材中移除");
     return true;
   }
   showToast(humanError(r, "移除失败"));
@@ -86,7 +165,7 @@ function _probeImageSize(dataUri) {
   });
 }
 
-export async function uploadFilesToProjectAssets(files, { origin = "upload", silent = false } = {}) {
+export async function uploadFilesToProjectAssets(files, { origin = "upload", scope = "project", silent = false } = {}) {
   const list = Array.from(files || []);
   const saved = [];
   for (const f of list) {
@@ -105,6 +184,7 @@ export async function uploadFilesToProjectAssets(files, { origin = "upload", sil
       fileName: fname,
       base64Data: b64,
       origin,
+      scope,
       source: origin === "paste" ? "画布粘贴" : (origin === "drop" ? "拖入画布" : "本地导入"),
     });
     if (r.ok && r.asset) saved.push(r.asset);
@@ -112,8 +192,9 @@ export async function uploadFilesToProjectAssets(files, { origin = "upload", sil
   }
   if (saved.length) {
     await fetchProjectAssets(true);
-    _notifyUpdated({ count: saved.length, origin });
-    if (!silent) showToast(`已收入 ${saved.length} 项到本项目素材（所有画布共享）`);
+    if (scope === "personal") await fetchPersonalAssets(true);
+    _notifyUpdated({ count: saved.length, origin, scope });
+    if (!silent) showToast(scope === "personal" ? `已收入 ${saved.length} 项到个人跨项目库` : `已收入 ${saved.length} 项到本项目素材（所有画布共享）`);
   }
   return saved;
 }
@@ -245,8 +326,8 @@ export async function insertProjectAssetOntoCanvas(asset, { swapTargetId = "", o
 
   // Resolve full asset detail (sanitized svgMarkup / localPath / viewBox)
   let full = asset;
-  if (asset.id && asset.id.startsWith("pa_")) {
-    const rFull = await apiGet(`/api/assets/project?id=${encodeURIComponent(asset.id)}`);
+  if (asset.id && (asset.id.startsWith("pa_") || asset.scope === "personal")) {
+    const rFull = await apiGet(`/api/assets/project?id=${encodeURIComponent(asset.id)}&scope=${encodeURIComponent(asset.scope || "project")}`);
     if (rFull.ok && rFull.asset) full = { ...asset, ...rFull.asset };
   }
 

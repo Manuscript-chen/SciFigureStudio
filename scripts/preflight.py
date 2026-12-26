@@ -188,6 +188,23 @@ def run_static_layers() -> List[str]:
     if re.search(r"<select\b", html_src, flags=re.I):
         errs.append("index.html contains raw native <select> (must use custom ui-dropdown)")
 
+    # Offline v5.5+ prompt budget & single-profile isolation sweep (9 branches x 4 profiles + raw JSON sizes)
+    from prompt_orchestrator import run_offline_prompt_audit
+    p_audit = run_offline_prompt_audit()
+    if not p_audit.get("ok"):
+        for fail in (p_audit.get("failures") or [])[:12]:
+            errs.append(f"Offline prompt budget audit failed: {fail}")
+
+    # Hard gate config tightening check: bordered container nesting depth must stay <= 1
+    gate_cfg_path = APP_DIR / "gate_config.json"
+    try:
+        gcfg = json.loads(gate_cfg_path.read_text(encoding="utf-8"))
+        max_nest = int(((gcfg.get("structural") or {}).get("maxBorderedContainerNestingDepth", 99)))
+        if max_nest > 1:
+            errs.append(f"app/gate_config.json structural.maxBorderedContainerNestingDepth={max_nest} must be <= 1")
+    except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        errs.append(f"Failed to validate app/gate_config.json: {exc}")
+
     return errs
 
 
@@ -376,8 +393,8 @@ def run_security_and_runtime_layers(run_browser: bool, screenshots_dir: pathlib.
 
             # AI Preview, Math, Chart, Quick Fix, Fast PNG, Swap Path Wall, MCP
             st_p, prev = _http_req(f"{srv_url}/api/ai/preview", payload={"figId": fig_id, "instruction": "对齐三张卡片", "selectedIds": []})
-            if st_p != 200 or "对齐三张卡片" not in prev.get("prompt", ""):
-                errs.append("/api/ai/preview failed")
+            if st_p != 200 or "对齐三张卡片" not in prev.get("prompt", "") or prev.get("preflight", {}).get("ok") is not True:
+                errs.append(f"/api/ai/preview failed or preflight not ok: status={st_p} preflight={prev.get('preflight')}")
             st_mat, math_mat = _http_req(f"{srv_url}/api/math/render", payload={"latex": r"Y = \begin{pmatrix} a & b \\ c & d \end{pmatrix}\begin{pmatrix} x \\ y \end{pmatrix} + L_{\text{总}}", "color": "#0f172a", "fontSize": 16})
             if st_mat != 200 or "<svg" in math_mat.get("innerGroup", ""):
                 errs.append(f"Multi-matrix + CJK math render failed: {st_mat} {math_mat}")
@@ -515,6 +532,36 @@ def run_negative_probes() -> List[str]:
     if any(tok in low_frag for tok in ("onload", "<script", "foreignobject", "javascript:")) or "<rect" not in low_frag:
         errs.append(f"Negative Probe 7b FAILED: sanitize_loaded_svg_fragment leaked unsafe node or dropped valid rect: {cleaned_frag}")
 
+    # Probe 8: Bloated prompt & multi-profile isolation blocked by preflight_check_prompt
+    from prompt_orchestrator import preflight_check_prompt
+    pf_bloat = preflight_check_prompt(
+        [{"id": "bloat_main", "label": "超长规则", "category": "main_rules", "text": "规" * 7000}],
+        stage="auto", injected_profiles=["mcm"],
+    )
+    if pf_bloat.get("ok") is not False or pf_bloat.get("code") != "ERR_PROMPT_OVER_LIMIT" or not pf_bloat.get("offendingSections"):
+        errs.append(f"Negative Probe 8a FAILED: preflight_check_prompt missed bloated prompt: {pf_bloat}")
+    pf_multi = preflight_check_prompt(
+        [{"id": "ok_main", "label": "短规则", "category": "main_rules", "text": "短规则"}],
+        stage="auto", injected_profiles=["mcm", "nsfc"],
+    )
+    if pf_multi.get("ok") is not False or not any(v.get("rule") == "singleStyleProfileIsolation" for v in (pf_multi.get("violations") or [])):
+        errs.append(f"Negative Probe 8b FAILED: preflight_check_prompt missed multi-profile leak: {pf_multi}")
+
+    # Probe 9: Hard acceptance gate rejects depth=2 nesting, rawSvgCollisionCount=1, visual warnings, non-fixed crop
+    from acceptance_gate import evaluate_acceptance_gate
+    g_nest = evaluate_acceptance_gate({"structuralAudit": {"metrics": {"borderedContainerNestingDepth": 2}, "warnings": ["STRUCT_CONTAINER_NESTING(2>1)"]}})
+    if g_nest.get("passed") is not False or g_nest.get("code") != "ERR_STRUCTURAL_GATE":
+        errs.append(f"Negative Probe 9a FAILED: depth=2 nesting not rejected with ERR_STRUCTURAL_GATE: {g_nest}")
+    g_raw = evaluate_acceptance_gate({"rawSvgCollisionCount": 1})
+    if g_raw.get("passed") is not False or g_raw.get("code") != "ERR_TEMPLATE_GATE":
+        errs.append(f"Negative Probe 9b FAILED: rawSvgCollisionCount=1 not rejected with ERR_TEMPLATE_GATE: {g_raw}")
+    g_vis = evaluate_acceptance_gate({"visualFidelityWarnings": ["LOW_COLOR_FIDELITY(colorHistCorr=0.40<0.65)"]})
+    if g_vis.get("passed") is not False or g_vis.get("code") != "ERR_VISUAL_FIDELITY_GATE":
+        errs.append(f"Negative Probe 9c FAILED: visualFidelityWarnings not rejected with ERR_VISUAL_FIDELITY_GATE: {g_vis}")
+    g_crop = evaluate_acceptance_gate({"cropCalibration": {"fixed": False, "source": "cli_adhoc"}}, require_fixed_crop=True)
+    if g_crop.get("passed") is not False or g_crop.get("code") != "ERR_NON_FIXED_CROP":
+        errs.append(f"Negative Probe 9d FAILED: non-fixed crop not rejected with ERR_NON_FIXED_CROP: {g_crop}")
+
     return errs
 
 
@@ -540,10 +587,10 @@ def main() -> int:
     print(f"      Runtime & QA gates: {'PASS' if not r_errs else f'FAIL ({len(r_errs)})'}", flush=True)
 
     if args.negative_probes:
-        print("[3/4] Running 7 negative probes (incl. SVG sanitizer & QA lab guards)...", flush=True)
+        print("[3/4] Running 9 negative probes (incl. prompt budget, acceptance gate, SVG sanitizer & QA lab)...", flush=True)
         n_errs = run_negative_probes()
         all_errs.extend(n_errs)
-        print(f"      Negative probes: {'PASS (7/7 caught)' if not n_errs else f'FAIL ({len(n_errs)})'}", flush=True)
+        print(f"      Negative probes: {'PASS (9/9 caught)' if not n_errs else f'FAIL ({len(n_errs)})'}", flush=True)
     else:
         print("[3/4] Negative probes skipped (pass --negative-probes to run)", flush=True)
 

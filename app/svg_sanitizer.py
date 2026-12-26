@@ -18,6 +18,11 @@ ALLOWED_SVG_TAGS: Set[str] = {
 }
 
 FORBIDDEN_STYLE_PAT = re.compile(r"(expression\s*\(|javascript\s*:|@import\b|url\s*\(\s*['\"]?\s*(?:https?:|ftp:|file:|javascript:|data:text))", re.I)
+_LINK_STRIP_ATTRS: Set[str] = {"href", "target", "rel", "download", "ping", "referrerpolicy"}
+_SVG_NS = "http://www.w3.org/2000/svg"
+_XLINK_HREF_KEY = "{http://www.w3.org/1999/xlink}href"
+ET.register_namespace("", _SVG_NS)
+ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
 _EDITOR_NS_PAIRED_PAT = re.compile(
     r"<((?:metadata|rdf:rdf|sodipodi:[a-z0-9_.-]+|inkscape:[a-z0-9_.-]+))\b[^<>]*?(?<!/)>[\s\S]*?</\1\s*>",
     re.I,
@@ -49,6 +54,41 @@ def _local_name(tag: str) -> str:
     if "}" in tag:
         return tag.rsplit("}", 1)[-1].lower()
     return tag.split(":", 1)[-1].lower()
+
+
+def _check_and_unwrap_anchor(el: ET.Element) -> Tuple[bool, str]:
+    """Validate <a> attributes against XSS/unsafe URIs, then unwrap <a> into a safe <g>."""
+    for attr_key, attr_val in list(el.attrib.items()):
+        akey = _local_name(attr_key)
+        aval = str(attr_val or "").strip()
+        if akey.startswith("on"):
+            return False, f"forbidden event handler attribute {akey} in raw_svg"
+        if akey in ("href", "xlink:href", "src"):
+            low_v = aval.lower()
+            if low_v.startswith(("javascript:", "vbscript:", "data:text/", "file:")):
+                return False, f"forbidden unsafe URI in {akey}"
+        if akey == "style" and FORBIDDEN_STYLE_PAT.search(aval):
+            return False, "forbidden unsafe CSS expression/import in style attribute"
+    el.tag = f"{{{_SVG_NS}}}g" if "}" in el.tag else "g"
+    for attr_key in list(el.attrib.keys()):
+        if _local_name(attr_key) in _LINK_STRIP_ATTRS:
+            del el.attrib[attr_key]
+    return True, ""
+
+
+def _serialize_unwrapped_inner(root: ET.Element) -> str:
+    """Serialize sanitized SVG ElementTree root without outer <svg> wrapper or unbound xlink prefixes."""
+    for el in root.iter():
+        if _XLINK_HREF_KEY in el.attrib:
+            val = el.attrib.pop(_XLINK_HREF_KEY)
+            if "href" not in el.attrib:
+                el.attrib["href"] = val
+    serialized = ET.tostring(root, encoding="unicode")
+    if re.match(r"^<svg\b[^>]*/>$", serialized.strip(), flags=re.I):
+        return ""
+    inner = re.sub(r"^<svg[^>]*>", "", serialized, count=1, flags=re.I)
+    inner = re.sub(r"</svg>\s*$", "", inner, count=1, flags=re.I)
+    return inner.strip()
 
 
 def sanitize_svg_markup(markup: str, *, allow_image: bool = False) -> Tuple[bool, str]:
@@ -88,8 +128,15 @@ def sanitize_svg_markup(markup: str, *, allow_image: bool = False) -> Tuple[bool
             return False, f"Invalid SVG XML syntax: {exc}"
 
     allowed = ALLOWED_SVG_TAGS | ({"image"} if allow_image else set())
+    unwrapped_a = False
     for el in root.iter():
         lname = _local_name(el.tag)
+        if lname == "a":
+            ok_a, err_a = _check_and_unwrap_anchor(el)
+            if not ok_a:
+                return False, err_a
+            unwrapped_a = True
+            continue
         if lname == "image" and not allow_image:
             return False, "embedded <image> inside add_raw_svg is forbidden (use pure vectors)"
         if lname not in allowed:
@@ -111,11 +158,19 @@ def sanitize_svg_markup(markup: str, *, allow_image: bool = False) -> Tuple[bool
         if lname == "style" and el.text and FORBIDDEN_STYLE_PAT.search(el.text):
             return False, "forbidden unsafe CSS rule in <style> tag"
 
+    if unwrapped_a:
+        return True, _serialize_unwrapped_inner(root)
+
     cleaned_inner = re.sub(r"^(?:<!--[\s\S]*?-->\s*)+", "", cleaned)
     if cleaned_inner.lower().startswith("<svg"):
         cleaned_inner = re.sub(r"^<svg[^>]*>", "", cleaned_inner, count=1, flags=re.I)
         cleaned_inner = re.sub(r"</svg>\s*$", "", cleaned_inner, count=1, flags=re.I)
     return True, cleaned_inner.strip()
+
+
+def sanitize_raw_svg(markup: str) -> Tuple[bool, str]:
+    """Validate and sanitize raw vector SVG markup (forbids embedded <image>)."""
+    return sanitize_svg_markup(markup, allow_image=False)
 
 
 def _strip_ns_attrs(el: ET.Element) -> None:
@@ -149,6 +204,14 @@ def _strip_ns_attrs(el: ET.Element) -> None:
 def _prune_element(parent: ET.Element, allowed: Set[str]) -> None:
     for child in list(parent):
         lname = _local_name(child.tag)
+        if lname == "a":
+            child.tag = "g"
+            for attr_key in list(child.attrib.keys()):
+                if _local_name(attr_key) in _LINK_STRIP_ATTRS:
+                    del child.attrib[attr_key]
+            _strip_ns_attrs(child)
+            _prune_element(child, allowed)
+            continue
         if lname not in allowed:
             parent.remove(child)
             continue

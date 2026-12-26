@@ -32,6 +32,7 @@ export function getActiveAiStage() {
 }
 
 export function setActiveAiStage(stage) {
+  const prev = _activeStage;
   const next = STAGE_META[stage] ? stage : "auto";
   _activeStage = next;
   const seg = document.getElementById("aiStageSeg");
@@ -42,6 +43,7 @@ export function setActiveAiStage(stage) {
   });
   const inp = document.getElementById("aiPromptInput");
   if (inp && STAGE_META[next]) inp.placeholder = STAGE_META[next].placeholder;
+  window.dispatchEvent(new CustomEvent("sfs:ai-stage-changed", { detail: { stage: next, prev } }));
 }
 
 export function initAiStageSelector() {
@@ -325,6 +327,7 @@ export function bindWorkflowCards(host, msgs, callbacks) {
         const nextStage = btn.dataset.wfPlanNext || "retrieve";
         const idx = _planSelectionByMsg.get(msgId) ?? 0;
         const chosen = plans[idx] || plans[0];
+        APP.lockedLayoutName = chosen.title || `方案 ${chosen.key}`;
         setActiveAiStage(nextStage);
         const prompt = nextStage === "retrieve"
           ? `我已选定【方案 ${chosen.key}：${chosen.title}】（${chosen.raw}）。请按此方案逐面板检索所需素材，并输出 Direct Import JSON 候选清单。`

@@ -34,17 +34,20 @@ LIMITS_PATH = APP_DIR / "prompt_limits.json"
 _CJK_RE = re.compile(r"[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
 
 DEFAULT_LIMITS: Dict[str, Any] = {
+    "version": "5.5",
     "enforce": True,
-    "mainRulesMaxChars": 8000,
-    "styleProfileMaxChars": 3000,
-    "totalPromptMaxChars": 16000,
-    "totalPromptMaxTokens": 9000,
+    "mainRulesMaxChars": 5550,
+    "styleProfileMaxChars": 950,
+    "styleProfileJsonMaxChars": 1600,
+    "systemMaxChars": 6800,
+    "totalPromptMaxChars": 8200,
+    "totalPromptMaxTokens": 4000,
     "prototypesTopKMax": 3,
     "stageLimits": {
-        "plan": {"maxChars": 5000, "maxTokens": 3200},
-        "retrieve": {"maxChars": 4500, "maxTokens": 2800},
-        "draw": {"maxChars": 12000, "maxTokens": 7000},
-        "review": {"maxChars": 5500, "maxTokens": 3500},
+        "plan": {"mainRulesMaxChars": 2100, "systemMaxChars": 3400, "maxChars": 4400, "maxTokens": 2700},
+        "retrieve": {"mainRulesMaxChars": 1650, "systemMaxChars": 1750, "maxChars": 2900, "maxTokens": 1600},
+        "draw": {"mainRulesMaxChars": 4800, "systemMaxChars": 7200, "maxChars": 8200, "maxTokens": 3800},
+        "review": {"mainRulesMaxChars": 1100, "systemMaxChars": 2600, "maxChars": 3600, "maxTokens": 2100},
     },
 }
 
@@ -89,15 +92,17 @@ def preflight_check_prompt(
     """Run hard length/token and single-profile-isolation preflight checks before model dispatch."""
     cfg = load_prompt_limits(limits_override)
     enforce = bool(cfg.get("enforce", True))
-    main_max = int(cfg.get("mainRulesMaxChars", 8000))
-    prof_max = int(cfg.get("styleProfileMaxChars", 3000))
     st_lim = (cfg.get("stageLimits") or {}).get(stage) if stage != "auto" else None
-    total_max_chars = int((st_lim or {}).get("maxChars") or cfg.get("totalPromptMaxChars", 16000))
-    total_max_tokens = int((st_lim or {}).get("maxTokens") or cfg.get("totalPromptMaxTokens", 9000))
+    main_max = int((st_lim or {}).get("mainRulesMaxChars") or cfg.get("mainRulesMaxChars", 5550))
+    prof_max = int(cfg.get("styleProfileMaxChars", 950))
+    sys_max = int((st_lim or {}).get("systemMaxChars") or cfg.get("systemMaxChars", 6800))
+    total_max_chars = int((st_lim or {}).get("maxChars") or cfg.get("totalPromptMaxChars", 8200))
+    total_max_tokens = int((st_lim or {}).get("maxTokens") or cfg.get("totalPromptMaxTokens", 4000))
 
     sec_stats: List[Dict[str, Any]] = []
     main_chars = 0
     prof_chars = 0
+    user_chars = 0
     full_chunks: List[str] = []
 
     for sec in sections:
@@ -114,11 +119,21 @@ def preflight_check_prompt(
             main_chars += st["chars"]
         elif cat == "style_profile":
             prof_chars += st["chars"]
+        elif cat == "user_input":
+            user_chars += st["chars"]
 
     full_text = "\n".join(full_chunks)
     tot = count_chars_and_tokens(full_text)
+    system_chars = max(0, tot["chars"] - user_chars)
     violations: List[Dict[str, Any]] = []
     offending: List[Dict[str, Any]] = []
+
+    def _add_offending(items: List[Dict[str, Any]]) -> None:
+        seen_ids = {s["id"] for s in offending}
+        for s in items:
+            if s["id"] not in seen_ids:
+                offending.append(s)
+                seen_ids.add(s["id"])
 
     if main_chars > main_max:
         main_secs = sorted([s for s in sec_stats if s["category"] == "main_rules"], key=lambda x: x["chars"], reverse=True)
@@ -128,7 +143,7 @@ def preflight_check_prompt(
             "limit": main_max,
             "message": f"主分支规则合计 {main_chars} 字符超过上限 {main_max} 字符",
         })
-        offending.extend(main_secs)
+        _add_offending(main_secs)
 
     if prof_chars > prof_max:
         prof_secs = sorted([s for s in sec_stats if s["category"] == "style_profile"], key=lambda x: x["chars"], reverse=True)
@@ -138,7 +153,17 @@ def preflight_check_prompt(
             "limit": prof_max,
             "message": f"单风格包 {prof_chars} 字符超过上限 {prof_max} 字符",
         })
-        offending.extend(prof_secs)
+        _add_offending(prof_secs)
+
+    if system_chars > sys_max:
+        sys_secs = sorted([s for s in sec_stats if s["category"] != "user_input"], key=lambda x: x["chars"], reverse=True)[:3]
+        violations.append({
+            "rule": "systemMaxChars",
+            "actual": system_chars,
+            "limit": sys_max,
+            "message": f"系统提示词(不含用户输入) {system_chars} 字符超过上限 {sys_max} 字符",
+        })
+        _add_offending(sys_secs)
 
     if tot["chars"] > total_max_chars:
         violations.append({
@@ -147,10 +172,7 @@ def preflight_check_prompt(
             "limit": total_max_chars,
             "message": f"提示词总长 {tot['chars']} 字符超过上限 {total_max_chars} 字符",
         })
-        top_heavy = sorted(sec_stats, key=lambda x: x["chars"], reverse=True)[:3]
-        for s in top_heavy:
-            if s not in offending:
-                offending.append(s)
+        _add_offending(sorted(sec_stats, key=lambda x: x["chars"], reverse=True)[:3])
 
     if tot["estTokens"] > total_max_tokens:
         violations.append({
@@ -159,6 +181,7 @@ def preflight_check_prompt(
             "limit": total_max_tokens,
             "message": f"估算 Token {tot['estTokens']} 超过上限 {total_max_tokens}",
         })
+        _add_offending(sorted(sec_stats, key=lambda x: x["estTokens"], reverse=True)[:3])
 
     profs = [p for p in (injected_profiles or []) if p and p != "auto"]
     if len(set(profs)) > 1:
@@ -176,6 +199,8 @@ def preflight_check_prompt(
         "enforce": enforce,
         "stage": stage,
         "totalChars": tot["chars"],
+        "systemChars": system_chars,
+        "userInputChars": user_chars,
         "cjkChars": tot["cjkChars"],
         "otherChars": tot["otherChars"],
         "estTokens": tot["estTokens"],
@@ -184,6 +209,7 @@ def preflight_check_prompt(
         "limits": {
             "mainRulesMaxChars": main_max,
             "styleProfileMaxChars": prof_max,
+            "systemMaxChars": sys_max,
             "totalPromptMaxChars": total_max_chars,
             "totalPromptMaxTokens": total_max_tokens,
         },
@@ -415,3 +441,116 @@ def build_staged_prompt_sections(
         sections.append({"id": "style_profile", "label": f"风格包({prof_id})", "category": "style_profile", "text": prof_block})
     sections.append({"id": "user_input", "label": "审稿要求", "category": "user_input", "text": f"审稿目标：{instruction or '请执行出版级独立审稿检查'}"})
     return sections, independent_ctx, []
+
+
+def run_offline_prompt_audit(limits_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Offline sweep across all 9 prompt branches x 4 style profiles + raw JSON sizes + isolation."""
+    from ai_prompts import PROMPT_VERSION, build_canvas_ai_prompt
+
+    cfg = load_prompt_limits(limits_override)
+    prof_json_max = int(cfg.get("styleProfileJsonMaxChars", 1600))
+    profiles = ("mcm", "cumcm", "nsfc", "nature_science")
+    prof_dir = APP_DIR / "style_profiles"
+    failures: List[str] = []
+    profile_json_sizes: Dict[str, int] = {}
+    profile_labels: Dict[str, str] = {}
+
+    for pid in profiles:
+        pfile = prof_dir / f"{pid}.json"
+        if not pfile.exists():
+            failures.append(f"Missing style profile file: {pfile.name}")
+            continue
+        raw_txt = pfile.read_text(encoding="utf-8")
+        sz = len(raw_txt)
+        profile_json_sizes[pid] = sz
+        if sz > prof_json_max:
+            failures.append(f"style_profiles/{pid}.json has {sz} chars > styleProfileJsonMaxChars({prof_json_max})")
+        try:
+            parsed = json.loads(raw_txt)
+            profile_labels[pid] = str(parsed.get("label") or pid)
+        except json.JSONDecodeError as exc:
+            failures.append(f"style_profiles/{pid}.json invalid JSON: {exc}")
+
+    sample_fig = {"id": "fig_audit_1", "name": "AuditFigure", "width": 960, "height": 580, "blocks": []}
+    sample_items = [
+        {"id": "add_panel_box_a", "addType": "shape", "shapeType": "rect", "x": 20, "y": 20, "w": 440, "h": 500, "isPanelContainer": True, "panelKey": "a", "fillHex": "#ffffff", "strokeHex": "#334155", "strokeWidth": 0.8},
+        {"id": "add_node_1", "addType": "shape", "shapeType": "roundrect", "x": 60, "y": 100, "w": 150, "h": 64, "fillHex": "#f5f7fa", "strokeHex": "#1d4e89", "strokeWidth": 0.8},
+        {"id": "add_text_1", "addType": "text", "x": 68, "y": 118, "w": 134, "h": 28, "text": "Signal Encoder", "fontFamily": "Arial", "fontSize": 12, "colorHex": "#111827"},
+        {"id": "add_conn_1", "addType": "connector", "x": 210, "y": 132, "w": 80, "h": 2, "strokeHex": "#157a6e", "strokeWidth": 1.2},
+    ]
+    sc_nonempty = {"addedItems": sample_items, "blocks": {}, "meta": {"lastRender": {"overlapCount": 0, "oobCount": 0}}}
+    sc_blank = {"addedItems": [], "blocks": {}, "meta": {}}
+    memories = {
+        "projectRules": [{"summary": "保持纯白底与炭墨标注"}],
+        "userPreferences": [{"summary": "中文字体优先常规细体"}],
+    }
+    tools_py = APP_DIR / "studio_tools.py"
+
+    branches = [
+        ("plan", "plan", False, "", False, [], sc_nonempty, "请规划多面板科研机理图"),
+        ("retrieve", "retrieve", False, "", False, [], sc_nonempty, "检索显微与矢量图标素材"),
+        ("draw", "draw", False, "", False, [], sc_nonempty, "绘制定量曲线与流程图"),
+        ("review", "review", False, "", False, [], sc_nonempty, "执行出版级独立审稿检查"),
+        ("auto:blind", "auto", True, "", False, [], sc_blank, "从零绘制一张双面板物理机理与定量图"),
+        ("auto:repro", "auto", False, "drafts/ref_sample.png", False, [], sc_nonempty, "高保真复现目标参考图"),
+        ("auto:local_refine", "auto", False, "", False, ["add_node_1", "add_text_1"], sc_nonempty, "微调选中节点对齐与字号"),
+        ("auto:followup", "auto", False, "", True, [], sc_nonempty, "把图例移到右上角并微调间距"),
+        ("auto:default_edit", "auto", False, "", False, [], sc_nonempty, "优化模块排布并检查文字清晰度"),
+    ]
+
+    branch_max: Dict[str, Dict[str, int]] = {}
+    isolation_ok = True
+    passed_cases = 0
+    total_cases = 0
+
+    for bname, stg, blind, ref, fol, sel, sc_use, instr in branches:
+        bstat = {"maxMainChars": 0, "maxProfChars": 0, "maxSystemChars": 0, "maxTotalChars": 0, "maxTokens": 0}
+        for pid in profiles:
+            total_cases += 1
+            res = build_canvas_ai_prompt(
+                sample_fig, sc_use, instr, sel, "http://127.0.0.1:8788", tools_py, memories,
+                ref_image_path=ref, is_followup=fol, style_profile=pid, blind_create=blind,
+                stage=stg, limits_override=limits_override,
+            )
+            pf = res.get("preflight") or {}
+            bstat["maxMainChars"] = max(bstat["maxMainChars"], int(pf.get("mainRulesChars") or 0))
+            bstat["maxProfChars"] = max(bstat["maxProfChars"], int(pf.get("styleProfileChars") or 0))
+            bstat["maxSystemChars"] = max(bstat["maxSystemChars"], int(pf.get("systemChars") or 0))
+            bstat["maxTotalChars"] = max(bstat["maxTotalChars"], int(pf.get("totalChars") or 0))
+            bstat["maxTokens"] = max(bstat["maxTokens"], int(pf.get("estTokens") or 0))
+
+            case_ok = True
+            if not pf.get("ok"):
+                case_ok = False
+                vmsgs = "; ".join(v.get("message", v.get("rule", "")) for v in (pf.get("violations") or []))
+                failures.append(f"[{bname}|{pid}] preflight blocked: {vmsgs}")
+            inj = [p for p in (res.get("injectedProfiles") or []) if p and p != "auto"]
+            if len(set(inj)) != 1 or res.get("styleProfileInjected") != pid:
+                case_ok = False
+                isolation_ok = False
+                failures.append(f"[{bname}|{pid}] single-profile isolation violated: injected={inj}")
+            prompt_txt = str(res.get("prompt") or "")
+            for other_pid, other_lbl in profile_labels.items():
+                if other_pid != pid and (f"场景风格包：{other_lbl}" in prompt_txt or f"风格包摘要：{other_lbl}" in prompt_txt):
+                    case_ok = False
+                    isolation_ok = False
+                    failures.append(f"[{bname}|{pid}] leaked foreign style profile header: {other_pid}")
+            if case_ok:
+                passed_cases += 1
+        branch_max[bname] = bstat
+
+    return {
+        "ok": len(failures) == 0,
+        "promptVersion": PROMPT_VERSION,
+        "limitsVersion": str(cfg.get("version") or "5.5"),
+        "branchCount": len(branches),
+        "profileCount": len(profiles),
+        "totalCases": total_cases,
+        "passedCases": passed_cases,
+        "failedCases": total_cases - passed_cases,
+        "profileJsonSizes": profile_json_sizes,
+        "profileJsonMaxChars": prof_json_max,
+        "singleProfileIsolationOk": isolation_ok,
+        "branchMaxSummary": branch_max,
+        "failures": failures,
+    }

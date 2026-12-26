@@ -18,6 +18,7 @@ import { closeQuickDropdown, initQuickDropdowns, isQuickDropOpen } from "/js/col
 import { closeColorStudio, initColorStudio, isColorStudioOpen, pickColorWithEyedropper } from "/js/color-studio.js";
 import { closeContextMenu, isContextMenuOpen, registerContextMenuCallbacks, updateFloatBar } from "/js/context-menu.js";
 import { registerDockPopoverCallbacks, renderShapePicker, renderTextboxDropdown } from "/js/dock-popovers.js";
+import { initGuardWorkflowUi } from "/js/guard-workflow-ui.js";
 import { closeIconModal, ensureIconPacksLoaded, initIconStudio, isIconModalOpen, openIconStudio, registerIconStudioCallbacks } from "/js/icon-library.js";
 import { registerSwapCallbacks } from "/js/inspector-swap.js";
 import { registerInspectorCallbacks, renderSidebar } from "/js/inspector.js";
@@ -114,7 +115,12 @@ async function switchFigureById(figId) {
   requestAnimationFrame(fitViewport);
 }
 
-async function createBlankFigure(name = "新建科研画布", width = 900, height = 540) {
+async function createBlankFigure(name = "", width = 900, height = 540) {
+  if (!name) {
+    const used = new Set((APP.payload?.figures || []).map((f) => String(f.name || "").trim()));
+    let n = used.size + 1; while (used.has(`图稿 ${n}`)) n += 1;
+    name = `图稿 ${n}`;
+  }
   const res = await apiPost("/api/figures/new", { name, width, height });
   if (!res.ok || !res.figure) { showToast(humanError(res, "新建画布失败")); return null; }
   APP.payload.figures = [...(APP.payload.figures || []), res.figure];
@@ -304,7 +310,7 @@ function initUI() {
   initQuickDropdowns(); initCollabUi();
   renderShapePicker(); renderTextboxDropdown();
   initIconStudio(); initTemplateStudio(); initMathModal(); initChartModal(); initPanelComposer();
-  initColorStudio(); initAiConfigUi(); initAiRefSearch(); initSaveLibraryModal();
+  initColorStudio(); initAiConfigUi(); initAiRefSearch(); initSaveLibraryModal(); initGuardWorkflowUi();
   window.addEventListener("sfs:open-swap-tab", () => switchRightTab("swap"));
   window.addEventListener("sfs:project-assets-updated", () => {
     fetchProjectAssets(true).then(() => { if (APP.sideTab === "swap") renderSidebar(); }).catch((err) => console.warn("project assets refresh skipped:", err));

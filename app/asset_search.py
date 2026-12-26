@@ -1,15 +1,7 @@
 """Fast open-licensed scientific illustration, vector & geospatial basemap search for SciFigureStudio.
 
-Provides domain-agnostic built-in search modes invoked via /api/ai/search and studio_tools.py:
-1. `search_visual_assets`:
-   - Bioicons Live Catalog (2,829 Illustrator-grade CC0/CC-BY/MIT scientific SVGs, cached locally)
-   - Wikipedia Encyclopedic Media-List (human-curated scientific photos & engineering diagrams, zero 429)
-   - Openverse (CC0/CC-BY photographs & illustrations) + Wikimedia Commons (relevance-ranked)
-   - Iconify (200k+ lightweight UI SVGs as fallback) with parallel pipe-batching (`q1|q2|q3`)
-2. `fetch_basemap_tile`:
-   - 100% keyless open-access geospatial tile providers (ESRI World Light/Dark Gray Base,
-     ESRI World Ocean Bathymetry, ESRI World Imagery, OpenStreetMap, plus grayscale urban street mode)
-     stitched and cropped strictly to [lon_min, lat_min, lon_max, lat_max].
+Modes: `search_visual_assets` (Pro Specimens, Bioicons 2,829, Wikipedia Media, Openverse,
+Wikimedia Commons, Iconify with strict 4.5s/request & 10-14s total deadlines) and `fetch_basemap_tile`.
 """
 from __future__ import annotations
 
@@ -53,6 +45,11 @@ _SPECIMENS_PRO_MTIME = 0.0
 _BIOICONS_LOCK = threading.Lock()
 _WIKIMEDIA_LOCK = threading.Lock()
 _WIKIMEDIA_LAST_TS = 0.0
+_DL_LOCAL = threading.local()
+_HOST_LOCK = threading.Lock()
+_HOST_FAIL_UNTIL: Dict[str, float] = {}
+_HTTP_MAX_TIMEOUT = 4.5
+_HOST_FAIL_TTL = 90.0
 _PRIORITY_SPEC_CATS = {"hci_home", "cs_edge_ai", "med_device"}
 _NONBIO_SYNONYMS: Dict[str, List[str]] = {
     "pillbox": ["药盒", "dispenser", "medication", "pill"], "药盒": ["pillbox", "dispenser", "分装"],
@@ -87,33 +84,71 @@ TILE_PROVIDERS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def _http_get(url: str, timeout: int = 9) -> bytes:
+def _deadline_rem(deadline: Optional[float] = None) -> float:
+    dl = deadline if deadline is not None else getattr(_DL_LOCAL, "ts", None)
+    return 999.0 if dl is None else (dl - time.monotonic())
+
+
+def _urlopen_bounded(url: str, timeout: float, ua: str) -> bytes:
+    """Wall-clock bounded urlopen so blocking Windows DNS/TLS never exceeds timeout."""
+    box, done = {}, threading.Event()
+    def _run() -> None:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": ua, "Accept": "*/*"}), timeout=timeout) as resp:
+                box["data"] = resp.read()
+        except Exception as exc:  # noqa: BLE001
+            box["err"] = exc
+        finally:
+            done.set()
+    threading.Thread(target=_run, daemon=True).start()
+    if not done.wait(timeout=timeout + 0.35):
+        raise TimeoutError(f"HTTP timeout ({timeout:.1f}s)")
+    if "err" in box:
+        raise box["err"]
+    return box.get("data") or b""
+
+
+def _http_get(url: str, timeout: float = _HTTP_MAX_TIMEOUT, *, deadline: Optional[float] = None, ua: str = USER_AGENT) -> bytes:
     global _WIKIMEDIA_LAST_TS
-    is_wm = "wikimedia.org" in url
-    attempts = 3 if is_wm else 1
-    for attempt in range(attempts):
+    if _deadline_rem(deadline) <= 0.4:
+        raise TimeoutError("Search deadline exceeded")
+    host = urllib.parse.urlparse(url).netloc.lower()
+    with _HOST_LOCK:
+        if time.monotonic() < _HOST_FAIL_UNTIL.get(host, 0.0):
+            raise urllib.error.URLError(f"Host temporarily bypassed: {host}")
+    is_wm = "wikimedia.org" in host
+    for attempt in range(2 if is_wm else 1):
+        rem = _deadline_rem(deadline)
+        if rem <= 0.4:
+            raise TimeoutError("Search deadline exceeded")
         if is_wm:
             with _WIKIMEDIA_LOCK:
                 wait = 0.75 - (time.monotonic() - _WIKIMEDIA_LAST_TS)
                 if wait > 0:
+                    if rem - wait <= 0.9:
+                        raise TimeoutError("Search deadline exceeded")
                     time.sleep(wait)
                 _WIKIMEDIA_LAST_TS = time.monotonic()
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        eff_t = max(0.8, min(float(timeout or _HTTP_MAX_TIMEOUT), _HTTP_MAX_TIMEOUT, max(0.8, _deadline_rem(deadline) - 0.1)))
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return resp.read()
+            return _urlopen_bounded(url, eff_t, ua)
         except urllib.error.HTTPError as exc:
-            if exc.code in (429, 503) and attempt + 1 < attempts:
-                ra = exc.headers.get("Retry-After") if exc.headers else None
-                delay = min(6.0, float(ra)) if (ra and ra.isdigit()) else (1.8 * (attempt + 1))
-                time.sleep(delay)
+            if exc.code in (429, 503) and attempt == 0 and is_wm and _deadline_rem(deadline) >= 2.6:
+                time.sleep(1.2)
                 continue
+            if exc.code >= 500 or exc.code == 429:
+                with _HOST_LOCK:
+                    _HOST_FAIL_UNTIL[host] = time.monotonic() + _HOST_FAIL_TTL
+            raise
+        except (urllib.error.URLError, OSError, TimeoutError):
+            with _HOST_LOCK:
+                _HOST_FAIL_UNTIL[host] = time.monotonic() + _HOST_FAIL_TTL
             raise
     raise urllib.error.URLError("HTTP retry exhausted")
 
 
-def _http_get_json(url: str, timeout: int = 9) -> Dict[str, Any]:
-    return json.loads(_http_get(url, timeout=timeout).decode("utf-8", errors="replace"))
+def _http_get_json(url: str, timeout: float = _HTTP_MAX_TIMEOUT, *, deadline: Optional[float] = None, ua: str = USER_AGENT) -> Dict[str, Any]:
+    return json.loads(_http_get(url, timeout=timeout, deadline=deadline, ua=ua).decode("utf-8", errors="replace"))
 
 
 def _safe_stem(name: str, prefix: str = "asset") -> str:
@@ -138,31 +173,83 @@ def _svg_viewbox_info(svg_path: str) -> Dict[str, Any]:
     return {}
 
 
+def _load_q_cache(fp: pathlib.Path, download: bool, max_results: int) -> Optional[List[Dict[str, Any]]]:
+    if not fp.exists() or (time.time() - fp.stat().st_mtime) >= 86400:
+        return None
+    try:
+        cached = json.loads(fp.read_text(encoding="utf-8"))
+        if isinstance(cached, list) and cached and all(not download or (r.get("localPath") and pathlib.Path(r["localPath"]).exists()) for r in cached[:max_results]):
+            return cached[:max_results]
+    except (OSError, json.JSONDecodeError) as exc:
+        LOGGER.debug("Query cache read skipped (%s): %s", fp.name, exc)
+    return None
+
+
+def _save_q_cache(fp: pathlib.Path, out: List[Dict[str, Any]]) -> None:
+    if out and any(r.get("localPath") for r in out):
+        try:
+            fp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        except OSError as exc:
+            LOGGER.debug("Query cache write skipped (%s): %s", fp.name, exc)
+
+
+def _download_cached_media(cache_dir: pathlib.Path, urls: List[str], stem: str, *, is_svg: bool = False, min_bytes: int = 512, max_svg: int = 320 * 1024) -> str:
+    hit = next((str(cache_dir / f"{stem}{ex}") for ex in (".svg", ".jpg", ".png", ".webp") if (cache_dir / f"{stem}{ex}").exists() and (cache_dir / f"{stem}{ex}").stat().st_size >= min_bytes), "")
+    if hit:
+        return hit
+    for cand_u in urls:
+        if not cand_u or _deadline_rem() <= 0.6:
+            break
+        try:
+            raw = _http_get(cand_u, timeout=4.5)
+            ext = _sniff_img_ext(raw, is_svg=is_svg, max_svg=max_svg) if len(raw) >= min_bytes else ""
+            if ext:
+                target = cache_dir / f"{stem}{ext}"
+                target.write_bytes(raw)
+                return str(target)
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            LOGGER.debug("Media download skipped (%s): %s", cand_u, exc)
+    return ""
+
+
+def _sniff_img_ext(raw: bytes, *, is_svg: bool = False, max_svg: int = 320 * 1024) -> str:
+    if is_svg and b"<svg" in raw[:512].lower() and len(raw) <= max_svg:
+        return ".svg"
+    if raw[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    return ".webp" if (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP") else ""
+
+
 def _load_bioicons_catalog(cache_dir: pathlib.Path) -> List[Dict[str, Any]]:
-    """Fetch & locally cache the 2,800+ open-licensed Bioicons scientific SVG catalog (7-day TTL)."""
+    """Load bundled/cached 2,829 Bioicons SVG catalog (zero network when bundled index exists)."""
     global _BIOICONS_INDEX_CACHE
     with _BIOICONS_LOCK:
         if _BIOICONS_INDEX_CACHE is not None:
             return _BIOICONS_INDEX_CACHE
+        bundled = pathlib.Path(__file__).resolve().parent / "web" / "assets" / "bioicons_index.json"
+        for fp in (bundled, cache_dir / "_bioicons_catalog.json"):
+            if fp.exists() and (fp == bundled or (time.time() - fp.stat().st_mtime) < 7 * 86400):
+                try:
+                    arr = json.loads(fp.read_text(encoding="utf-8"))
+                    if isinstance(arr, list) and len(arr) > 500:
+                        _BIOICONS_INDEX_CACHE = arr
+                        return arr
+                except (OSError, json.JSONDecodeError) as exc:
+                    LOGGER.debug("Bioicons index read skipped: %s", exc)
         cache_dir.mkdir(parents=True, exist_ok=True)
-        idx_file = cache_dir / "_bioicons_catalog.json"
-        if idx_file.exists() and (time.time() - idx_file.stat().st_mtime) < 7 * 86400:
+        for u in ("https://cdn.jsdelivr.net/gh/duerrsimon/bioicons@main/static/icons/icons.json", "https://bioicons.com/icons/icons.json"):
+            if _deadline_rem() <= 0.8:
+                break
             try:
-                arr = json.loads(idx_file.read_text(encoding="utf-8"))
-                if isinstance(arr, list) and len(arr) > 500:
+                arr = json.loads(_http_get(u, timeout=4.0).decode("utf-8", errors="replace"))
+                if isinstance(arr, list) and arr:
+                    (cache_dir / "_bioicons_catalog.json").write_text(json.dumps(arr, ensure_ascii=False), encoding="utf-8")
                     _BIOICONS_INDEX_CACHE = arr
                     return arr
-            except (OSError, json.JSONDecodeError) as exc:
-                LOGGER.debug("Bioicons index cache read skipped: %s", exc)
-        try:
-            raw = _http_get("https://bioicons.com/icons/icons.json", timeout=10)
-            arr = json.loads(raw.decode("utf-8", errors="replace"))
-            if isinstance(arr, list) and arr:
-                idx_file.write_text(json.dumps(arr, ensure_ascii=False), encoding="utf-8")
-                _BIOICONS_INDEX_CACHE = arr
-                return arr
-        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
-            LOGGER.warning("Bioicons live catalog fetch failed: %s", exc)
+            except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
+                LOGGER.warning("Bioicons catalog fetch failed (%s): %s", u, exc)
         return []
 
 
@@ -177,26 +264,18 @@ _BIO_SYNONYMS: Dict[str, List[str]] = {
 
 
 def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
-    """Search 2,829 Illustrator-grade CC0/CC-BY/MIT scientific SVGs on Bioicons (with stemming & bio-synonyms)."""
+    """Search 2,829 CC0/CC-BY/MIT scientific SVGs on Bioicons (with stemming & bio-synonyms)."""
     catalog = _load_bioicons_catalog(cache_dir)
-    if not catalog:
-        return []
     raw_toks = [t for t in re.split(r"[\s,/_-]+", query.lower().strip()) if len(t) >= 2]
-    if not raw_toks:
+    if not catalog or not raw_toks:
         return []
-    tok_groups: List[List[str]] = []
-    for tok in raw_toks:
-        alts = [tok]
-        if tok.endswith("es") and len(tok) > 4:
-            alts.append(tok[:-2])
-        if tok.endswith("s") and len(tok) > 3:
-            alts.append(tok[:-1])
-        alts.extend(_BIO_SYNONYMS.get(tok, []))
-        tok_groups.append(list(dict.fromkeys(alts)))
+    tok_groups = [
+        list(dict.fromkeys([t] + ([t[:-2]] if t.endswith("es") and len(t) > 4 else []) + ([t[:-1]] if t.endswith("s") and len(t) > 3 else []) + _BIO_SYNONYMS.get(t, [])))
+        for t in raw_toks
+    ]
     scored: List[Tuple[float, Dict[str, Any]]] = []
     for item in catalog:
-        name, cat = str(item.get("name") or ""), str(item.get("category") or "")
-        nl, cl = name.lower(), cat.lower()
+        nl, cl = str(item.get("name") or "").lower(), str(item.get("category") or "").lower()
         nl_toks = [w for w in re.split(r"[-_\s]+", nl) if w]
         nl_set, cl_set = set(nl_toks), {w for w in re.split(r"[-_\s]+", cl) if w}
         score = 0.0
@@ -204,16 +283,11 @@ def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, 
             best_t = 0.0
             for tok in alts:
                 g = tok in _GENERIC_QUERY_WORDS
-                if tok == nl:
-                    best_t = max(best_t, 8.0)
-                elif tok in nl_set:
-                    best_t = max(best_t, 5.5 if not g else 1.8)
-                elif len(tok) >= 4 and any(w.startswith(tok) for w in nl_toks):
-                    best_t = max(best_t, 3.4 if not g else 1.2)
-                elif tok in cl_set:
-                    best_t = max(best_t, 2.2 if not g else 0.8)
-                elif len(tok) >= 5 and any(w.startswith(tok) for w in cl_set):
-                    best_t = max(best_t, 1.4 if not g else 0.5)
+                if tok == nl: best_t = max(best_t, 8.0)
+                elif tok in nl_set: best_t = max(best_t, 1.8 if g else 5.5)
+                elif len(tok) >= 4 and any(w.startswith(tok) for w in nl_toks): best_t = max(best_t, 1.2 if g else 3.4)
+                elif tok in cl_set: best_t = max(best_t, 0.8 if g else 2.2)
+                elif len(tok) >= 5 and any(w.startswith(tok) for w in cl_set): best_t = max(best_t, 0.5 if g else 1.4)
             score += best_t
         if score >= 3.2:
             scored.append((score + (0.4 if str(item.get("license") or "").lower().startswith("cc-0") else 0.0), item))
@@ -221,21 +295,28 @@ def _search_bioicons(cache_dir: pathlib.Path, query: str, max_results: int = 4, 
     out: List[Dict[str, Any]] = []
     cache_dir.mkdir(parents=True, exist_ok=True)
     for sc_val, item in scored[: max_results * 2]:
+        if _deadline_rem() <= 0.6:
+            break
         lic, cat, author, name = str(item.get("license") or "cc-0"), str(item.get("category") or ""), str(item.get("author") or ""), str(item.get("name") or "")
-        svg_url = f"https://bioicons.com/icons/{urllib.parse.quote(lic)}/{urllib.parse.quote(cat)}/{urllib.parse.quote(author)}/{urllib.parse.quote(name)}.svg"
+        rel = f"{urllib.parse.quote(lic, safe='')}/{urllib.parse.quote(cat, safe='')}/{urllib.parse.quote(author, safe='')}/{urllib.parse.quote(name, safe='')}.svg"
+        svg_url = f"https://cdn.jsdelivr.net/gh/duerrsimon/bioicons@main/static/icons/{rel}"
         local_path = ""
         if download:
             target = cache_dir / f"{_safe_stem(f'{cat}_{author}_{name}', 'bio')}.svg"
             if target.exists() and target.stat().st_size >= 120:
                 local_path = str(target)
             else:
-                try:
-                    raw = _http_get(svg_url, timeout=8)
-                    if b"<svg" in raw[:512] and len(raw) <= 320 * 1024 and b"<image" not in raw.lower():
-                        target.write_bytes(raw)
-                        local_path = str(target)
-                except (urllib.error.URLError, OSError) as exc:
-                    LOGGER.debug("Bioicons SVG download skipped (%s): %s", svg_url, exc)
+                for cand_u in (svg_url, f"https://bioicons.com/icons/{rel}"):
+                    if _deadline_rem() <= 0.6:
+                        break
+                    try:
+                        raw = _http_get(cand_u, timeout=4.0)
+                        if b"<svg" in raw[:512].lower() and len(raw) <= 320 * 1024 and b"<image" not in raw.lower():
+                            target.write_bytes(raw)
+                            local_path = str(target)
+                            break
+                    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+                        LOGGER.debug("Bioicons SVG download skipped (%s): %s", cand_u, exc)
             if not local_path:
                 continue
         out.append({
@@ -253,22 +334,18 @@ def _search_wikipedia_media(cache_dir: pathlib.Path, query: str, *, kind: str = 
     """Fetch scientist-curated photos & clean technical diagrams via English Wikipedia media-list API."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     q_cache = cache_dir / f"{_safe_stem(f'wp_{kind}_{query}', 'wpq')}.json"
-    if q_cache.exists() and (time.time() - q_cache.stat().st_mtime) < 86400:
-        try:
-            cached = json.loads(q_cache.read_text(encoding="utf-8"))
-            if isinstance(cached, list) and cached and all(not download or (r.get("localPath") and pathlib.Path(r["localPath"]).exists()) for r in cached[:max_results]):
-                return cached[:max_results]
-        except (OSError, json.JSONDecodeError) as exc:
-            LOGGER.debug("Wikipedia media cache read skipped: %s", exc)
+    hit = _load_q_cache(q_cache, download, max_results)
+    if hit is not None:
+        return hit
+    if _deadline_rem() <= 0.8:
+        return []
     try:
-        u1 = f"https://en.wikipedia.org/w/api.php?action=opensearch&search={urllib.parse.quote(query)}&limit=3&format=json"
-        d1 = _http_get_json(u1, timeout=8)
+        d1 = _http_get_json(f"https://en.wikipedia.org/w/api.php?action=opensearch&search={urllib.parse.quote(query)}&limit=3&format=json", timeout=4.5)
         titles = d1[1] if isinstance(d1, list) and len(d1) > 1 and isinstance(d1[1], list) else []
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+    except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
         LOGGER.warning("Wikipedia opensearch failed (%s): %s", query, exc)
         return []
-    if not titles:
-        # Retry with core nouns (drop leading color/preposition modifiers so "black smart ring on finger" != "black smart")
+    if not titles and _deadline_rem() > 2.2:
         toks = [t for t in query.split() if len(t) >= 3 and t.lower() not in _WP_STOP_ADJ]
         if len(toks) >= 2:
             shorter = " ".join(toks[:2]) if len(toks) == 2 else " ".join(toks[-2:])
@@ -278,89 +355,54 @@ def _search_wikipedia_media(cache_dir: pathlib.Path, query: str, *, kind: str = 
     out: List[Dict[str, Any]] = []
     seen_titles: set = set()
     for art_title in titles[:2]:
-        slug = urllib.parse.quote(art_title.replace(" ", "_"))
+        if _deadline_rem() <= 0.8 or len(out) >= max_results:
+            break
         try:
-            d2 = _http_get_json(f"https://en.wikipedia.org/api/rest_v1/page/media-list/{slug}", timeout=8)
-        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+            d2 = _http_get_json(f"https://en.wikipedia.org/api/rest_v1/page/media-list/{urllib.parse.quote(art_title.replace(' ', '_'))}", timeout=4.5)
+        except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
             LOGGER.debug("Wikipedia media-list skipped (%s): %s", art_title, exc)
             continue
         for it in d2.get("items") or []:
+            if _deadline_rem() <= 0.6 or len(out) >= max_results:
+                break
             if it.get("type") != "image":
                 continue
             fname = str(it.get("title") or "").replace("File:", "")
-            if not fname or fname in seen_titles or _PHOTO_JUNK_RE.search(fname):
-                continue
             is_svg = fname.lower().endswith(".svg")
-            if kind == "svg" and not is_svg:
+            if not fname or fname in seen_titles or _PHOTO_JUNK_RE.search(fname) or (kind == "svg" and not is_svg) or (kind == "photo" and is_svg):
                 continue
-            if kind == "photo" and is_svg:
-                continue
-            srcset = it.get("srcset") or []
-            img_u = ""
-            for entry in reversed(srcset):
-                s = str(entry.get("src") or "")
-                if s:
-                    img_u = f"https:{s}" if s.startswith("//") else s
-                    break
+            img_u = next((f"https:{s}" if s.startswith("//") else s for e in reversed(it.get("srcset") or []) for s in [str(e.get("src") or "")] if s), "")
             if not img_u:
                 continue
             seen_titles.add(fname)
-            local_path = ""
-            if download:
-                stem = _safe_stem(fname, "wp")
-                for ex_ext in (".svg", ".jpg", ".png", ".webp"):
-                    cand = cache_dir / f"{stem}{ex_ext}"
-                    if cand.exists() and cand.stat().st_size >= 512:
-                        local_path = str(cand)
-                        break
-                if not local_path:
-                    try:
-                        raw = _http_get(img_u, timeout=10)
-                        if len(raw) >= 1024:
-                            ext = (
-                                ".svg" if (is_svg and b"<svg" in raw[:512] and len(raw) <= 320 * 1024) else
-                                ".jpg" if raw[:3] == b"\xff\xd8\xff" else
-                                ".png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else
-                                ".webp" if (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP") else ""
-                            )
-                            if ext:
-                                target = cache_dir / f"{stem}{ext}"
-                                target.write_bytes(raw)
-                                local_path = str(target)
-                    except (urllib.error.URLError, OSError) as exc:
-                        LOGGER.debug("Wikipedia media download skipped (%s): %s", img_u, exc)
-                if not local_path:
-                    continue
-            caption = str(((it.get("caption") or {}).get("text") or "")).strip()[:120]
+            local_path = _download_cached_media(cache_dir, [img_u], _safe_stem(fname, "wp"), is_svg=is_svg, min_bytes=1024) if download else ""
+            if download and not local_path:
+                continue
             out.append({
                 "source": f"Wikipedia Curated ({art_title})", "kind": "svg" if is_svg else "photo", "query": query,
-                "title": fname, "caption": caption, "license": "CC/PD (Wikimedia)", "imageUrl": img_u, "localPath": local_path,
+                "title": fname, "caption": str(((it.get("caption") or {}).get("text") or "")).strip()[:120],
+                "license": "CC/PD (Wikimedia)", "imageUrl": img_u, "localPath": local_path,
             })
-            if len(out) >= max_results:
-                break
-        if len(out) >= max_results:
-            break
-    if out and any(r.get("localPath") for r in out):
-        try:
-            q_cache.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-        except OSError as exc:
-            LOGGER.debug("Wikipedia media cache write skipped: %s", exc)
+    _save_q_cache(q_cache, out)
     return out
 
 
-def _search_iconify_one(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
-    q_enc = urllib.parse.quote(query)
-    url = f"https://api.iconify.design/search?query={q_enc}&limit={min(max_results * 3 + 4, 24)}"
+def _search_iconify_one(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True, batch: int = 0) -> List[Dict[str, Any]]:
+    if _deadline_rem() <= 0.8:
+        return []
+    start_off = max(0, int(batch or 0)) * max(4, max_results)
+    url = f"https://api.iconify.design/search?query={urllib.parse.quote(query)}&limit={min(max_results * 3 + 4, 24)}&start={start_off}"
     try:
-        data = _http_get_json(url, timeout=8)
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        data = _http_get_json(url, timeout=4.5)
+    except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
         LOGGER.warning("Iconify search failed (%s): %s", query, exc)
         return []
-    icons = data.get("icons") or []
     collections = data.get("collections") or {}
     out: List[Dict[str, Any]] = []
     cache_dir.mkdir(parents=True, exist_ok=True)
-    for icon_id in icons:
+    for icon_id in data.get("icons") or []:
+        if _deadline_rem() <= 0.6 or len(out) >= max_results:
+            break
         if ":" not in icon_id:
             continue
         pref, name = icon_id.split(":", 1)
@@ -372,57 +414,41 @@ def _search_iconify_one(cache_dir: pathlib.Path, query: str, max_results: int = 
         local_path = ""
         if download:
             try:
-                svg_bytes = _http_get(svg_url, timeout=6)
-                if b"<svg" in svg_bytes[:256]:
+                svg_bytes = _http_get(svg_url, timeout=4.0)
+                if b"<svg" in svg_bytes[:256].lower():
                     target = cache_dir / f"{_safe_stem(icon_id, 'ico')}.svg"
                     target.write_bytes(svg_bytes)
                     local_path = str(target)
-            except (urllib.error.URLError, OSError) as exc:
+            except (urllib.error.URLError, OSError, TimeoutError) as exc:
                 LOGGER.debug("Iconify download skipped (%s): %s", svg_url, exc)
         out.append({
             "source": "Iconify Open SVG", "kind": "icon", "query": query, "id": icon_id,
             "title": icon_id, "collection": col_meta.get("name", pref), "license": lic,
             "imageUrl": svg_url, "localPath": local_path,
         })
-        if len(out) >= max_results:
-            break
     return out
 
 
-def _search_openverse(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
-    q_enc = urllib.parse.quote(query)
-    url = f"https://api.openverse.org/v1/images/?q={q_enc}&page_size={min(max_results * 2, 10)}"
+def _search_openverse(cache_dir: pathlib.Path, query: str, max_results: int = 4, download: bool = True, batch: int = 0) -> List[Dict[str, Any]]:
+    if _deadline_rem() <= 0.8:
+        return []
+    page_n = max(1, 1 + int(batch or 0))
+    url = f"https://api.openverse.org/v1/images/?q={urllib.parse.quote(query)}&page_size={min(max_results * 2, 10)}&page={page_n}"
     try:
-        data = _http_get_json(url, timeout=9)
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        data = _http_get_json(url, timeout=4.5)
+    except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
         LOGGER.warning("Openverse search failed (%s): %s", query, exc)
         return []
     cache_dir.mkdir(parents=True, exist_ok=True)
     out: List[Dict[str, Any]] = []
     for item in data.get("results") or []:
-        dl_url = item.get("url") or item.get("thumbnail") or ""
-        thumb_url = item.get("thumbnail") or dl_url
+        if _deadline_rem() <= 0.6 or len(out) >= max_results:
+            break
+        dl_url, thumb_url = item.get("url") or item.get("thumbnail") or "", item.get("thumbnail") or item.get("url") or ""
         if not dl_url:
             continue
-        title = str(item.get("title") or query)[:80]
-        lic = f"CC-{str(item.get('license') or '').upper()}"
-        local_path = ""
-        if download:
-            for cand_u in (dl_url, thumb_url):
-                if not cand_u:
-                    continue
-                try:
-                    raw = _http_get(cand_u, timeout=7)
-                    if len(raw) < 2048:
-                        continue
-                    ext = ".jpg" if raw[:3] == b"\xff\xd8\xff" else (".png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else (".webp" if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP" else ""))
-                    if ext:
-                        target = cache_dir / f"{_safe_stem(title, 'ov')}{ext}"
-                        target.write_bytes(raw)
-                        local_path = str(target)
-                        break
-                except (urllib.error.URLError, OSError) as exc:
-                    LOGGER.debug("Openverse download skipped (%s): %s", cand_u, exc)
+        title, lic = str(item.get("title") or query)[:80], f"CC-{str(item.get('license') or '').upper()}"
+        local_path = _download_cached_media(cache_dir, [dl_url, thumb_url], _safe_stem(title, "ov"), min_bytes=2048) if download else ""
         if download and not local_path:
             continue
         out.append({
@@ -430,99 +456,60 @@ def _search_openverse(cache_dir: pathlib.Path, query: str, max_results: int = 4,
             "title": title, "license": lic, "width": item.get("width", 0), "height": item.get("height", 0),
             "imageUrl": dl_url, "pageUrl": item.get("foreign_landing_url", ""), "localPath": local_path,
         })
-        if len(out) >= max_results:
-            break
     return out
 
 
-def _search_commons_assets(cache_dir: pathlib.Path, query: str, kind: str = "all", max_results: int = 4, download: bool = True) -> List[Dict[str, Any]]:
+def _search_commons_assets(cache_dir: pathlib.Path, query: str, kind: str = "all", max_results: int = 4, download: bool = True, batch: int = 0) -> List[Dict[str, Any]]:
     cache_dir.mkdir(parents=True, exist_ok=True)
-    q_cache_file = cache_dir / f"{_safe_stem(f'{kind}_{query}', 'wcq')}.json"
-    if q_cache_file.exists() and (time.time() - q_cache_file.stat().st_mtime) < 86400:
-        try:
-            cached = json.loads(q_cache_file.read_text(encoding="utf-8"))
-            if isinstance(cached, list) and cached and all(not download or (r.get("localPath") and pathlib.Path(r["localPath"]).exists()) for r in cached[:max_results]):
-                return cached[:max_results]
-        except (OSError, json.JSONDecodeError) as exc:
-            LOGGER.debug("Commons query cache read skipped: %s", exc)
+    b_off = max(0, int(batch or 0))
+    q_cache_file = cache_dir / f"{_safe_stem(f'{kind}_b{b_off}_{query}', 'wcq')}.json"
+    hit = _load_q_cache(q_cache_file, download, max_results)
+    if hit is not None:
+        return hit
+    if _deadline_rem() <= 0.8:
+        return []
     extra = " filetype:svg" if kind == "svg" else (" filetype:bitmap" if kind == "photo" else "")
     q_enc = urllib.parse.quote(f"{query}{extra}".strip())
-    # Use standard pre-cached Wikimedia thumbnail bucket (800px) to avoid dynamic-scaler HTTP 429s
+    off_p = f"&gsroffset={b_off * max(4, max_results)}" if b_off > 0 else ""
     url = (
         f"https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6"
-        f"&gsrsearch={q_enc}&gsrlimit={min(max_results * 2, 10)}"
+        f"&gsrsearch={q_enc}&gsrlimit={min(max_results * 2, 10)}{off_p}"
         f"&prop=imageinfo&iiprop=url|extmetadata|size|mime&iiurlwidth=800&format=json"
     )
     try:
-        data = _http_get_json(url, timeout=11)
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        data = _http_get_json(url, timeout=4.5)
+    except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
         LOGGER.warning("Wikimedia Commons asset search failed (%s): %s", query, exc)
         return []
     pages = (data.get("query") or {}).get("pages") or {}
     out: List[Dict[str, Any]] = []
     for p in sorted(pages.values(), key=lambda x: int(x.get("index", 999))):
+        if _deadline_rem() <= 0.6 or len(out) >= max_results:
+            break
         ii = (p.get("imageinfo") or [{}])[0]
-        mime = str(ii.get("mime") or "")
-        is_svg = "svg" in mime.lower()
-        if kind == "svg" and not is_svg:
-            continue
-        if kind == "photo" and is_svg:
+        is_svg = "svg" in str(ii.get("mime") or "").lower()
+        if (kind == "svg" and not is_svg) or (kind == "photo" and is_svg):
             continue
         dl_url = ii.get("url") if is_svg else (ii.get("thumburl") or ii.get("url") or "")
-        if not dl_url:
-            continue
-        meta = ii.get("extmetadata") or {}
         title = str(p.get("title") or "").replace("File:", "")
-        if _PHOTO_JUNK_RE.search(title):
+        if not dl_url or _PHOTO_JUNK_RE.search(title) or (kind == "photo" and (int(ii.get("width") or 0) < 220 or int(ii.get("height") or 0) < 160)):
             continue
-        if kind == "photo" and (int(ii.get("width") or 0) < 220 or int(ii.get("height") or 0) < 160):
-            continue
-        lic = (meta.get("LicenseShortName") or {}).get("value", "CC/PD")
-        local_path = ""
-        if download:
-            stem = _safe_stem(title, "wc")
-            for existing_ext in (".svg", ".jpg", ".png", ".webp"):
-                cand = cache_dir / f"{stem}{existing_ext}"
-                if cand.exists() and cand.stat().st_size >= 256:
-                    local_path = str(cand)
-                    break
-            if not local_path:
-                for cand_url in ([dl_url] + ([ii.get("url")] if ii.get("url") and ii.get("url") != dl_url and int(ii.get("size") or 0) <= 3_500_000 else [])):
-                    try:
-                        raw = _http_get(cand_url, timeout=10)
-                        if len(raw) >= 256:
-                            ext = (
-                                ".svg" if (is_svg and b"<svg" in raw[:512] and len(raw) <= 220 * 1024) else
-                                ".jpg" if raw[:3] == b"\xff\xd8\xff" else
-                                ".png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else
-                                ".webp" if (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP") else ""
-                            )
-                            if ext:
-                                target = cache_dir / f"{stem}{ext}"
-                                target.write_bytes(raw)
-                                local_path = str(target)
-                                break
-                    except (urllib.error.URLError, OSError) as exc:
-                        LOGGER.debug("Commons download skipped (%s): %s", cand_url, exc)
+        lic = ((ii.get("extmetadata") or {}).get("LicenseShortName") or {}).get("value", "CC/PD")
+        c_urls = [dl_url] + ([ii.get("url")] if ii.get("url") and ii.get("url") != dl_url and int(ii.get("size") or 0) <= 3_500_000 else [])
+        local_path = _download_cached_media(cache_dir, c_urls, _safe_stem(title, "wc"), is_svg=is_svg, min_bytes=256, max_svg=220 * 1024) if download else ""
         out.append({
             "source": "Wikimedia Commons", "kind": "svg" if is_svg else "photo", "query": query, "title": title,
             "license": lic, "width": ii.get("width", 0), "height": ii.get("height", 0),
             "imageUrl": dl_url, "pageUrl": ii.get("descriptionurl", ""), "localPath": local_path,
         })
-        if len(out) >= max_results:
-            break
-    if out and any(r.get("localPath") for r in out):
-        try:
-            q_cache_file.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-        except OSError as exc:
-            LOGGER.debug("Commons query cache write skipped: %s", exc)
-    elif not out and len(query.split()) >= 3:
-        # Keep the most domain-specific front tokens (never drop core nouns like 'heliostat' to keep 'power tower')
+    if out:
+        _save_q_cache(q_cache_file, out)
+    elif len(query.split()) >= 3 and _deadline_rem() > 2.2:
         words = [w for w in query.split() if len(w) >= 3]
         spec = [w for w in words if w.lower() not in _GENERIC_QUERY_WORDS]
         shorter = " ".join((spec[:2] if len(spec) >= 2 else (spec[:1] + [w for w in words if w not in spec][:1]) or words[:2]))
         if shorter and shorter.lower() != query.lower():
-            return _search_commons_assets(cache_dir, shorter, kind=kind, max_results=max_results, download=download)
+            return _search_commons_assets(cache_dir, shorter, kind=kind, max_results=max_results, download=download, batch=b_off)
     return out
 
 
@@ -589,29 +576,21 @@ def _search_specimens_pro(cache_dir: pathlib.Path, query: str, max_results: int 
         cat_toks = {w for w in re.split(r"[\s,/_-]+", cl_low) if w}
         total, matched_idx = 0.0, set()
         for ci, (raw_cl, direct, syns) in enumerate(clause_groups):
-            best = 0.0
+            best = (11.2 if raw_cl in nl else (9.6 if raw_cl in nk_toks else 0.0)) if (len(raw_cl) >= 2 and raw_cl not in _GENERIC_QUERY_WORDS) else 0.0
             hits_d = 0
-            if len(raw_cl) >= 2 and raw_cl not in _GENERIC_QUERY_WORDS:
-                if raw_cl in nl:
-                    best = 11.2
-                elif raw_cl in nk_toks:
-                    best = 9.6
             for tok in direct:
                 g = tok in _GENERIC_QUERY_WORDS
                 if tok == nl or tok in nk_toks:
-                    best = max(best, 8.2 if not g else 2.2)
-                    hits_d += 1
+                    best, hits_d = max(best, 2.2 if g else 8.2), hits_d + 1
                 elif tok in nl:
-                    best = max(best, 7.6 if not g else 2.0)
-                    hits_d += 1
+                    best, hits_d = max(best, 2.0 if g else 7.6), hits_d + 1
                 elif tok in kl:
-                    best = max(best, 6.2 if not g else 1.5)
-                    hits_d += 1
+                    best, hits_d = max(best, 1.5 if g else 6.2), hits_d + 1
                 elif len(tok) >= 4 and (tok in sl or any(w.startswith(tok) for w in nk_toks)):
-                    best = max(best, 4.4 if not g else 1.0)
+                    best = max(best, 1.0 if g else 4.4)
             for tok in syns:
                 if tok in nl or tok in nk_toks or tok in kl:
-                    best = max(best, 5.4 if tok not in _GENERIC_QUERY_WORDS else 1.4)
+                    best = max(best, 1.4 if tok in _GENERIC_QUERY_WORDS else 5.4)
                 elif tok in cat_toks:
                     best = max(best, 2.0)
             if hits_d >= 2:
@@ -620,25 +599,19 @@ def _search_specimens_pro(cache_dir: pathlib.Path, query: str, max_results: int 
                 matched_idx.add(ci)
             total += best
         if total >= 4.2:
-            if cl_low in _PRIORITY_SPEC_CATS:
-                total += 2.4
-            elif cl_low in ("hardware", "ai_algo", "energy_city"):
-                total += 0.6
+            total += 2.4 if cl_low in _PRIORITY_SPEC_CATS else (0.6 if cl_low in ("hardware", "ai_algo", "energy_city") else 0.0)
             scored.append((total, matched_idx, item))
     if not scored:
         return []
     scored.sort(key=lambda x: (-x[0], len(str(x[2].get("n") or ""))))
-    # Round-robin promote top hit of each matched clause so multi-topic queries surface every requested domain!
     chosen: List[Tuple[float, Dict[str, Any]]] = []
     used_ids: set = set()
     if len(clause_groups) >= 2:
         for ci in range(len(clause_groups)):
-            for sc, mset, it in scored:
-                sid = str(it.get("id") or "")
-                if ci in mset and sid not in used_ids:
-                    chosen.append((sc, it))
-                    used_ids.add(sid)
-                    break
+            hit_c = next(((sc, it) for sc, mset, it in scored if ci in mset and str(it.get("id") or "") not in used_ids), None)
+            if hit_c:
+                chosen.append(hit_c)
+                used_ids.add(str(hit_c[1].get("id") or ""))
     for sc, _, it in scored:
         sid = str(it.get("id") or "")
         if sid not in used_ids:
@@ -671,26 +644,35 @@ def _search_specimens_pro(cache_dir: pathlib.Path, query: str, max_results: int 
     return out
 
 
-def _fetch_photo_best(cache_dir: pathlib.Path, sq: str, limit: int, download: bool) -> List[Dict[str, Any]]:
-    """Curated-first scientific/domain photo retrieval: Wikipedia Media -> Openverse -> Wikimedia Commons."""
-    res = _search_wikipedia_media(cache_dir, sq, kind="photo", max_results=limit, download=download)
-    if len(res) < limit:
-        res.extend(_search_openverse(cache_dir, sq, max_results=limit - len(res), download=download))
-    if len(res) < limit:
-        res.extend(_search_commons_assets(cache_dir, sq, kind="photo", max_results=limit - len(res), download=download))
+def _fetch_photo_best(cache_dir: pathlib.Path, sq: str, limit: int, download: bool, batch: int = 0) -> List[Dict[str, Any]]:
+    """Curated-first scientific photo retrieval with batch rotation & wall-clock checks."""
+    order = (
+        (lambda n: _search_openverse(cache_dir, sq, max_results=n, download=download, batch=batch),
+         lambda n: _search_commons_assets(cache_dir, sq, kind="photo", max_results=n, download=download, batch=batch),
+         lambda n: _search_wikipedia_media(cache_dir, sq, kind="photo", max_results=n, download=download))
+        if batch > 0 else
+        (lambda n: _search_wikipedia_media(cache_dir, sq, kind="photo", max_results=n, download=download),
+         lambda n: _search_openverse(cache_dir, sq, max_results=n, download=download, batch=0),
+         lambda n: _search_commons_assets(cache_dir, sq, kind="photo", max_results=n, download=download, batch=0))
+    )
+    res: List[Dict[str, Any]] = []
+    for fn in order:
+        if len(res) >= limit or _deadline_rem() <= 0.8:
+            break
+        res.extend(fn(limit - len(res)))
     return res[:limit]
 
 
-def _fetch_sci_vector_best(cache_dir: pathlib.Path, sq: str, limit: int, download: bool) -> List[Dict[str, Any]]:
-    """Unified-style scientific vector retrieval: Pro Specimens (non-bio first!) -> Bioicons -> Commons SVG -> Iconify."""
+def _fetch_sci_vector_best(cache_dir: pathlib.Path, sq: str, limit: int, download: bool, batch: int = 0) -> List[Dict[str, Any]]:
+    """Unified-style scientific vector retrieval: Pro Specimens -> Bioicons -> Commons SVG -> Iconify."""
     res = _search_specimens_pro(cache_dir, sq, max_results=limit, download=download)
     has_nonbio = any(str(r.get("category") or "") in (_PRIORITY_SPEC_CATS | {"hardware", "ai_algo", "energy_city"}) for r in res)
-    if len(res) < limit and not has_nonbio:
+    if len(res) < limit and not has_nonbio and _deadline_rem() > 0.8:
         res.extend(_search_bioicons(cache_dir, sq, max_results=limit - len(res), download=download))
-    if len(res) < limit:
-        res.extend(_search_commons_assets(cache_dir, sq, kind="svg", max_results=limit - len(res), download=download))
-    if len(res) < limit:
-        res.extend(_search_iconify_one(cache_dir, sq, max_results=limit - len(res), download=download))
+    if len(res) < limit and _deadline_rem() > 0.8:
+        res.extend(_search_commons_assets(cache_dir, sq, kind="svg", max_results=limit - len(res), download=download, batch=batch))
+    if len(res) < limit and _deadline_rem() > 0.8:
+        res.extend(_search_iconify_one(cache_dir, sq, max_results=limit - len(res), download=download, batch=batch))
     return res[:limit]
 
 
@@ -698,63 +680,89 @@ def search_visual_assets(
     project_dir: pathlib.Path, query: str, *, kind: str = "all", max_results: int = 6,
     download: bool = True, exclude_urls: Optional[List[str]] = None, batch: int = 0,
 ) -> Dict[str, Any]:
-    """Search unified Pro Specimens, open-licensed SVGs (Bioicons + Commons), curated domain photos & Iconify."""
+    """Search Pro Specimens, open-licensed SVGs (Bioicons + Commons), curated photos & Iconify with hard deadline."""
     raw_q = str(query or "").strip()
     if not raw_q:
-        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Asset search query cannot be empty."}
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "检索关键词不能为空。"}
     sub_queries = [q.strip() for q in raw_q.split("|") if q.strip()][:12]
     k, batch_n = str(kind or "all").strip().lower(), max(0, int(batch or 0))
+    if batch_n > 0 and len(sub_queries) > 1:
+        rot = batch_n % len(sub_queries)
+        sub_queries = sub_queries[rot:] + sub_queries[:rot]
     excl_set = {str(x).strip() for x in (exclude_urls or []) if str(x).strip()}
-    pool_limit = min(30, max_results + len(excl_set) + batch_n * max_results)
+    pool_limit = min(14, max_results + min(8, len(excl_set)))
     cache_dir = project_dir / "drafts" / "ai_search_cache"
+    deadline = time.monotonic() + (14.0 if batch_n > 0 else 10.0)
+    prev_dl = getattr(_DL_LOCAL, "ts", None)
+    _DL_LOCAL.ts = deadline
     results: List[Dict[str, Any]] = []
 
     def _run_one(sq: str, lim: int) -> List[Dict[str, Any]]:
+        _DL_LOCAL.ts = deadline
         if k in ("specimen", "specimens", "part", "parts"):
             return _search_specimens_pro(cache_dir, sq, max_results=lim, download=download)
         if k in ("sci_vector", "bioicon", "scientific"):
-            return _fetch_sci_vector_best(cache_dir, sq, lim, download)
+            return _fetch_sci_vector_best(cache_dir, sq, lim, download, batch=batch_n)
         if k == "icon":
             sp = _search_specimens_pro(cache_dir, sq, max_results=max(1, lim // 2), download=download)
-            if len(sp) >= lim:
+            if len(sp) >= lim or _deadline_rem(deadline) <= 0.8:
                 return sp[:lim]
-            bio = [] if sp else _search_bioicons(cache_dir, sq, max_results=max(1, (lim - len(sp)) // 2), download=download)
+            bio = [] if (sp or batch_n > 0) else _search_bioicons(cache_dir, sq, max_results=max(1, (lim - len(sp)) // 2), download=download)
             rem = max(0, lim - len(sp) - len(bio))
-            return (sp + bio + (_search_iconify_one(cache_dir, sq, max_results=rem, download=download) if rem else []))[:lim]
+            return (sp + bio + (_search_iconify_one(cache_dir, sq, max_results=rem, download=download, batch=batch_n) if rem and _deadline_rem(deadline) > 0.8 else []))[:lim]
         if k == "svg":
             sp = _search_specimens_pro(cache_dir, sq, max_results=max(1, lim // 2), download=download)
-            bio = [] if sp else _search_bioicons(cache_dir, sq, max_results=max(1, lim // 2), download=download)
+            bio = [] if (sp or batch_n > 0 or _deadline_rem(deadline) <= 0.8) else _search_bioicons(cache_dir, sq, max_results=max(1, lim // 2), download=download)
             rem = max(0, lim - len(sp) - len(bio))
-            return (sp + bio + (_search_commons_assets(cache_dir, sq, kind="svg", max_results=rem, download=download) if rem else []))[:lim]
+            return (sp + bio + (_search_commons_assets(cache_dir, sq, kind="svg", max_results=rem, download=download, batch=batch_n) if rem and _deadline_rem(deadline) > 0.8 else []))[:lim]
         if k in ("photo", "illustration", "diagram", "sci_photo"):
-            return _fetch_photo_best(cache_dir, sq, lim, download)
-        # kind == "all": surface built-in non-bio specimens FIRST before bioicons/photo backfill
+            return _fetch_photo_best(cache_dir, sq, lim, download, batch=batch_n)
         sp = _search_specimens_pro(cache_dir, sq, max_results=lim, download=download)
-        if sp:
+        if sp and batch_n == 0:
             keep = sp[: max(2, min(len(sp), lim - (0 if not download and len(sp) >= lim else 2)))]
             rem = max(0, lim - len(keep))
-            return keep + (_fetch_photo_best(cache_dir, sq, rem, download) if rem > 0 else [])
+            return keep + (_fetch_photo_best(cache_dir, sq, rem, download, batch=batch_n) if rem > 0 and _deadline_rem(deadline) > 0.8 else [])
         half = max(2, lim // 2)
-        vec = _fetch_sci_vector_best(cache_dir, sq, half, download)
-        return vec + _fetch_photo_best(cache_dir, sq, max(1, lim - len(vec)), download)
+        vec = _fetch_sci_vector_best(cache_dir, sq, half, download, batch=batch_n)
+        return vec + (_fetch_photo_best(cache_dir, sq, max(1, lim - len(vec)), download, batch=batch_n) if _deadline_rem(deadline) > 0.8 else [])
 
-    if len(sub_queries) > 1:
-        per_q = max(1, min(3, max_results))
-        workers = 2 if k in ("photo", "illustration", "diagram", "sci_photo", "svg") else min(6, len(sub_queries))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            for fut in as_completed([pool.submit(_run_one, sq, per_q) for sq in sub_queries]):
-                try:
-                    results.extend(fut.result())
-                except Exception as exc:
-                    LOGGER.warning("Batch asset search item failed: %s", exc)
-    else:
-        results.extend(_run_one(sub_queries[0], pool_limit))
+    try:
+        if len(sub_queries) > 1:
+            per_q = max(1, min(3, max_results))
+            workers = 2 if k in ("photo", "illustration", "diagram", "sci_photo", "svg") else min(6, len(sub_queries))
+            pool = ThreadPoolExecutor(max_workers=workers)
+            try:
+                futs = [pool.submit(_run_one, sq, per_q) for sq in sub_queries]
+                for fut in as_completed(futs, timeout=max(0.5, _deadline_rem(deadline))):
+                    try:
+                        results.extend(fut.result())
+                    except Exception as exc:
+                        LOGGER.warning("Batch asset search item failed: %s", exc)
+            except TimeoutError:
+                LOGGER.info("Batch asset search hit wall-clock deadline for %r", raw_q)
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+        else:
+            results.extend(_run_one(sub_queries[0], pool_limit))
+    finally:
+        _DL_LOCAL.ts = prev_dl
 
     if excl_set:
         results = [it for it in results if not any(str(it.get(fk) or "").strip() in excl_set for fk in ("url", "imageUrl", "localPath", "id"))]
+    timed_out = time.monotonic() >= deadline - 0.6
+    if not results and k not in ("specimen", "specimens"):
+        # Graceful local specimen fallback when remote hosts are unreachable or exhausted
+        for sp_hit in _search_specimens_pro(cache_dir, sub_queries[0], max_results=max_results, download=download):
+            if not excl_set or str(sp_hit.get("id") or "") not in excl_set:
+                results.append(sp_hit)
     top = results[:max_results]
+    notice = ""
+    if timed_out:
+        notice = "部分在线素材源响应超时，已优先展示在时限内获取及本地内置的可用素材。" if top else "在线素材源响应超时，请稍后重试或切换至本地科研组件库。"
+    elif batch_n > 0 and not top:
+        notice = "当前检索词暂无更多新批次在线素材，建议微调关键词或直接选用本地矢量组件。"
     return {
-        "ok": True, "mode": "asset", "kind": k, "query": raw_q, "batch": batch_n,
+        "ok": True, "mode": "asset", "kind": k, "query": raw_q, "batch": batch_n, "timedOut": timed_out, "notice": notice,
         "excludedCount": len(excl_set), "hasMore": len(results) > len(top), "count": len(top), "results": top,
     }
 
@@ -777,40 +785,35 @@ def fetch_basemap_tile(project_dir: pathlib.Path, bbox: List[float], *, style: s
     st_key = str(style or "street_gray").strip().lower()
     prov = TILE_PROVIDERS.get(st_key) or TILE_PROVIDERS["street_gray"]
     if zoom is None:
-        z = 2
-        for cand_z in range(14, 0, -1):
-            x0f, y1f = _lonlat_to_tile_f(lon0, lat1, cand_z)
-            x1f, y0f = _lonlat_to_tile_f(lon1, lat0, cand_z)
-            if (int(math.floor(x1f)) - int(math.floor(x0f)) + 1) * (int(math.floor(y0f)) - int(math.floor(y1f)) + 1) <= 16:
-                z = cand_z
-                break
+        z = next((cz for cz in range(14, 0, -1) if (int(math.floor(_lonlat_to_tile_f(lon1, lat0, cz)[0])) - int(math.floor(_lonlat_to_tile_f(lon0, lat1, cz)[0])) + 1) * (int(math.floor(_lonlat_to_tile_f(lon1, lat0, cz)[1])) - int(math.floor(_lonlat_to_tile_f(lon0, lat1, cz)[1])) + 1) <= 16), 2)
     else:
         z = max(1, min(15, int(zoom)))
-
-    x0f, y_top_f = _lonlat_to_tile_f(lon0, lat1, z)
-    x1f, y_bot_f = _lonlat_to_tile_f(lon1, lat0, z)
-    tx0, tx1, ty0, ty1 = int(math.floor(x0f)), int(math.floor(x1f)), int(math.floor(y_top_f)), int(math.floor(y_bot_f))
-    while (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 25 and z > 1:
-        z -= 1
+    while True:
         x0f, y_top_f = _lonlat_to_tile_f(lon0, lat1, z)
         x1f, y_bot_f = _lonlat_to_tile_f(lon1, lat0, z)
         tx0, tx1, ty0, ty1 = int(math.floor(x0f)), int(math.floor(x1f)), int(math.floor(y_top_f)), int(math.floor(y_bot_f))
+        if (tx1 - tx0 + 1) * (ty1 - ty0 + 1) <= 25 or z <= 1:
+            break
+        z -= 1
 
-    n_max = 2 ** z
-    coords = [(tx, ty) for tx in range(tx0, tx1 + 1) for ty in range(ty0, ty1 + 1)]
-    tile_imgs: Dict[Tuple[int, int], Any] = {}
+    n_max, coords, tile_imgs, dl_tile = 2 ** z, [(tx, ty) for tx in range(tx0, tx1 + 1) for ty in range(ty0, ty1 + 1)], {}, time.monotonic() + 10.0
 
     def _get_one(tx: int, ty: int) -> Tuple[Tuple[int, int], Any]:
         u = prov["url"].format(z=z, x=tx % n_max, y=max(0, min(n_max - 1, ty)))
-        return (tx, ty), Image.open(io.BytesIO(_http_get(u, timeout=9))).convert("RGBA")
+        return (tx, ty), Image.open(io.BytesIO(_http_get(u, timeout=4.5, deadline=dl_tile))).convert("RGBA")
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        for fut in as_completed([pool.submit(_get_one, tx, ty) for tx, ty in coords]):
+    pool = ThreadPoolExecutor(max_workers=6)
+    try:
+        for fut in as_completed([pool.submit(_get_one, tx, ty) for tx, ty in coords], timeout=10.0):
             try:
                 k_xy, im = fut.result()
                 tile_imgs[k_xy] = im
             except Exception as exc:
                 LOGGER.warning("Basemap tile fetch failed: %s", exc)
+    except TimeoutError:
+        LOGGER.warning("Basemap tile fetch hit 10s deadline")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     if not tile_imgs:
         return {"ok": False, "code": "ERR_NETWORK", "error": f"Failed to download basemap tiles for style={st_key}"}
 
@@ -824,14 +827,11 @@ def fetch_basemap_tile(project_dir: pathlib.Path, bbox: List[float], *, style: s
         cropped = ImageEnhance.Contrast(ImageOps.grayscale(cropped.convert("RGB"))).enhance(1.15).convert("RGBA")
     elif prov.get("contrast"):
         cropped = ImageEnhance.Contrast(cropped.convert("RGB")).enhance(float(prov["contrast"])).convert("RGBA")
-
     cache_dir = project_dir / "drafts" / "ai_search_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    sig = hashlib.sha1(f"{st_key}|{z}|{lon0:.4f},{lat0:.4f},{lon1:.4f},{lat1:.4f}".encode()).hexdigest()[:8]
-    out_path = cache_dir / f"basemap_{st_key}_z{z}_{sig}.png"
+    out_path = cache_dir / f"basemap_{st_key}_z{z}_{hashlib.sha1(f'{st_key}|{z}|{lon0:.4f},{lat0:.4f},{lon1:.4f},{lat1:.4f}'.encode()).hexdigest()[:8]}.png"
     cropped.save(out_path, format="PNG")
     return {
         "ok": True, "mode": "map_tile", "style": st_key, "zoom": z, "bbox": [lon0, lat0, lon1, lat1],
-        "width": cropped.width, "height": cropped.height, "tilesFetched": len(tile_imgs),
-        "attribution": prov["attr"], "localPath": str(out_path),
+        "width": cropped.width, "height": cropped.height, "tilesFetched": len(tile_imgs), "attribution": prov["attr"], "localPath": str(out_path),
     }

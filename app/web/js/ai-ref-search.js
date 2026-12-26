@@ -1,9 +1,35 @@
 /* In-App AI Reference Image Attachment & Fast Visual Academic Reference Search Controller */
 
 import { addItemsToProjectAssets } from "/js/asset-pool-store.js";
+import { setActiveAiStage } from "/js/ai-workflow-cards.js";
 import { findOpenCanvasSlot } from "/js/canvas-placement.js";
+import { isOfflineApp } from "/js/offline-runtime.js";
 import { runRefDetailCrop3x } from "/js/part-studio-ui.js";
 import { APP, apiGet, apiPost, commitChange, escAttr, getCurFig, humanError, pushHistory, showToast } from "/js/state.js";
+
+async function _postWithTimeout(path, body, timeoutMs = 18000) {
+  if (isOfflineApp()) return apiPost(path, body);
+  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    const r = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: ctrl?.signal,
+    });
+    const data = await r.json().catch(() => ({ ok: false }));
+    if (!r.ok && data && data.ok === undefined) data.ok = false;
+    return data;
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      return { ok: false, timedOut: true, error: "检索超时（超过 18 秒未响应），请检查网络或稍后重试。" };
+    }
+    return { ok: false, code: "ERR_NETWORK", error: String(err) };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 let _onSwitchToSwapTab = () => {};
 export function registerAiRefSearchCallbacks(cbs) {
@@ -46,6 +72,7 @@ export function renderRefBadge() {
       prevRow.classList.add("is-hidden");
     }
   }
+  window.dispatchEvent(new CustomEvent("sfs:ref-updated"));
 }
 
 export function clearAttachedRef() {
@@ -56,6 +83,7 @@ export function clearAttachedRef() {
 }
 
 let _runSearchFn = null;
+let _runTopoFn = null;
 
 export async function triggerAcademicSearch(queryText = "", { deepAi = false } = {}) {
   const searchPanel = document.getElementById("aiSearchPanel");
@@ -65,6 +93,17 @@ export async function triggerAcademicSearch(queryText = "", { deepAi = false } =
   searchInp?.focus();
   if (_runSearchFn && (queryText || (searchInp?.value || "").trim())) {
     await _runSearchFn({ deepAi });
+  }
+}
+
+export async function triggerTopoMatch(queryText = "") {
+  const searchPanel = document.getElementById("aiSearchPanel");
+  const searchInp = document.getElementById("aiSearchQueryInp");
+  searchPanel?.classList.remove("is-hidden");
+  if (searchInp && queryText) searchInp.value = queryText;
+  searchInp?.focus();
+  if (_runTopoFn && (queryText || (searchInp?.value || "").trim() || (document.getElementById("aiPromptInput")?.value || "").trim())) {
+    await _runTopoFn({ cycleNext: false });
   }
 }
 
@@ -183,20 +222,37 @@ export function initAiRefSearch() {
     }
     _lastQuery = q;
     if (btnRunSearch) { btnRunSearch.disabled = true; btnRunSearch.textContent = "检索中..."; }
-    resultsHost.innerHTML = `<div class="sec-sub" style="padding:8px 2px;">${nextBatch ? `正在换第 ${_batch + 1} 批候选图...` : (deepAi ? "正在联网扩搜顶刊公开原图（约 15 秒）..." : "正在检索开放获取顶刊与维基科研原图...")}</div>`;
-    const r = await apiPost("/api/ai/search", {
-      query: q,
-      maxResults: 6,
-      download: true,
-      useAiExpand: deepAi,
-      useWebFallback: deepAi || nextBatch,
-      batch: _batch,
-      excludeUrls: nextBatch ? Array.from(_seenUrls) : [],
-    });
-    if (btnRunSearch) { btnRunSearch.disabled = false; btnRunSearch.textContent = "搜原图"; }
+    resultsHost.innerHTML = `<div class="sec-sub" style="padding:8px 2px;">${nextBatch ? `正在换第 ${_batch + 1} 批候选图...` : (deepAi ? "正在联网扩搜顶刊公开原图（最多等待 18 秒）..." : "正在检索开放获取顶刊与维基科研原图...")}</div>`;
+    let r = { ok: false };
+    try {
+      r = await _postWithTimeout("/api/ai/search", {
+        query: q,
+        maxResults: 6,
+        download: true,
+        useAiExpand: deepAi,
+        useWebFallback: deepAi || nextBatch,
+        batch: _batch,
+        excludeUrls: nextBatch ? Array.from(_seenUrls) : [],
+      }, 18000);
+    } finally {
+      if (btnRunSearch) { btnRunSearch.disabled = false; btnRunSearch.textContent = "搜原图"; }
+    }
     const hits = Array.isArray(r.results) ? r.results : [];
     const withImg = hits.filter((x) => x.localPath);
     const displayHits = withImg.length ? withImg : hits;
+    if (r.timedOut && !displayHits.length) {
+      resultsHost.innerHTML = `
+        <div class="ai-sr-empty">
+          <div class="sec-sub">${escAttr(r.notice || r.error || "检索超时，请重试或更换关键词。")}</div>
+          <div class="row" style="gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn-sm btn-xs ai" id="btnRetryTimeoutSearch">重试检索</button>
+            <button type="button" class="btn-sm btn-xs" id="btnRequeryFocus">换关键词</button>
+          </div>
+        </div>`;
+      document.getElementById("btnRetryTimeoutSearch")?.addEventListener("click", () => doAcademicSearch({ deepAi, nextBatch: false }));
+      document.getElementById("btnRequeryFocus")?.addEventListener("click", () => { searchInp?.focus(); searchInp?.select(); });
+      return;
+    }
     for (const h of displayHits) {
       if (h.imageUrl) _seenUrls.add(h.imageUrl);
       if (h.localPath) _seenUrls.add(h.localPath);
@@ -304,23 +360,27 @@ export function initAiRefSearch() {
     });
   }
 
-  async function doMatchTopoLayouts() {
-    const q = (searchInp?.value || document.getElementById("aiPromptInput")?.value || "").trim();
-    if (!q || !resultsHost) { showToast("请先输入课题主题或机制描述"); searchInp?.focus(); return; }
-    resultsHost.innerHTML = `<div class="sec-sub" style="padding:8px 2px;">正在按“逻辑拓扑 × 题材族”匹配高契合版式...</div>`;
-    const r = await apiPost("/api/ai/prototypes", { intent: q, profile: "auto", topK: 3 });
-    const matches = Array.isArray(r.matches) ? r.matches : [];
-    if (!r.ok || !matches.length) {
-      resultsHost.innerHTML = `<div class="sec-sub" style="padding:8px 2px;">暂未匹配到合适版式，可点“搜原图”联网检索真实期刊参考。</div>`;
-      return;
-    }
+  let _topoPool = [];
+  let _topoOffset = 0;
+  let _topoQuery = "";
+  let _topoMeta = { topo: "", domain: "" };
+
+  function _renderTopoSlice() {
+    if (!resultsHost || !_topoPool.length) return;
+    const pageSize = 3;
+    const slice = Array.from({ length: Math.min(pageSize, _topoPool.length) }, (_, i) => _topoPool[(_topoOffset + i) % _topoPool.length]);
+    const pageIdx = Math.floor(_topoOffset / pageSize) + 1;
+    const totalPages = Math.max(1, Math.ceil(_topoPool.length / pageSize));
     resultsHost.innerHTML = `
       <div class="ai-sr-head">
-        <span>逻辑拓扑 × 题材族匹配（Top ${matches.length}）</span>
-        <span class="wf-pill is-panel">${escAttr(r.queryTopologyLabel || "")} · ${escAttr(r.queryDomainLabel || "")}</span>
+        <span>逻辑拓扑 × 题材族匹配（第 ${pageIdx}/${totalPages} 批）</span>
+        <div class="row" style="gap:4px;">
+          ${_topoMeta.topo ? `<span class="wf-pill is-panel">${escAttr(_topoMeta.topo)}</span>` : ""}
+          <button type="button" class="btn-sm btn-xs" id="btnCycleTopoBatch">换一批</button>
+        </div>
       </div>
       <div class="proto-topo-list">
-        ${matches.map((m, i) => `
+        ${slice.map((m, i) => `
           <div class="proto-topo-card">
             <div class="proto-topo-thumb">${m.thumbSvg && m.thumbSvg.includes("<svg") ? m.thumbSvg : `<span class="sec-sub">${escAttr(m.aspect || "版式")}</span>`}</div>
             <div class="proto-topo-body">
@@ -335,22 +395,70 @@ export function initAiRefSearch() {
             </div>
           </div>`).join("")}
       </div>`;
+    document.getElementById("btnCycleTopoBatch")?.addEventListener("click", () => {
+      if (_topoPool.length > pageSize) {
+        _topoOffset = (_topoOffset + pageSize) % _topoPool.length;
+        _renderTopoSlice();
+      } else {
+        doMatchTopoLayouts({ cycleNext: true });
+      }
+    });
     resultsHost.querySelectorAll("[data-pick-proto]").forEach((b) => {
       b.onclick = () => {
-        const picked = matches[Number(b.dataset.pickProto)];
+        const picked = slice[Number(b.dataset.pickProto)];
         if (!picked) return;
+        APP.lockedLayoutName = picked.name || picked.id || "已定版式";
+        APP.lockedLayoutMeta = picked;
         const inp = document.getElementById("aiPromptInput");
         if (inp) {
-          inp.value = `我已选定版式参考【${picked.name}】（拓扑：${picked.topologyLabel}，题材：${picked.domainLabel}，画幅 ${picked.aspect}）。请先帮我按此版式的各个槽位检索或推荐统一画风的零件清单，再分步构建。`;
+          inp.value = `我已选定版式参考【${picked.name}】（拓扑：${picked.topologyLabel || ""}，题材：${picked.domainLabel || ""}，画幅 ${picked.aspect || ""}）。请先帮我按此版式的各个槽位检索或推荐统一画风的零件清单，再分步构建。`;
           inp.focus();
         }
-        showToast(`已锁定版式“${picked.name}”，可切换到 2·选素材 挑选零件`);
+        searchPanel?.classList.add("is-hidden");
+        setActiveAiStage("retrieve");
+        window.dispatchEvent(new CustomEvent("sfs:layout-locked", { detail: { layout: picked } }));
+        showToast(`已锁定框架“${picked.name}”，已切换至 2·选素材`);
       };
     });
   }
 
+  async function doMatchTopoLayouts({ cycleNext = false } = {}) {
+    const q = (searchInp?.value || document.getElementById("aiPromptInput")?.value || "").trim();
+    if (!q || !resultsHost) { showToast("请先输入课题主题或机制描述"); searchInp?.focus(); return; }
+    if (cycleNext && q === _topoQuery && _topoPool.length > 3) {
+      _topoOffset = (_topoOffset + 3) % _topoPool.length;
+      _renderTopoSlice();
+      return;
+    }
+    const topoBtn = document.getElementById("btnMatchTopoLayouts");
+    if (topoBtn) { topoBtn.disabled = true; topoBtn.textContent = "匹配中..."; }
+    resultsHost.innerHTML = `<div class="sec-sub" style="padding:8px 2px;">正在按“逻辑拓扑 × 题材族”匹配高契合版式...</div>`;
+    let r = { ok: false };
+    try {
+      r = await _postWithTimeout("/api/ai/prototypes", { intent: q, profile: "auto", topK: 9 }, 18000);
+    } finally {
+      if (topoBtn) { topoBtn.disabled = false; topoBtn.textContent = "拓扑版式"; }
+    }
+    if (r.timedOut) {
+      resultsHost.innerHTML = `<div class="ai-sr-empty"><div class="sec-sub">${escAttr(r.error)}</div><button type="button" class="btn-sm btn-xs ai" id="btnRetryTopo">重试匹配</button></div>`;
+      document.getElementById("btnRetryTopo")?.addEventListener("click", () => doMatchTopoLayouts({ cycleNext: false }));
+      return;
+    }
+    const matches = Array.isArray(r.matches) ? r.matches : [];
+    if (!r.ok || !matches.length) {
+      resultsHost.innerHTML = `<div class="sec-sub" style="padding:8px 2px;">暂未匹配到合适版式，可点“搜原图”联网检索真实期刊参考。</div>`;
+      return;
+    }
+    _topoQuery = q;
+    _topoPool = matches;
+    _topoOffset = cycleNext && matches.length > 1 ? 1 : 0;
+    _topoMeta = { topo: r.queryTopologyLabel || "", domain: r.queryDomainLabel || "" };
+    _renderTopoSlice();
+  }
+
   _runSearchFn = doAcademicSearch;
-  document.getElementById("btnMatchTopoLayouts")?.addEventListener("click", doMatchTopoLayouts);
+  _runTopoFn = doMatchTopoLayouts;
+  document.getElementById("btnMatchTopoLayouts")?.addEventListener("click", () => doMatchTopoLayouts({ cycleNext: false }));
   btnRunSearch?.addEventListener("click", () => doAcademicSearch({ deepAi: false, nextBatch: false }));
   searchInp?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doAcademicSearch({ deepAi: false, nextBatch: false }); } });
 }

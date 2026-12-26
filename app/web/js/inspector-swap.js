@@ -156,8 +156,8 @@ export function renderSameTypeSwapTab(body, fig) {
       ${renderProjectSwapTierHtml(fig, { isSwapMode: false })}
       <div class="sec">
         <div class="sec-hd"><span>同型互换说明</span><span class="sec-sub">点选元素激活</span></div>
-        <p class="sec-sub">点选画布上任意图片、图标、形状、文本框、图表或连线，右侧将按“本项目素材 → 通用科研高频件 → 严格同类内置素材”三层列出替换项，保字、保位、保比例。</p>
-        <button type="button" class="btn-sm btn-full" id="btnSwapSaveWholeFig">保存当前图为我的模板</button>
+        <p class="sec-sub">点选画布上任意图片、图标、形状、文本框、图表或连线，右侧将按“本项目与个人库 → 通用科研高频件 → 严格同类内置素材”三层列出替换项，保字、保位、保比例。</p>
+        <button type="button" class="btn-sm btn-full" id="btnSwapSaveWholeFig">带选项保存（模板 / 素材）</button>
       </div>`;
     bindProjectSwapTier(body, fig, {
       swapTargetId: "",

@@ -18,40 +18,29 @@ DEFAULT_GATE_CONFIG_PATH = APP_DIR / "gate_config.json"
 DEFAULT_CROP_CONFIG_PATH = APP_DIR / "benchmark_crop_config.json"
 
 MECHANICAL_KEYS = (
-    "overlapCount",
-    "textLineHitCount",
-    "textBorderHitCount",
-    "oobCount",
-    "stickFigureCount",
-    "placeholderDotCount",
+    "overlapCount", "textLineHitCount", "textBorderHitCount", "rawSvgCollisionCount",
+    "oobCount", "stickFigureCount", "placeholderDotCount",
 )
 
 DEFAULT_THRESHOLDS: Dict[str, Any] = {
+    "version": "2.0",
     "visualFidelity": {
-        "minColorHistCorr": 0.65,
-        "minTextureRatio": 0.45,
-        "minGrayCorr": 0.55,
-        "localPanelMinColorHistCorr": 0.60,
-        "localPanelMinTextureRatio": 0.40,
-        "localPanelMinGrayCorr": 0.50,
-        "watermarkVeilThreshold": 0.08,
-        "minWmRobustEdgeCorr": 0.50,
+        "minColorHistCorr": 0.65, "minTextureRatio": 0.45, "minGrayCorr": 0.55,
+        "localPanelMinColorHistCorr": 0.60, "localPanelMinTextureRatio": 0.40, "localPanelMinGrayCorr": 0.50,
+        "watermarkVeilThreshold": 0.08, "minWmRobustEdgeCorr": 0.50,
+        "strictWatermarkRegistryOnly": True, "maxTextureRatioWarn": 2.8,
     },
     "structural": {
-        "maxBorderedContainerNestingDepth": 2,
-        "maxContainerAreaRatio": 0.65,
-        "minFontSizePx": 8.0,
-        "minLineWidthPx": 0.5,
-        "minContainerDimPx": 24.0,
+        "maxBorderedContainerNestingDepth": 1, "maxContainerAreaRatio": 0.65,
+        "minFontSizePx": 8.0, "minLineWidthPx": 0.5, "minContainerDimPx": 24.0,
     },
     "exportLegibility": {
-        "minAcceptablePt": 5.0,
-        "recommendedPt": 7.0,
-        "targetsMm": {
-            "single_col_89mm": 89.0,
-            "nsfc_a4_154mm": 154.0,
-            "full_width_183mm": 183.0,
-        },
+        "minAcceptablePt": 5.0, "recommendedPt": 7.0,
+        "targetsMm": {"single_col_89mm": 89.0, "nsfc_a4_154mm": 154.0, "full_width_183mm": 183.0},
+    },
+    "enforcement": {
+        "structuralNesting": "hard", "structuralLegibility": "hard", "structuralLineWidth": "hard",
+        "structuralContainerArea": "warn", "visualFidelity": "hard",
     },
 }
 
@@ -66,7 +55,9 @@ def load_gate_config(config_path: Optional[pathlib.Path] = None) -> Dict[str, An
     merged = copy.deepcopy(DEFAULT_THRESHOLDS)
     loaded = load_json_checked(target, {}, LOGGER)
     if isinstance(loaded, dict):
-        for sec in ("visualFidelity", "structural", "exportLegibility"):
+        if loaded.get("version"):
+            merged["version"] = str(loaded["version"])
+        for sec in ("visualFidelity", "structural", "exportLegibility", "enforcement"):
             if isinstance(loaded.get(sec), dict):
                 merged[sec].update(loaded[sec])
     return merged
@@ -164,39 +155,14 @@ def resolve_compare_crop(
     cli_box = parse_crop_box(cli_crop)
     if cli_box is None:
         if reg_crop is not None:
-            return {
-                "crop": reg_crop,
-                "source": "config_fixed",
-                "fixed": True,
-                "label": "固定口径",
-                "configKey": reg_key,
-                "registeredCrop": reg_crop,
-            }
-        return {
-            "crop": None,
-            "source": "full_image",
-            "fixed": True,
-            "label": "全图固定口径",
-            "configKey": "",
-            "registeredCrop": None,
-        }
+            return {"crop": reg_crop, "source": "config_fixed", "fixed": True, "label": "固定口径", "configKey": reg_key, "registeredCrop": reg_crop}
+        return {"crop": None, "source": "full_image", "fixed": True, "label": "全图固定口径", "configKey": "", "registeredCrop": None}
 
     if reg_crop is not None and _crops_match(cli_box, reg_crop):
-        return {
-            "crop": cli_box,
-            "source": "config_fixed",
-            "fixed": True,
-            "label": "固定口径",
-            "configKey": reg_key,
-            "registeredCrop": reg_crop,
-        }
+        return {"crop": cli_box, "source": "config_fixed", "fixed": True, "label": "固定口径", "configKey": reg_key, "registeredCrop": reg_crop}
     return {
-        "crop": cli_box,
-        "source": "cli_adhoc",
-        "fixed": False,
-        "label": "非固定口径",
-        "configKey": reg_key,
-        "registeredCrop": reg_crop,
+        "crop": cli_box, "source": "cli_adhoc", "fixed": False, "label": "非固定口径",
+        "configKey": reg_key, "registeredCrop": reg_crop,
         "warning": "NON_FIXED_CROP_CALIBRATION: ad-hoc CLI --compare-crop does not match benchmark config; blocked from built-in promotion",
     }
 
@@ -261,9 +227,16 @@ def compute_visual_metrics_arrays(
     min_gray: float = 0.55,
     prefix: str = "",
     watermarked_ref: bool = False,
+    gate_cfg: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Compute visual fidelity metrics + watermark-robust structural metrics on float32 RGB arrays."""
     import numpy as np
+
+    vcfg = (gate_cfg or load_gate_config()).get("visualFidelity") or {}
+    veil_thr = float(vcfg.get("watermarkVeilThreshold", 0.08))
+    min_wm_edge = float(vcfg.get("minWmRobustEdgeCorr", 0.50))
+    strict_wm_only = bool(vcfg.get("strictWatermarkRegistryOnly", True))
+    max_tex_warn = float(vcfg.get("maxTextureRatioWarn", 2.8))
 
     diff = np.abs(a - b).mean(axis=2)
     mae = float(diff.mean())
@@ -273,20 +246,18 @@ def compute_visual_metrics_arrays(
     sa, sb = float(ga.std()), float(gb.std())
     corr = float(np.corrcoef(ga, gb)[0, 1]) if (sa > 1e-4 and sb > 1e-4) else 0.0
 
-    # Detect semi-transparent neutral-gray diagonal watermarks over white paper (e.g. #02/#17)
     sat_a = a.max(axis=2) - a.min(axis=2)
     sat_b = b.max(axis=2) - b.min(axis=2)
     veil_a = (ga2d >= 165.0) & (ga2d <= 242.0) & (sat_a <= 18.0)
     veil_b = (gb2d >= 165.0) & (gb2d <= 242.0) & (sat_b <= 18.0)
     wm_veil_ratio = float(veil_a.mean())
-    wm_detected = bool(watermarked_ref or wm_veil_ratio >= 0.08)
+    wm_detected = bool(watermarked_ref) if strict_wm_only else bool(watermarked_ref or wm_veil_ratio >= veil_thr)
 
     ga_clean = np.where(veil_a, 255.0, ga2d)
     gb_clean = np.where(veil_b, 255.0, gb2d)
     gac_f, gbc_f = ga_clean.ravel(), gb_clean.ravel()
     wm_robust_gray = float(np.corrcoef(gac_f, gbc_f)[0, 1]) if (float(gac_f.std()) > 1e-4 and float(gbc_f.std()) > 1e-4) else corr
 
-    # Watermark-robust coarse edge structure correlation (4x pooled gradient energy suppresses fine text/watermark jitter)
     if ga_clean.shape[0] >= 8 and ga_clean.shape[1] >= 8:
         gxa = np.abs(ga_clean[:, 1:] - ga_clean[:, :-1])[:-1, :]
         gya = np.abs(ga_clean[1:, :] - ga_clean[:-1, :])[:, :-1]
@@ -331,12 +302,15 @@ def compute_visual_metrics_arrays(
 
     tag = f"[{prefix}] " if prefix else ""
     warns: List[str] = []
+    soft_warns: List[str] = []
     if color_hist_corr < min_color:
         warns.append(f"{tag}LOW_COLOR_FIDELITY(colorHistCorr={color_hist_corr:.3f}<{min_color:.2f}): check colormap/palette drift")
     tex_pass = tex_ratio >= min_texture or (wm_detected and wm_robust_tex >= min_texture)
     if not tex_pass:
         warns.append(f"{tag}OVER_SMOOTHED_OR_SPARSE(textureRatio={tex_ratio:.2f}<{min_texture:.2f}): missing fine contour/spatial/heatmap detail")
-    struct_pass = corr >= min_gray or (wm_detected and (wm_robust_gray >= min_gray or wm_robust_edge >= 0.50))
+    if tex_ratio > max_tex_warn:
+        soft_warns.append(f"{tag}HIGH_TEXTURE_RATIO(textureRatio={tex_ratio:.2f}>{max_tex_warn:.2f}): crisp vector edges denser than reference (soft info)")
+    struct_pass = corr >= min_gray or (wm_detected and (wm_robust_gray >= min_gray or wm_robust_edge >= min_wm_edge))
     if not struct_pass:
         warns.append(f"{tag}LOW_STRUCTURAL_CORR(grayCorr={corr:.3f}<{min_gray:.2f}): layout/density diverges from reference")
     return {
@@ -350,6 +324,7 @@ def compute_visual_metrics_arrays(
         "wmRobustEdgeCorr": round(wm_robust_edge, 4),
         "wmRobustTextureRatio": round(wm_robust_tex, 3),
         "warnings": warns,
+        "softWarnings": soft_warns,
     }
 
 
@@ -400,15 +375,19 @@ def compute_local_panel_metrics(
     ren_arr: Any,
     regions: List[Dict[str, Any]],
     gate_cfg: Optional[Dict[str, Any]] = None,
+    *,
+    watermarked_ref: bool = False,
 ) -> Dict[str, Any]:
     """Evaluate visual fidelity on each cropped panel/ROI independently."""
-    cfg = (gate_cfg or load_gate_config()).get("visualFidelity") or {}
+    full_cfg = gate_cfg or load_gate_config()
+    cfg = full_cfg.get("visualFidelity") or {}
     min_c = float(cfg.get("localPanelMinColorHistCorr", 0.60))
     min_t = float(cfg.get("localPanelMinTextureRatio", 0.40))
     min_g = float(cfg.get("localPanelMinGrayCorr", 0.50))
     h_tot, w_tot = ref_arr.shape[:2]
     results: List[Dict[str, Any]] = []
     all_warns: List[str] = []
+    all_soft: List[str] = []
     for reg in regions:
         name = str(reg.get("name") or "panel")
         x0, y0, rw, rh = reg["bbox"]
@@ -422,10 +401,13 @@ def compute_local_panel_metrics(
             min_texture=min_t,
             min_gray=min_g,
             prefix=f"PANEL:{name}",
+            watermarked_ref=watermarked_ref,
+            gate_cfg=full_cfg,
         )
         results.append({"panel": name, "bbox": [x0, y0, x1 - x0, y1 - y0], **m})
         all_warns.extend(m["warnings"])
-    return {"panelMetrics": results, "localPanelWarnings": all_warns}
+        all_soft.extend(m.get("softWarnings") or [])
+    return {"panelMetrics": results, "localPanelWarnings": all_warns, "localPanelSoftWarnings": all_soft}
 
 
 def compute_structural_audit(
@@ -544,7 +526,7 @@ def compute_structural_audit(
         "minLineWidthPx": min_lw,
     }
     thresholds = {
-        "maxBorderedContainerNestingDepth": int(cfg.get("maxBorderedContainerNestingDepth", 2)),
+        "maxBorderedContainerNestingDepth": int(cfg.get("maxBorderedContainerNestingDepth", 1)),
         "maxContainerAreaRatio": float(cfg.get("maxContainerAreaRatio", 0.65)),
         "minFontSizePx": float(cfg.get("minFontSizePx", 8.0)),
         "minAcceptablePt": min_ok_pt,
@@ -552,11 +534,11 @@ def compute_structural_audit(
     }
     warnings: List[str] = []
     if max_depth > thresholds["maxBorderedContainerNestingDepth"]:
-        warnings.append(f"STRUCT_NESTING_DEPTH({max_depth}>{thresholds['maxBorderedContainerNestingDepth']})")
+        warnings.append(f"STRUCT_CONTAINER_NESTING({max_depth}>{thresholds['maxBorderedContainerNestingDepth']})")
     if area_ratio > thresholds["maxContainerAreaRatio"]:
         warnings.append(f"STRUCT_CONTAINER_AREA({area_ratio:.2f}>{thresholds['maxContainerAreaRatio']:.2f})")
     if min_fs is not None and min_fs < thresholds["minFontSizePx"]:
-        warnings.append(f"STRUCT_MIN_FONT({min_fs}px<{thresholds['minFontSizePx']}px)")
+        warnings.append(f"STRUCT_MIN_FONT_PX({min_fs}px<{thresholds['minFontSizePx']}px)")
     if min_pt_target is not None and min_pt_target < min_ok_pt:
         warnings.append(f"STRUCT_MIN_FONT_PT({min_pt_target}pt<{min_ok_pt}pt@{int(target_mm)}mm)")
     if min_lw is not None and min_lw < thresholds["minLineWidthPx"]:
@@ -613,14 +595,81 @@ def normalize_provenance(
     man_flag = bool(manual_modified) if manual_modified is not None else bool(base.get("manualModified", False))
     prof = str(style_profile_injected or base.get("styleProfileInjected") or "").strip()
     return {
-        "actor": eff_actor,
-        "entryPoint": eff_entry,
-        "manualModified": man_flag,
-        "externalScriptOps": ext_flag,
-        "sourceScript": src_script,
-        "styleProfileInjected": prof,
-        "updatedAt": _now_iso(),
+        "actor": eff_actor, "entryPoint": eff_entry, "manualModified": man_flag,
+        "externalScriptOps": ext_flag, "sourceScript": src_script,
+        "styleProfileInjected": prof, "updatedAt": _now_iso(),
     }
+
+
+def _struct_warning_rule_key(warn: str) -> str:
+    if warn.startswith(("STRUCT_CONTAINER_NESTING", "STRUCT_NESTING_DEPTH")):
+        return "structuralNesting"
+    if warn.startswith(("STRUCT_MIN_FONT_PT", "STRUCT_MIN_FONT_PX", "STRUCT_MIN_FONT(")):
+        return "structuralLegibility"
+    if warn.startswith("STRUCT_MIN_LINE_WIDTH"):
+        return "structuralLineWidth"
+    if warn.startswith("STRUCT_CONTAINER_AREA"):
+        return "structuralContainerArea"
+    return "structuralNesting"
+
+
+def _collect_visual_warnings(render_meta: Dict[str, Any], vcfg: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """Collect and re-verify global + local panel visual warnings and soft warnings."""
+    min_color = float(vcfg.get("minColorHistCorr", 0.65))
+    min_tex = float(vcfg.get("minTextureRatio", 0.45))
+    min_gray = float(vcfg.get("minGrayCorr", 0.55))
+    min_wm_edge = float(vcfg.get("minWmRobustEdgeCorr", 0.50))
+    max_tex_warn = float(vcfg.get("maxTextureRatioWarn", 2.8))
+    p_min_c = float(vcfg.get("localPanelMinColorHistCorr", 0.60))
+    p_min_t = float(vcfg.get("localPanelMinTextureRatio", 0.40))
+    p_min_g = float(vcfg.get("localPanelMinGrayCorr", 0.50))
+
+    vis_warns: List[str] = []
+    soft_warns: List[str] = []
+    for k in ("visualFidelityWarnings", "localPanelWarnings"):
+        for w in render_meta.get(k) or []:
+            ws = str(w).strip()
+            if ws and ws not in vis_warns:
+                vis_warns.append(ws)
+    for k in ("visualSoftWarnings", "localPanelSoftWarnings"):
+        for w in render_meta.get(k) or []:
+            ws = str(w).strip()
+            if ws and ws not in soft_warns:
+                soft_warns.append(ws)
+
+    def _check_block(m: Dict[str, Any], mc: float, mt: float, mg: float, tag: str) -> None:
+        c_v, t_v, g_v = m.get("colorHistCorr"), m.get("textureRatio"), m.get("grayCorr")
+        wm_d = bool(m.get("watermarkDetected"))
+        wm_g, wm_e, wm_t = m.get("wmRobustGrayCorr"), m.get("wmRobustEdgeCorr"), m.get("wmRobustTextureRatio")
+        wm_s_ok = wm_d and (
+            (isinstance(wm_g, (int, float)) and float(wm_g) >= mg)
+            or (isinstance(wm_e, (int, float)) and float(wm_e) >= min_wm_edge)
+        )
+        wm_t_ok = wm_d and isinstance(wm_t, (int, float)) and float(wm_t) >= mt
+        if isinstance(c_v, (int, float)) and float(c_v) < mc and not any(f"{tag}LOW_COLOR_FIDELITY" in w for w in vis_warns):
+            vis_warns.append(f"{tag}LOW_COLOR_FIDELITY(colorHistCorr={float(c_v):.3f}<{mc:.2f})")
+        if isinstance(t_v, (int, float)) and float(t_v) < mt and not wm_t_ok and not any(f"{tag}OVER_SMOOTHED_OR_SPARSE" in w for w in vis_warns):
+            vis_warns.append(f"{tag}OVER_SMOOTHED_OR_SPARSE(textureRatio={float(t_v):.2f}<{mt:.2f})")
+        if isinstance(t_v, (int, float)) and float(t_v) > max_tex_warn and not any(f"{tag}HIGH_TEXTURE_RATIO" in w for w in soft_warns):
+            soft_warns.append(f"{tag}HIGH_TEXTURE_RATIO(textureRatio={float(t_v):.2f}>{max_tex_warn:.2f})")
+        if isinstance(g_v, (int, float)) and float(g_v) < mg and not wm_s_ok and not any(f"{tag}LOW_STRUCTURAL_CORR" in w for w in vis_warns):
+            vis_warns.append(f"{tag}LOW_STRUCTURAL_CORR(grayCorr={float(g_v):.3f}<{mg:.2f})")
+
+    _check_block(render_meta, min_color, min_tex, min_gray, "")
+    for pm in render_meta.get("panelMetrics") or []:
+        if not isinstance(pm, dict):
+            continue
+        for w in pm.get("warnings") or []:
+            ws = str(w).strip()
+            if ws and ws not in vis_warns:
+                vis_warns.append(ws)
+        for sw in pm.get("softWarnings") or []:
+            sws = str(sw).strip()
+            if sws and sws not in soft_warns:
+                soft_warns.append(sws)
+        pname = str(pm.get("panel") or pm.get("name") or "panel")
+        _check_block(pm, p_min_c, p_min_t, p_min_g, f"[PANEL:{pname}] ")
+    return vis_warns, soft_warns
 
 
 def evaluate_acceptance_gate(
@@ -630,13 +679,21 @@ def evaluate_acceptance_gate(
     allow_draft: bool = False,
     gate_cfg: Optional[Dict[str, Any]] = None,
     require_fixed_crop: bool = True,
+    enforcement_override: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Hard gate unifying 6 mechanical metrics, visual fidelity metrics/warnings, local panel
-    warnings, fixed crop calibration, and auditable exception records."""
-    cfg = (gate_cfg or load_gate_config()).get("visualFidelity") or {}
-    min_color = float(cfg.get("minColorHistCorr", 0.65))
-    min_tex = float(cfg.get("minTextureRatio", 0.45))
-    min_gray = float(cfg.get("minGrayCorr", 0.55))
+    """Hard gate unifying 7 mechanical metrics, structural audit rules, visual fidelity + local
+    panel metrics, fixed crop calibration, configurable enforcement modes, and exceptions."""
+    full_cfg = gate_cfg or load_gate_config()
+    vcfg = full_cfg.get("visualFidelity") or {}
+    scfg = full_cfg.get("structural") or {}
+    ecfg = full_cfg.get("exportLegibility") or {}
+    enforcement = dict(DEFAULT_THRESHOLDS["enforcement"])
+    for src_map in (full_cfg.get("enforcement"), enforcement_override):
+        if isinstance(src_map, dict):
+            for ek, ev in src_map.items():
+                mode = str(ev or "").strip().lower()
+                if mode in ("hard", "warn", "off"):
+                    enforcement[ek] = mode
 
     mech_fails = {
         k: int(render_meta.get(k) or 0)
@@ -644,67 +701,109 @@ def evaluate_acceptance_gate(
         if int(render_meta.get(k) or 0) > 0
     }
 
-    vis_warns: List[str] = []
-    for w in render_meta.get("visualFidelityWarnings") or []:
-        ws = str(w).strip()
-        if ws and ws not in vis_warns:
-            vis_warns.append(ws)
-    for w in render_meta.get("localPanelWarnings") or []:
-        ws = str(w).strip()
-        if ws and ws not in vis_warns:
-            vis_warns.append(ws)
+    soft_warns: List[str] = []
+    struct_audit = render_meta.get("structuralAudit") if isinstance(render_meta.get("structuralAudit"), dict) else {}
+    raw_struct: List[str] = [str(w).strip() for w in (struct_audit.get("warnings") or []) if str(w).strip()]
+    sm = struct_audit.get("metrics") if isinstance(struct_audit.get("metrics"), dict) else {}
+    max_nest_lim = int(scfg.get("maxBorderedContainerNestingDepth", 1))
+    max_area_lim = float(scfg.get("maxContainerAreaRatio", 0.65))
+    min_fs_px_lim = float(scfg.get("minFontSizePx", 8.0))
+    min_fs_pt_lim = float(ecfg.get("minAcceptablePt", 5.0))
+    min_lw_lim = float(scfg.get("minLineWidthPx", 0.5))
+    if isinstance(sm.get("borderedContainerNestingDepth"), (int, float)) and int(sm["borderedContainerNestingDepth"]) > max_nest_lim:
+        if not any(_struct_warning_rule_key(w) == "structuralNesting" for w in raw_struct):
+            raw_struct.append(f"STRUCT_CONTAINER_NESTING({int(sm['borderedContainerNestingDepth'])}>{max_nest_lim})")
+    if isinstance(sm.get("containerAreaRatio"), (int, float)) and float(sm["containerAreaRatio"]) > max_area_lim:
+        if not any(_struct_warning_rule_key(w) == "structuralContainerArea" for w in raw_struct):
+            raw_struct.append(f"STRUCT_CONTAINER_AREA({float(sm['containerAreaRatio']):.2f}>{max_area_lim:.2f})")
+    if isinstance(sm.get("minFontSizePx"), (int, float)) and float(sm["minFontSizePx"]) < min_fs_px_lim:
+        if not any(w.startswith(("STRUCT_MIN_FONT_PX", "STRUCT_MIN_FONT(")) for w in raw_struct):
+            raw_struct.append(f"STRUCT_MIN_FONT_PX({float(sm['minFontSizePx'])}px<{min_fs_px_lim}px)")
+    if isinstance(sm.get("minFontSizePtAtTargetColumn"), (int, float)) and float(sm["minFontSizePtAtTargetColumn"]) < min_fs_pt_lim:
+        if not any(w.startswith("STRUCT_MIN_FONT_PT") for w in raw_struct):
+            raw_struct.append(f"STRUCT_MIN_FONT_PT({float(sm['minFontSizePtAtTargetColumn'])}pt<{min_fs_pt_lim}pt)")
+    if isinstance(sm.get("minLineWidthPx"), (int, float)) and float(sm["minLineWidthPx"]) < min_lw_lim:
+        if not any(_struct_warning_rule_key(w) == "structuralLineWidth" for w in raw_struct):
+            raw_struct.append(f"STRUCT_MIN_LINE_WIDTH({float(sm['minLineWidthPx'])}px<{min_lw_lim}px)")
 
-    # Re-verify raw numeric visual metrics even if visualFidelityWarnings list was omitted
-    c_val = render_meta.get("colorHistCorr")
-    t_val = render_meta.get("textureRatio")
-    g_val = render_meta.get("grayCorr")
-    wm_det = bool(render_meta.get("watermarkDetected"))
-    wm_gray = render_meta.get("wmRobustGrayCorr")
-    wm_edge = render_meta.get("wmRobustEdgeCorr")
-    wm_tex = render_meta.get("wmRobustTextureRatio")
-    min_wm_edge = float(cfg.get("minWmRobustEdgeCorr", 0.50))
-    wm_struct_ok = wm_det and (
-        (isinstance(wm_gray, (int, float)) and float(wm_gray) >= min_gray)
-        or (isinstance(wm_edge, (int, float)) and float(wm_edge) >= min_wm_edge)
-    )
-    wm_tex_ok = wm_det and isinstance(wm_tex, (int, float)) and float(wm_tex) >= min_tex
-    if isinstance(c_val, (int, float)) and float(c_val) < min_color and not any("LOW_COLOR_FIDELITY" in w for w in vis_warns):
-        vis_warns.append(f"LOW_COLOR_FIDELITY(colorHistCorr={float(c_val):.3f}<{min_color:.2f})")
-    if isinstance(t_val, (int, float)) and float(t_val) < min_tex and not wm_tex_ok and not any("OVER_SMOOTHED_OR_SPARSE" in w for w in vis_warns):
-        vis_warns.append(f"OVER_SMOOTHED_OR_SPARSE(textureRatio={float(t_val):.2f}<{min_tex:.2f})")
-    if isinstance(g_val, (int, float)) and float(g_val) < min_gray and not wm_struct_ok and not any("LOW_STRUCTURAL_CORR" in w for w in vis_warns):
-        vis_warns.append(f"LOW_STRUCTURAL_CORR(grayCorr={float(g_val):.3f}<{min_gray:.2f})")
+    struct_warns_kept: List[str] = []
+    struct_blocking: List[str] = []
+    for sw in raw_struct:
+        mode = enforcement.get(_struct_warning_rule_key(sw), "hard")
+        if mode == "off":
+            continue
+        struct_warns_kept.append(sw)
+        if mode == "hard":
+            struct_blocking.append(sw)
+        elif sw not in soft_warns:
+            soft_warns.append(sw)
 
     crop_cal = render_meta.get("cropCalibration") if isinstance(render_meta.get("cropCalibration"), dict) else {}
     crop_fixed = crop_cal.get("fixed", True) is not False
+    has_compare = bool(
+        any(isinstance(render_meta.get(k), (int, float)) for k in ("colorHistCorr", "textureRatio", "grayCorr", "mae"))
+        or (render_meta.get("visualFidelityWarnings") or [])
+        or (render_meta.get("localPanelWarnings") or [])
+        or (render_meta.get("panelMetrics") or [])
+        or str(render_meta.get("comparePath") or "").strip()
+        or str(crop_cal.get("source") or "") not in ("", "no_compare")
+    )
+
+    vis_warns_kept: List[str] = []
+    vis_blocking: List[str] = []
+    if has_compare:
+        raw_vis, raw_vis_soft = _collect_visual_warnings(render_meta, vcfg)
+        for sw in raw_vis_soft:
+            if sw not in soft_warns:
+                soft_warns.append(sw)
+        vis_mode = enforcement.get("visualFidelity", "hard")
+        if vis_mode != "off":
+            vis_warns_kept = list(raw_vis)
+            if vis_mode == "hard":
+                vis_blocking = list(raw_vis)
+            else:
+                for w in raw_vis:
+                    if w not in soft_warns:
+                        soft_warns.append(w)
 
     blocking_reasons: List[str] = []
     err_code = ""
     exc_used: Optional[Dict[str, Any]] = None
 
     if require_fixed_crop and not crop_fixed:
-        err_code = "ERR_NON_FIXED_CROP"
-        blocking_reasons.append(crop_cal.get("warning") or "Ad-hoc CLI --compare-crop is non-fixed calibration and cannot enter built-in library.")
+        crop_msg = crop_cal.get("warning") or "Ad-hoc CLI --compare-crop is non-fixed calibration and cannot enter built-in library."
+        if allow_draft:
+            if crop_msg not in soft_warns:
+                soft_warns.append(crop_msg)
+        else:
+            err_code = "ERR_NON_FIXED_CROP"
+            blocking_reasons.append(crop_msg)
 
     if mech_fails and not allow_draft:
         err_code = err_code or "ERR_TEMPLATE_GATE"
         blocking_reasons.append(f"Mechanical/geometric defects present: {mech_fails}")
 
-    if vis_warns and not allow_draft:
+    if (struct_blocking or vis_blocking) and not allow_draft:
         if exception is not None:
             ok_exc, exc_err, norm_exc = validate_exception_record(exception)
             if ok_exc and norm_exc is not None:
-                norm_exc["warningCodes"] = list(vis_warns)
+                norm_exc["warningCodes"] = list(struct_blocking) + list(vis_blocking)
                 exc_used = norm_exc
             else:
                 err_code = err_code or "ERR_EXCEPTION_INCOMPLETE"
                 blocking_reasons.append(exc_err)
         else:
-            err_code = err_code or "ERR_VISUAL_FIDELITY_GATE"
-            blocking_reasons.append(f"Unresolved visual fidelity warnings ({len(vis_warns)}): {'; '.join(vis_warns)}")
+            if struct_blocking:
+                err_code = err_code or "ERR_STRUCTURAL_GATE"
+                blocking_reasons.append(f"Structural gate violations ({len(struct_blocking)}): {'; '.join(struct_blocking)}")
+            if vis_blocking:
+                err_code = err_code or "ERR_VISUAL_FIDELITY_GATE"
+                blocking_reasons.append(f"Unresolved visual fidelity warnings ({len(vis_blocking)}): {'; '.join(vis_blocking)}")
 
     passed = len(blocking_reasons) == 0
-    if allow_draft and (mech_fails or vis_warns or not crop_fixed):
+    if allow_draft and not crop_fixed:
+        status = "draft_non_fixed_crop"
+    elif allow_draft and (mech_fails or struct_blocking or vis_blocking):
         status = "pending_review"
     elif not passed:
         status = "rejected"
@@ -714,14 +813,10 @@ def evaluate_acceptance_gate(
         status = "verified"
 
     return {
-        "passed": passed,
-        "status": status,
-        "code": "" if passed else (err_code or "ERR_TEMPLATE_GATE"),
-        "mechanicalFailures": mech_fails,
-        "visualWarnings": vis_warns,
-        "cropFixed": bool(crop_fixed),
-        "cropCalibration": crop_cal,
-        "exception": exc_used,
-        "structuralAudit": render_meta.get("structuralAudit") or {},
-        "blockingReasons": blocking_reasons,
+        "passed": passed, "status": status, "code": "" if passed else (err_code or "ERR_TEMPLATE_GATE"),
+        "enforcement": enforcement, "mechanicalFailures": mech_fails,
+        "structuralWarnings": struct_warns_kept, "structuralFailures": struct_blocking,
+        "visualWarnings": vis_warns_kept, "softWarnings": soft_warns,
+        "cropFixed": bool(crop_fixed), "cropCalibration": crop_cal,
+        "exception": exc_used, "structuralAudit": struct_audit, "blockingReasons": blocking_reasons,
     }

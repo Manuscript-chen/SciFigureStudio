@@ -1,23 +1,7 @@
 """Dual-Channel Built-in AI Academic Reference & Open-Access Figure Search Engine.
 
-Channel 1 (Primary Structured Open Access):
-  - Built-in AI search query expansion (`app/ai_prompts.py` PROMPT_VERSION) with
-    explicit visual-structure anchor keywords (`structural_keywords`).
-  - Europe PMC JSON Open-Access search with hard filtering of conference abstracts,
-    supplements, errata, and editorials.
-  - Parallel NCBI PMC article HTML `<figure>` parser scanning ALL figures per paper
-    and scoring caption-to-visual-structure relevance (penalizing unrelated plot types).
-
-Channel 2 (Wikimedia Structural Diagrams + Antigravity Web-Search Fallback):
-  - Triggered automatically whenever Channel 1 yields fewer than 2 HIGH-RELEVANCE
-    (`relevanceScore >= 6`) downloaded reference figures (not merely any 2 downloads!),
-    or when explicitly requested via `channel="web"`.
-  - Runs Wikimedia Commons diagram/illustration search + `agy` native web-search fallback
-    with real image magic-byte/resolution verification and automatic PMC blob resolution.
-
-Final Stage (Caption-Based Relevance Rerank):
-  - Ranks downloaded candidates by visual-structure relevance (and fast built-in AI
-    reranking when multiple downloaded hits exist) so the most on-topic figure is #1.
+Enforces strict 4.5s per-HTTP timeouts and hard 10s/14s wall-clock deadlines across Europe PMC,
+NCBI PMC, Wikimedia Commons, Openverse, local cache/specimen fallback, and optional AI expansion.
 """
 from __future__ import annotations
 
@@ -60,24 +44,17 @@ _GENERIC_PLOT_NOISE = (
 MIN_RELEVANCE_SCORE = 6
 
 
-def _http_get(url: str, timeout: int = 7, ua: str = BROWSER_UA) -> bytes:
-    if "wikimedia.org" in url:
-        from asset_search import _http_get as _throttled_wm_get  # shared 0.75s Wikimedia throttle + 429 retry
-        return _throttled_wm_get(url, timeout=timeout)
-    req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept": "*/*"})
-    for attempt in range(2):
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return resp.read()
-        except urllib.error.HTTPError as exc:
-            if exc.code in (429, 503) and attempt == 0:
-                time.sleep(1.4)
-                continue
-            raise
-    raise urllib.error.URLError("HTTP retry exhausted")
+def _rem() -> float:
+    from asset_search import _deadline_rem
+    return _deadline_rem()
 
 
-def _http_get_json(url: str, timeout: int = 12, ua: str = POLITE_BOT_UA) -> Dict[str, Any]:
+def _http_get(url: str, timeout: float = 4.5, ua: str = BROWSER_UA) -> bytes:
+    from asset_search import _http_get as _shared_http_get
+    return _shared_http_get(url, timeout=min(float(timeout or 4.5), 4.5), ua=ua)
+
+
+def _http_get_json(url: str, timeout: float = 4.5, ua: str = POLITE_BOT_UA) -> Dict[str, Any]:
     return json.loads(_http_get(url, timeout=timeout, ua=ua).decode("utf-8", errors="replace"))
 
 
@@ -262,55 +239,46 @@ def _deterministic_expand(topic: str, journal_hint: str, fig_type_hint: str) -> 
     }
 
 
-def _expand_query_with_builtin_ai(
-    agy_bin: str,
-    topic: str,
-    journal_hint: str,
-    fig_type_hint: str,
-) -> Dict[str, Any]:
-    """Invoke SciFigureStudio's built-in search prompt via local agy CLI for query expansion."""
-    prompt = build_search_expansion_prompt(topic, journal_hint, fig_type_hint)
+def _expand_query_with_builtin_ai(agy_bin: str, topic: str, journal_hint: str, fig_type_hint: str) -> Dict[str, Any]:
+    """Invoke SciFigureStudio's built-in search prompt via local agy CLI when deadline budget allows."""
     fallback = _deterministic_expand(topic, journal_hint, fig_type_hint)
-    if not agy_bin:
+    rem = _rem()
+    if not agy_bin or rem < 7.5:
         return {**fallback, "mode": "deterministic_fallback", "promptVersion": PROMPT_VERSION}
+    prompt = build_search_expansion_prompt(topic, journal_hint, fig_type_hint)
+    t_cap = max(2.5, min(4.0, rem - 5.5))
     try:
         proc = subprocess.run(
-            [agy_bin, "-p", prompt, "--output-format", "text", "--effort", "low", "--disable-slash-commands", "--print-timeout", "30s"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=38,
+            [agy_bin, "-p", prompt, "--output-format", "text", "--effort", "low", "--disable-slash-commands", "--print-timeout", f"{int(t_cap)}s"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=t_cap + 0.5,
         )
-        raw = (proc.stdout or "").strip()
-        m = re.search(r"\{.*\}", raw, flags=re.S)
+        m = re.search(r"\{.*\}", (proc.stdout or "").strip(), flags=re.S)
         if m:
             parsed = json.loads(m.group(0))
             if isinstance(parsed, dict) and parsed.get("english_queries"):
-                # Merge deterministic structural keywords with AI-generated structural keywords so core form never drops
                 ai_skw = [str(x) for x in parsed.get("structural_keywords", [])[:8]]
-                merged_skw = list(dict.fromkeys(ai_skw + fallback["structural_keywords"]))[:10]
                 return {
                     "english_queries": [str(x) for x in parsed.get("english_queries", [])[:4]],
                     "journal_filters": [str(x) for x in parsed.get("journal_filters", [])[:4]],
-                    "structural_keywords": merged_skw,
+                    "structural_keywords": list(dict.fromkeys(ai_skw + fallback["structural_keywords"]))[:10],
                     "figure_keywords": [str(x) for x in parsed.get("figure_keywords", [])[:8]],
                     "commons_queries": [str(x) for x in (parsed.get("commons_queries") or fallback["commons_queries"])[:3]],
                     "mode": "builtin_ai_prompt",
                     "promptVersion": PROMPT_VERSION,
                 }
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+    except (OSError, subprocess.SubprocessError, TimeoutError, json.JSONDecodeError) as exc:
         LOGGER.warning("Built-in AI search prompt expansion fell back: %s", exc)
     return {**fallback, "mode": "deterministic_fallback", "promptVersion": PROMPT_VERSION}
 
 
-def _extract_pmc_html_figures(
-    pmcid: str,
-    structural_kw: List[str],
-    fig_keywords: List[str],
-    paper_title: str = "",
-) -> List[Dict[str, Any]]:
+def _extract_pmc_html_figures(pmcid: str, structural_kw: List[str], fig_keywords: List[str], paper_title: str = "") -> List[Dict[str, Any]]:
     """Fetch NCBI PMC article HTML and parse ALL `<figure>` captions + hashed CDN image URLs."""
+    if _rem() <= 0.8:
+        return []
     url = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
     try:
-        html_txt = _http_get(url, timeout=9, ua=BROWSER_UA).decode("utf-8", errors="ignore")
-    except (urllib.error.URLError, OSError) as exc:
+        html_txt = _http_get(url, timeout=4.5, ua=BROWSER_UA).decode("utf-8", errors="ignore")
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
         LOGGER.debug("PMC HTML fetch failed for %s: %s", pmcid, exc)
         return []
 
@@ -356,34 +324,24 @@ def _extract_pmc_html_figures(
     return figs
 
 
-def _try_download_image(
-    urls: List[str],
-    out_dir: pathlib.Path,
-    stem: str,
-    min_bytes: int = 10240,
-) -> Optional[pathlib.Path]:
+def _try_download_image(urls: List[str], out_dir: pathlib.Path, stem: str, min_bytes: int = 10240) -> Optional[pathlib.Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     for u in urls:
+        if _rem() <= 0.6:
+            break
         if not u or not u.startswith(("http://", "https://")):
             continue
         try:
-            ua = POLITE_BOT_UA if "wikimedia.org" in u else BROWSER_UA
-            data = _http_get(u, timeout=10, ua=ua)
+            data = _http_get(u, timeout=4.5, ua=POLITE_BOT_UA if "wikimedia.org" in u else BROWSER_UA)
             if len(data) < min_bytes:
                 continue
-            if data[:3] == b"\xff\xd8\xff":
-                ext = ".jpg"
-            elif data[:8] == b"\x89PNG\r\n\x1a\n":
-                ext = ".png"
-            elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-                ext = ".webp"
-            else:
+            ext = ".jpg" if data[:3] == b"\xff\xd8\xff" else (".png" if data[:8] == b"\x89PNG\r\n\x1a\n" else (".webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else ""))
+            if not ext:
                 continue
-            safe = re.sub(r"[^a-zA-Z0-9_\-]", "_", stem)[:64]
-            target = out_dir / f"{safe}{ext}"
+            target = out_dir / f"{re.sub(r'[^a-zA-Z0-9_\-]', '_', stem)[:64]}{ext}"
             target.write_bytes(data)
             return target
-        except (urllib.error.URLError, OSError) as exc:
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
             LOGGER.debug("Image fetch skipped (%s): %s", u, exc)
     return None
 
@@ -391,8 +349,8 @@ def _try_download_image(
 _PMC_STATE = {"down_until": 0.0}
 
 
-def _search_europe_pmc(query: str, max_hits: int = 10, journal_filter: str = "") -> List[Dict[str, Any]]:
-    if time.monotonic() < _PMC_STATE["down_until"]:
+def _search_europe_pmc(query: str, max_hits: int = 10, journal_filter: str = "", sort_mode: str = "RELEVANCE") -> List[Dict[str, Any]]:
+    if _rem() <= 1.2 or time.monotonic() < _PMC_STATE["down_until"]:
         return []
     q_parts = [f"({query})", "OPEN_ACCESS:Y", "HAS_FT:Y", 'NOT (PUB_TYPE:"Meeting Abstracts" OR TITLE:"Abstracts from" OR TITLE:"Annual Meeting")']
     if journal_filter:
@@ -400,12 +358,9 @@ def _search_europe_pmc(query: str, max_hits: int = 10, journal_filter: str = "")
         if jf:
             q_parts.append(f'JOURNAL:"{jf}"')
     q_enc = urllib.parse.quote(" AND ".join(q_parts))
-    url = (
-        f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?"
-        f"query={q_enc}&format=json&pageSize={max_hits}&resultType=core&sort=RELEVANCE"
-    )
+    url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?query={q_enc}&format=json&pageSize={max_hits}&resultType=core&sort={sort_mode}"
     try:
-        data = _http_get_json(url, timeout=14, ua=POLITE_BOT_UA)
+        data = _http_get_json(url, timeout=4.5, ua=POLITE_BOT_UA)
         raw = (data.get("resultList") or {}).get("result") or []
         return [
             a for a in raw
@@ -414,106 +369,76 @@ def _search_europe_pmc(query: str, max_hits: int = 10, journal_filter: str = "")
                 str(a.get("journalTitle") or ((a.get("journalInfo") or {}).get("journal") or {}).get("title") or ""),
             )
         ]
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
-        if isinstance(exc, urllib.error.HTTPError) and exc.code in (429, 503):
-            _PMC_STATE["down_until"] = time.monotonic() + 120.0
+    except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
+        if isinstance(exc, TimeoutError) or (isinstance(exc, urllib.error.HTTPError) and exc.code in (429, 503)):
+            _PMC_STATE["down_until"] = time.monotonic() + 90.0
         LOGGER.warning("Europe PMC query failed (%s): %s", query, exc)
         return []
 
 
-def _search_wikimedia_commons(
-    query: str,
-    structural_kw: List[str],
-    fig_kw: List[str],
-    max_hits: int = 4,
-) -> List[Dict[str, Any]]:
-    q_enc = urllib.parse.quote(query)
+def _search_wikimedia_commons(query: str, structural_kw: List[str], fig_kw: List[str], max_hits: int = 4, batch: int = 0) -> List[Dict[str, Any]]:
+    if _rem() <= 1.0:
+        return []
+    off_p = f"&gsroffset={max(0, int(batch or 0)) * max(4, max_hits)}" if batch > 0 else ""
     url = (
         f"https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6"
-        f"&gsrsearch={q_enc}&gsrlimit={min(max_hits * 2, 10)}"
+        f"&gsrsearch={urllib.parse.quote(query)}&gsrlimit={min(max_hits * 2, 10)}{off_p}"
         f"&prop=imageinfo&iiprop=url|extmetadata|size|mime&iiurlwidth=1200&format=json"
     )
     try:
-        data = _http_get_json(url, timeout=12, ua=POLITE_BOT_UA)
+        data = _http_get_json(url, timeout=4.5, ua=POLITE_BOT_UA)
         pages = (data.get("query") or {}).get("pages") or {}
         out = []
         for p in sorted(pages.values(), key=lambda x: int(x.get("index", 999))):
             ii = (p.get("imageinfo") or [{}])[0]
-            meta = ii.get("extmetadata") or {}
-            mime = str(ii.get("mime") or "").lower()
-            title = str(p.get("title") or "").replace("File:", "")
-            thumb = ii.get("thumburl") or ii.get("url") or ""
-            if not thumb or not any(m in mime for m in ("image/jpeg", "image/png", "image/svg", "image/webp")):
-                continue
-            if title.lower().endswith((".pdf", ".djvu", ".ogg", ".webm", ".tif", ".tiff")):
+            meta, mime = ii.get("extmetadata") or {}, str(ii.get("mime") or "").lower()
+            title, thumb = str(p.get("title") or "").replace("File:", ""), ii.get("thumburl") or ii.get("url") or ""
+            if not thumb or not any(m in mime for m in ("image/jpeg", "image/png", "image/svg", "image/webp")) or title.lower().endswith((".pdf", ".djvu", ".ogg", ".webm", ".tif", ".tiff")):
                 continue
             cap = _clean_html((meta.get("ImageDescription") or {}).get("value", ""))[:260]
             if re.search(r"\b(thesis|dissertation|master.?s|ph\.?d|book\s+cover|title\s+page)\b", f"{title} {cap}", flags=re.I):
                 continue
             rel = _score_figure_text(f"{title} {cap}", structural_kw, fig_kw)
             out.append({
-                "channel": "wikimedia",
-                "source": "Wikimedia Commons",
-                "title": title,
-                "journal": "Wikimedia Commons",
-                "year": "",
-                "doi": "",
-                "pmcid": "",
-                "license": (meta.get("LicenseShortName") or {}).get("value", "CC"),
-                "caption": cap,
-                "imageUrls": [thumb],
-                "pageUrl": ii.get("descriptionurl", ""),
-                "relevanceScore": rel,
-                "score": rel + 2,
+                "channel": "wikimedia", "source": "Wikimedia Commons", "title": title, "journal": "Wikimedia Commons",
+                "year": "", "doi": "", "pmcid": "", "license": (meta.get("LicenseShortName") or {}).get("value", "CC"),
+                "caption": cap, "imageUrls": [thumb], "pageUrl": ii.get("descriptionurl", ""),
+                "relevanceScore": rel, "score": rel + 2,
             })
         out.sort(key=lambda x: x["relevanceScore"], reverse=True)
         return out[:max_hits]
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+    except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
         LOGGER.warning("Wikimedia Commons query failed (%s): %s", query, exc)
         return []
 
 
 def _search_agy_web_fallback(
-    agy_bin: str,
-    topic: str,
-    journal_hint: str,
-    fig_type_hint: str,
-    structural_kw: List[str],
-    fig_keywords: List[str],
-    cache_dir: pathlib.Path,
-    download: bool,
+    agy_bin: str, topic: str, journal_hint: str, fig_type_hint: str,
+    structural_kw: List[str], fig_keywords: List[str], cache_dir: pathlib.Path, download: bool,
 ) -> List[Dict[str, Any]]:
-    """Channel 2: Invoke Antigravity native web search fallback and verify real downloadable images."""
-    if not agy_bin:
+    """Channel 2: Antigravity native web search fallback bounded strictly by remaining deadline."""
+    rem = _rem()
+    if not agy_bin or rem < 4.5:
         return []
     prompt = build_web_search_fallback_prompt(topic, journal_hint, fig_type_hint)
+    t_cap = max(3.0, min(5.0, rem - 1.2))
     try:
         proc = subprocess.run(
-            [
-                agy_bin, "-p", prompt,
-                "--output-format", "text",
-                "--mode", "auto",
-                "--dangerously-skip-permissions",
-                "--effort", "low",
-                "--disable-slash-commands",
-                "--print-timeout", "75s",
-            ],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
+            [agy_bin, "-p", prompt, "--output-format", "text", "--mode", "auto", "--dangerously-skip-permissions", "--effort", "low", "--disable-slash-commands", "--print-timeout", f"{int(t_cap)}s"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=t_cap + 0.5,
         )
-        raw = (proc.stdout or "").strip()
-        m = re.search(r"\{.*\}", raw, flags=re.S)
+        m = re.search(r"\{.*\}", (proc.stdout or "").strip(), flags=re.S)
         if not m:
             return []
-        parsed = json.loads(m.group(0))
-        items = parsed.get("candidates") or []
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        items = (json.loads(m.group(0)) or {}).get("candidates") or []
+    except (OSError, subprocess.SubprocessError, TimeoutError, json.JSONDecodeError) as exc:
         LOGGER.warning("Antigravity web fallback search failed: %s", exc)
         return []
 
     out: List[Dict[str, Any]] = []
     for idx, c in enumerate(items[:5], start=1):
-        if not isinstance(c, dict):
-            continue
+        if _rem() <= 0.8 or not isinstance(c, dict):
+            break
         title = str(c.get("title") or topic)
         if _is_junk_paper(title, str(c.get("journal") or "")):
             continue
@@ -599,32 +524,27 @@ def _process_pmc_article(
 
 
 def _rerank_candidates_with_builtin_ai(
-    agy_bin: str,
-    topic: str,
-    fig_type_hint: str,
-    candidates: List[Dict[str, Any]],
+    agy_bin: str, topic: str, fig_type_hint: str, candidates: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Fast caption/title relevance reranker promoting the most visually faithful diagram to #1."""
+    """Fast caption/title relevance reranker bounded strictly by remaining deadline."""
     dl = [c for c in candidates if c.get("localPath")]
-    if not agy_bin or len(dl) < 2:
+    rem = _rem()
+    if not agy_bin or len(dl) < 2 or rem < 3.5:
         return candidates
     brief = [
         {
-            "idx": i,
-            "channel": c.get("channel", ""),
-            "journal": c.get("journal", ""),
-            "title": (c.get("title") or "")[:110],
-            "figureLabel": c.get("figureLabel", ""),
-            "caption": (c.get("caption") or "")[:200],
-            "heuristicScore": c.get("relevanceScore", 0),
+            "idx": i, "channel": c.get("channel", ""), "journal": c.get("journal", ""),
+            "title": (c.get("title") or "")[:110], "figureLabel": c.get("figureLabel", ""),
+            "caption": (c.get("caption") or "")[:200], "heuristicScore": c.get("relevanceScore", 0),
         }
         for i, c in enumerate(dl[:8])
     ]
     prompt = build_search_rerank_prompt(topic, fig_type_hint, json.dumps(brief, ensure_ascii=False))
+    t_cap = max(2.0, min(3.5, rem - 0.5))
     try:
         proc = subprocess.run(
-            [agy_bin, "-p", prompt, "--output-format", "text", "--effort", "low", "--disable-slash-commands", "--print-timeout", "28s"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=35,
+            [agy_bin, "-p", prompt, "--output-format", "text", "--effort", "low", "--disable-slash-commands", "--print-timeout", f"{int(t_cap)}s"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=t_cap + 0.5,
         )
         m = re.search(r"\{.*\}", (proc.stdout or "").strip(), flags=re.S)
         if m:
@@ -642,36 +562,32 @@ def _rerank_candidates_with_builtin_ai(
                 for i, c in enumerate(dl):
                     if i not in used:
                         picked.append(c)
-                rest = [c for c in candidates if not c.get("localPath")]
-                return picked + rest
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+                return picked + [c for c in candidates if not c.get("localPath")]
+    except (OSError, subprocess.SubprocessError, TimeoutError, json.JSONDecodeError) as exc:
         LOGGER.debug("Search candidate rerank skipped: %s", exc)
     return candidates
 
 
 def _append_open_asset_fallback(
-    candidates: List[Dict[str, Any]],
-    channels_used: List[str],
-    topic: str,
-    en_queries: List[str],
-    cache_dir: pathlib.Path,
-    download: bool,
-    max_results: int,
+    candidates: List[Dict[str, Any]], channels_used: List[str], topic: str, en_queries: List[str],
+    cache_dir: pathlib.Path, download: bool, max_results: int, batch: int = 0,
 ) -> None:
-    """Cached Wikimedia SVG/bitmap + Openverse diagram search so common topics never come back empty."""
+    """Cached Wikimedia SVG/bitmap + Openverse diagram search bounded by wall-clock deadline."""
     have = len([c for c in candidates if c.get("localPath") or not download])
-    if have >= max(2, max_results // 2):
+    if have >= max(2, max_results // 2) or _rem() <= 0.8:
         return
     from asset_search import _search_commons_assets, _search_openverse
     seen = {str(c.get("imageUrl") or "") for c in candidates}
     base = (en_queries or [topic])[0]
-    plans = [("wikimedia", base, "photo"), ("wikimedia_svg", base, "svg"), ("openverse", base, ""), ("wikimedia", f"{base} diagram", "photo")]
+    plans = [("openverse", base, ""), ("wikimedia", base, "photo"), ("wikimedia_svg", base, "svg")] if batch > 0 else [
+        ("wikimedia", base, "photo"), ("wikimedia_svg", base, "svg"), ("openverse", base, ""), ("wikimedia", f"{base} diagram", "photo")
+    ]
     for ch_name, q, kind in plans:
-        if len([c for c in candidates if c.get("localPath") or not download]) >= max_results:
+        if _rem() <= 0.8 or len([c for c in candidates if c.get("localPath") or not download]) >= max_results:
             break
         try:
-            hits = _search_openverse(cache_dir, q, max_results=4, download=download) if ch_name == "openverse" else _search_commons_assets(cache_dir, q, kind=kind, max_results=4, download=download)
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+            hits = _search_openverse(cache_dir, q, max_results=4, download=download, batch=batch) if ch_name == "openverse" else _search_commons_assets(cache_dir, q, kind=kind, max_results=4, download=download, batch=batch)
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError) as exc:
             LOGGER.warning("Open asset fallback %s failed (%s): %s", ch_name, q, exc)
             continue
         if ch_name not in channels_used:
@@ -692,6 +608,80 @@ def _append_open_asset_fallback(
             })
 
 
+def _append_local_fallback(
+    candidates: List[Dict[str, Any]], channels_used: List[str], topic: str,
+    cache_dir: pathlib.Path, download: bool, max_results: int, excl_set: set[str],
+) -> None:
+    """Instant zero-network fallback using local Pro Specimens + cached search figures when remote times out."""
+    if len(candidates) >= min(2, max_results):
+        return
+    from asset_search import _search_specimens_pro
+    seen_p = {str(c.get("localPath") or "") for c in candidates if c.get("localPath")}
+    for sp in _search_specimens_pro(cache_dir, topic, max_results=max_results, download=download):
+        lp = str(sp.get("localPath") or "")
+        if lp in excl_set or str(sp.get("id") or "") in excl_set or (lp and lp in seen_p):
+            continue
+        if "local_specimen" not in channels_used:
+            channels_used.append("local_specimen")
+        candidates.append({
+            "channel": "local_specimen", "source": "本地内置科研组件", "title": str(sp.get("title") or topic),
+            "journal": "SciFigureStudio 内置库", "year": "", "doi": "", "pmcid": "", "license": str(sp.get("license") or "CC0"),
+            "figureLabel": str(sp.get("title") or topic)[:48], "caption": str(sp.get("title") or topic),
+            "imageUrl": "", "pageUrl": "", "localPath": lp, "specimenId": str(sp.get("specimenId") or sp.get("id") or ""),
+            "relevanceScore": 4, "score": 6, "matchedQuery": topic,
+        })
+        if lp:
+            seen_p.add(lp)
+    if len(candidates) < max_results:
+        try:
+            from bioicons_catalog import query_bioicons, _bio_cache_dir, _shared_bio_cache_dir, BUNDLED_SVG_DIR, _safe_slug
+            bq = query_bioicons(cache_dir.parent.parent, q=topic, page=1, page_size=max_results, offline_only=True)
+            for bi in (bq.get("items") or []):
+                slug = _safe_slug(str(bi.get("id") or ""))
+                found_f = next((d / f"{slug}.svg" for d in (_bio_cache_dir(cache_dir.parent.parent), _shared_bio_cache_dir(), BUNDLED_SVG_DIR) if (d / f"{slug}.svg").exists()), None)
+                if not found_f:
+                    continue
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                dst = cache_dir / f"bio_{slug}.svg"
+                if not dst.exists():
+                    dst.write_bytes(found_f.read_bytes())
+                sp_s = str(dst)
+                if sp_s in excl_set or sp_s in seen_p:
+                    continue
+                if "local_bioicon" not in channels_used:
+                    channels_used.append("local_bioicon")
+                candidates.append({
+                    "channel": "local_bioicon", "source": "本地 Bioicons 科研矢量", "title": str(bi.get("name") or topic),
+                    "journal": "Bioicons 离线库", "year": "", "doi": "", "pmcid": "", "license": str(bi.get("license") or "CC-BY").upper(),
+                    "figureLabel": str(bi.get("name") or topic)[:48], "caption": f"离线矢量：{bi.get('name')} ({bi.get('category')})",
+                    "imageUrl": "", "pageUrl": "", "localPath": sp_s, "relevanceScore": 4, "score": 6, "matchedQuery": topic,
+                })
+                seen_p.add(sp_s)
+                if len(candidates) >= max_results:
+                    break
+        except Exception as exc:
+            LOGGER.debug("Local bioicons fallback skipped: %s", exc)
+    if len(candidates) < max_results and cache_dir.exists():
+        toks = [w for w in re.split(r"[\s,/_-]+", topic.lower()) if len(w) >= 2]
+        imgs = [p for p in sorted(cache_dir.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True) if p.is_file() and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and p.stat().st_size >= 4096]
+        scored_imgs = sorted(imgs, key=lambda p: (-sum(1 for t in toks if t in p.stem.lower()), -p.stat().st_mtime))
+        for p in scored_imgs:
+            sp_s = str(p)
+            if sp_s in excl_set or sp_s in seen_p:
+                continue
+            if "local_cache" not in channels_used:
+                channels_used.append("local_cache")
+            candidates.append({
+                "channel": "local_cache", "source": "本地历史缓存参考图", "title": p.stem,
+                "journal": "项目缓存", "year": "", "doi": "", "pmcid": "", "license": "Cached",
+                "figureLabel": p.stem[:48], "caption": f"本地已缓存参考图：{p.stem}",
+                "imageUrl": "", "pageUrl": "", "localPath": sp_s, "relevanceScore": 3, "score": 4, "matchedQuery": topic,
+            })
+            seen_p.add(sp_s)
+            if len(candidates) >= max_results:
+                break
+
+
 def run_builtin_ai_search(
     project_dir: pathlib.Path,
     query: str,
@@ -707,130 +697,144 @@ def run_builtin_ai_search(
     exclude_urls: Optional[List[str]] = None,
     batch: int = 0,
 ) -> Dict[str, Any]:
-    """Execute SciFigureStudio's Dual-Channel academic reference figure search pipeline."""
+    """Execute Dual-Channel academic reference figure search with strict 10s/14s wall-clock deadline."""
     q_clean = str(query or "").strip()
     if not q_clean:
-        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "Search query cannot be empty."}
+        return {"ok": False, "code": "ERR_BAD_REQUEST", "error": "检索关键词不能为空。"}
 
+    from asset_search import _DL_LOCAL
     batch_n = max(0, int(batch or 0))
     excl_set = {str(x).strip() for x in (exclude_urls or []) if str(x).strip()}
+    is_deep = bool(batch_n > 0 or channel == "web")
+    deadline = time.monotonic() + (14.0 if is_deep else 10.0)
+    prev_dl = getattr(_DL_LOCAL, "ts", None)
+    _DL_LOCAL.ts = deadline
 
     def _is_excluded(cand: Dict[str, Any]) -> bool:
         if not excl_set:
             return False
-        for k in ("imageUrl", "localPath", "pmcid", "pageUrl"):
-            v = str(cand.get(k) or "").strip()
-            if v and v in excl_set:
-                return True
-        return False
-
-    expanded = _expand_query_with_builtin_ai(agy_bin if use_ai_expand else "", q_clean, journal_hint, fig_type_hint)
-    expanded, query_meta = augment_search_expansion(f"{q_clean} {fig_type_hint}".strip(), expanded)
-    en_queries = list(expanded.get("english_queries") or [q_clean])
-    if batch_n > 0 and len(en_queries) > 1:
-        rot = batch_n % len(en_queries)
-        en_queries = en_queries[rot:] + en_queries[:rot]
-    j_filters = expanded.get("journal_filters") or []
-    structural_kw = expanded.get("structural_keywords") or []
-    fig_keywords = expanded.get("figure_keywords") or []
+        return any(str(cand.get(k) or "").strip() in excl_set for k in ("imageUrl", "localPath", "pmcid", "pageUrl") if str(cand.get(k) or "").strip())
 
     cache_dir = project_dir / "drafts" / "ai_search_cache"
     candidates: List[Dict[str, Any]] = []
     channels_used: List[str] = []
-    fetch_cap = max_results + min(18, len(excl_set) + batch_n * max_results)
+    fetch_cap = max_results + min(12, len(excl_set) + batch_n * 4)
 
-    if channel != "web":
-        channels_used.append("oa_pmc")
-        seen_pmc: set[str] = set()
-        raw_arts: List[tuple[Dict[str, Any], str]] = []
-        pmc_hits = min(20, 8 + batch_n * 4)
-        for jf in j_filters[:2]:
-            for art in _search_europe_pmc(en_queries[0], max_hits=pmc_hits, journal_filter=jf):
-                pmcid = str(art.get("pmcid") or "").strip()
-                if pmcid and pmcid not in seen_pmc and pmcid not in excl_set:
-                    seen_pmc.add(pmcid)
-                    raw_arts.append((art, f"{en_queries[0]} [JOURNAL:{jf}]"))
-        for eq in en_queries[:4]:
-            if len(raw_arts) >= fetch_cap * 2:
-                break
-            for art in _search_europe_pmc(eq, max_hits=pmc_hits):
-                pmcid = str(art.get("pmcid") or "").strip()
-                if pmcid and pmcid not in seen_pmc and pmcid not in excl_set:
-                    seen_pmc.add(pmcid)
-                    raw_arts.append((art, eq))
+    try:
+        expanded = _expand_query_with_builtin_ai(agy_bin if use_ai_expand else "", q_clean, journal_hint, fig_type_hint)
+        expanded, query_meta = augment_search_expansion(f"{q_clean} {fig_type_hint}".strip(), expanded)
+        en_queries = list(expanded.get("english_queries") or [q_clean])
+        commons_qs = list(expanded.get("commons_queries") or [en_queries[0]])
+        if batch_n > 0 and len(en_queries) > 1:
+            rot = batch_n % len(en_queries)
+            en_queries = en_queries[rot:] + en_queries[:rot]
+        if batch_n > 0 and len(commons_qs) > 1:
+            rot_c = batch_n % len(commons_qs)
+            commons_qs = commons_qs[rot_c:] + commons_qs[:rot_c]
+        j_filters = expanded.get("journal_filters") or []
+        structural_kw = expanded.get("structural_keywords") or []
+        fig_keywords = expanded.get("figure_keywords") or []
 
-        with ThreadPoolExecutor(max_workers=6) as ex:
-            futs = [
-                ex.submit(_process_pmc_article, art, structural_kw, fig_keywords, cache_dir, download, mq)
-                for art, mq in raw_arts[: max(8, min(18, fetch_cap * 2))]
-            ]
-            for fut in as_completed(futs):
+        if channel != "web" and _rem() > 1.2:
+            channels_used.append("oa_pmc")
+            seen_pmc: set[str] = set()
+            raw_arts: List[tuple[Dict[str, Any], str]] = []
+            pmc_hits = min(14, 8 + batch_n * 3)
+            sort_mode = "CITED desc" if batch_n == 1 else ("P_PDATE_D desc" if batch_n >= 2 else "RELEVANCE")
+            if batch_n == 0:
+                for jf in j_filters[:1]:
+                    if _rem() <= 2.5:
+                        break
+                    for art in _search_europe_pmc(en_queries[0], max_hits=pmc_hits, journal_filter=jf):
+                        pmcid = str(art.get("pmcid") or "").strip()
+                        if pmcid and pmcid not in seen_pmc and pmcid not in excl_set:
+                            seen_pmc.add(pmcid)
+                            raw_arts.append((art, f"{en_queries[0]} [JOURNAL:{jf}]"))
+            for eq in en_queries[:2]:
+                if len(raw_arts) >= fetch_cap * 2 or _rem() <= 2.2:
+                    break
+                for art in _search_europe_pmc(eq, max_hits=pmc_hits, sort_mode=sort_mode):
+                    pmcid = str(art.get("pmcid") or "").strip()
+                    if pmcid and pmcid not in seen_pmc and pmcid not in excl_set:
+                        seen_pmc.add(pmcid)
+                        raw_arts.append((art, eq))
+
+            if raw_arts and _rem() > 1.5:
+                def _pmc_worker(art_a: Dict[str, Any], mq_a: str) -> Optional[Dict[str, Any]]:
+                    _DL_LOCAL.ts = deadline
+                    return _process_pmc_article(art_a, structural_kw, fig_keywords, cache_dir, download, mq_a)
+
+                ex = ThreadPoolExecutor(max_workers=6)
                 try:
-                    item = fut.result()
-                except Exception as exc:
-                    LOGGER.warning("PMC article worker skipped: %s", exc)
-                    continue
-                if item and not _is_excluded(item):
-                    candidates.append(item)
+                    futs = [ex.submit(_pmc_worker, art, mq) for art, mq in raw_arts[: max(6, min(12, fetch_cap * 2))]]
+                    for fut in as_completed(futs, timeout=max(0.5, _rem() - 1.5)):
+                        try:
+                            item = fut.result()
+                        except Exception as exc:
+                            LOGGER.warning("PMC article worker skipped: %s", exc)
+                            continue
+                        if item and not _is_excluded(item):
+                            candidates.append(item)
+                except TimeoutError:
+                    LOGGER.info("PMC article fetch hit search deadline for %r", q_clean)
+                finally:
+                    ex.shutdown(wait=False, cancel_futures=True)
 
-        # Penalize cross-domain PMC hits before checking high-relevance threshold!
+            candidates = apply_topology_rerank(query_meta, candidates)
+            rel_dl = len([c for c in candidates if c.get("localPath") and c.get("domainCompatible", True) and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
+            if (rel_dl < 2 or batch_n > 0) and _rem() > 1.2:
+                channels_used.append("wikimedia")
+                for cq in commons_qs[:2]:
+                    if _rem() <= 1.0:
+                        break
+                    for item in _search_wikimedia_commons(cq, structural_kw, fig_keywords, max_hits=min(6, 3 + batch_n * 2), batch=batch_n):
+                        if _rem() <= 0.8:
+                            break
+                        img_u = (item.get("imageUrls") or [""])[0]
+                        if img_u in excl_set:
+                            continue
+                        local_p = _try_download_image(item["imageUrls"], cache_dir, f"wc_{item['title']}") if download else None
+                        item["localPath"] = str(local_p) if local_p else ""
+                        item["imageUrl"], item["figureLabel"], item["matchedQuery"] = img_u, item["title"][:48], cq
+                        if local_p:
+                            item["score"] = item.get("score", 1) + 3
+                        if not _is_excluded(item):
+                            candidates.append(item)
+
+        _append_open_asset_fallback(candidates, channels_used, q_clean, en_queries, cache_dir, download, max(max_results, fetch_cap), batch=batch_n)
+        candidates = [c for c in candidates if not _is_excluded(c)]
         candidates = apply_topology_rerank(query_meta, candidates)
-        rel_dl = len([c for c in candidates if c.get("localPath") and c.get("domainCompatible", True) and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
-        if rel_dl < 2 or batch_n > 0:
-            channels_used.append("wikimedia")
-            for cq in (expanded.get("commons_queries") or [en_queries[0]])[:3]:
-                for item in _search_wikimedia_commons(cq, structural_kw, fig_keywords, max_hits=min(8, 3 + batch_n * 2)):
-                    img_u = (item.get("imageUrls") or [""])[0]
-                    if img_u in excl_set:
-                        continue
-                    local_p = _try_download_image(item["imageUrls"], cache_dir, f"wc_{item['title']}") if download else None
-                    item["localPath"] = str(local_p) if local_p else ""
-                    item["imageUrl"] = img_u
-                    item["figureLabel"] = item["title"][:48]
-                    item["matchedQuery"] = cq
-                    if local_p:
-                        item["score"] = item.get("score", 1) + 3
-                    if not _is_excluded(item):
-                        candidates.append(item)
+        rel_dl_after = len([c for c in candidates if c.get("localPath") and c.get("domainCompatible", True) and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
+        if (channel == "web" or (use_web_fallback and (rel_dl_after < 2 or (batch_n > 0 and len(candidates) < max_results)))) and agy_bin and _rem() >= 4.5:
+            channels_used.append("agy_web_fallback")
+            candidates.extend([w for w in _search_agy_web_fallback(agy_bin, q_clean, journal_hint, fig_type_hint, structural_kw, fig_keywords, cache_dir, download) if not _is_excluded(w)])
 
-    # Trigger Channel 2 (Antigravity Web-Search Fallback) when high-relevance OA hits < 2 OR channel=="web"
-    _append_open_asset_fallback(candidates, channels_used, q_clean, en_queries, cache_dir, download, max(max_results, fetch_cap))
-    candidates = [c for c in candidates if not _is_excluded(c)]
-    candidates = apply_topology_rerank(query_meta, candidates)
-    rel_dl_after = len([c for c in candidates if c.get("localPath") and c.get("domainCompatible", True) and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE])
-    if (channel == "web" or (use_web_fallback and (rel_dl_after < 2 or (batch_n > 0 and len(candidates) < max_results)))) and agy_bin:
-        channels_used.append("agy_web_fallback")
-        web_items = _search_agy_web_fallback(
-            agy_bin, q_clean, journal_hint, fig_type_hint, structural_kw, fig_keywords, cache_dir, download,
-        )
-        candidates.extend([w for w in web_items if not _is_excluded(w)])
+        candidates = apply_topology_rerank(query_meta, candidates)
+        if agy_bin and use_ai_expand and _rem() >= 3.5:
+            compat = [c for c in candidates if c.get("domainCompatible", True)]
+            incompat = [c for c in candidates if not c.get("domainCompatible", True)]
+            candidates = (_rerank_candidates_with_builtin_ai(agy_bin, q_clean, fig_type_hint, compat) if len(compat) >= 2 else compat) + incompat
+    finally:
+        _DL_LOCAL.ts = prev_dl
 
-    candidates = apply_topology_rerank(query_meta, candidates)
-    if agy_bin and use_ai_expand:
-        compat = [c for c in candidates if c.get("domainCompatible", True)]
-        incompat = [c for c in candidates if not c.get("domainCompatible", True)]
-        candidates = (_rerank_candidates_with_builtin_ai(agy_bin, q_clean, fig_type_hint, compat) if len(compat) >= 2 else compat) + incompat
-
+    timed_out = time.monotonic() >= deadline - 0.6
+    _append_local_fallback(candidates, channels_used, q_clean, cache_dir, download, max_results, excl_set)
     top = candidates[:max_results]
+    notice = ""
+    has_remote = any(c.get("channel") in ("oa_pmc", "wikimedia", "wikimedia_svg", "openverse", "agy_web_fallback") for c in top)
+    if timed_out:
+        notice = "部分在线文献图库响应较慢，已优先展示时限内找到的参考图及本地缓存/内置素材。" if top else "当前网络访问在线学术图库超时，请稍后重试或直接导入本地参考图。"
+    elif not has_remote and top:
+        notice = "远程文献图库暂无更多新批次结果，已为您补充本地缓存与内置科研参考素材。" if batch_n > 0 else "当前网络暂无法连接在线学术图库，已为您优先展示本地缓存与内置科研参考素材。"
     return {
-        "ok": True,
-        "query": q_clean,
-        "batch": batch_n,
-        "excludedCount": len(excl_set),
-        "hasMore": len(candidates) > len(top),
-        "promptVersion": PROMPT_VERSION,
-        "topology": query_meta["topology"],
-        "topologyLabel": query_meta["topologyLabel"],
-        "domainFamily": query_meta["domainFamily"],
-        "domainLabel": query_meta["domainLabel"],
-        "channelsUsed": channels_used,
-        "expansionMode": expanded.get("mode", ""),
-        "expandedQueries": en_queries,
-        "journalFilters": j_filters,
-        "structuralKeywords": structural_kw,
-        "figureKeywords": fig_keywords,
+        "ok": True, "query": q_clean, "batch": batch_n, "timedOut": timed_out, "notice": notice,
+        "excludedCount": len(excl_set), "hasMore": len(candidates) > len(top), "promptVersion": PROMPT_VERSION,
+        "topology": query_meta["topology"], "topologyLabel": query_meta["topologyLabel"],
+        "domainFamily": query_meta["domainFamily"], "domainLabel": query_meta["domainLabel"],
+        "channelsUsed": channels_used, "expansionMode": expanded.get("mode", ""),
+        "expandedQueries": en_queries, "journalFilters": j_filters,
+        "structuralKeywords": structural_kw, "figureKeywords": fig_keywords,
         "highRelevanceCount": len([c for c in top if c.get("localPath") and c.get("domainCompatible", True) and int(c.get("relevanceScore") or 0) >= MIN_RELEVANCE_SCORE]),
         "downloadedCount": len([c for c in top if c.get("localPath")]),
-        "count": len(top),
-        "results": top,
+        "count": len(top), "results": top,
     }

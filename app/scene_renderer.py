@@ -28,6 +28,7 @@ from acceptance_gate import (
     parse_regions_arg,
     resolve_compare_crop,
 )
+from guard_prefs import effective_gate_enforcement
 
 LOGGER = logging.getLogger("scifigure.renderer")
 _RENDER_CONCURRENCY = max(1, min(4, int(os.environ.get("SCIFIGURE_RENDER_CONCURRENCY", "2") or 2)))
@@ -147,14 +148,18 @@ def _make_diff_diagnostics(
         color_hist_corr = full_m["colorHistCorr"]
         tex_ratio = full_m["textureRatio"]
         vis_warns: List[str] = list(full_m["warnings"])
+        vis_soft: List[str] = list(full_m.get("softWarnings") or [])
 
         panel_diag = (
-            compute_local_panel_metrics(a, b, compare_regions, gate_cfg=gate_cfg)
-            if compare_regions else {"panelMetrics": [], "localPanelWarnings": []}
+            compute_local_panel_metrics(a, b, compare_regions, gate_cfg=gate_cfg, watermarked_ref=watermarked_ref)
+            if compare_regions else {"panelMetrics": [], "localPanelWarnings": [], "localPanelSoftWarnings": []}
         )
         for lw in panel_diag["localPanelWarnings"]:
             if lw not in vis_warns:
                 vis_warns.append(lw)
+        for lsw in panel_diag.get("localPanelSoftWarnings") or []:
+            if lsw not in vis_soft:
+                vis_soft.append(lsw)
 
         # 50/50 transparent blend (left) + colorized residual map (right)
         overlay = Image.blend(ref_im, ren_im, 0.5)
@@ -206,13 +211,51 @@ def _make_diff_diagnostics(
             "wmRobustEdgeCorr": full_m.get("wmRobustEdgeCorr"),
             "wmRobustTextureRatio": full_m.get("wmRobustTextureRatio"),
             "visualFidelityWarnings": vis_warns,
+            "visualSoftWarnings": vis_soft,
             "panelMetrics": panel_diag["panelMetrics"],
             "localPanelWarnings": panel_diag["localPanelWarnings"],
+            "localPanelSoftWarnings": panel_diag.get("localPanelSoftWarnings") or [],
             "topHotspots": hotspots,
         }
     except Exception as exc:  # noqa: BLE001 - optional visual diagnostic
         LOGGER.warning("Diff diagnostic build skipped: %s", exc)
         return {}
+
+
+def _dedupe_overlaps(geo_overlaps: List[Dict[str, Any]], raw_overlaps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Deduplicate overlaps between geo.overlapPairs and raw_svg_text_overlaps by pair key & bbox proximity."""
+    merged: List[Dict[str, Any]] = []
+    seen_exact: set[tuple[str, str]] = set()
+    seen_boxes: List[tuple[tuple[str, str], float, float, float, float]] = []
+
+    def _keys(item: Dict[str, Any]) -> tuple[tuple[str, str], tuple[str, str]]:
+        ids = item.get("ids") if isinstance(item.get("ids"), (list, tuple)) and len(item["ids"]) >= 2 else None
+        a_k = str(ids[0]) if ids else str(item.get("a") or item.get("aId") or "")
+        b_k = str(ids[1]) if ids else str(item.get("b") or item.get("bId") or "")
+        a_own = str(item.get("aId") or a_k.split("#", 1)[0])
+        b_own = str(item.get("bId") or b_k.split("#", 1)[0])
+        exact = (a_k, b_k) if a_k <= b_k else (b_k, a_k)
+        owner = (a_own, b_own) if a_own <= b_own else (b_own, a_own)
+        return exact, owner
+
+    for item in list(geo_overlaps or []) + list(raw_overlaps or []):
+        if not isinstance(item, dict):
+            continue
+        exact_k, owner_k = _keys(item)
+        if exact_k in seen_exact:
+            continue
+        ix, iy = float(item.get("x", 0.0)), float(item.get("y", 0.0))
+        iw, ih = float(item.get("w", 0.0)), float(item.get("h", 0.0))
+        dup_box = any(
+            ok == owner_k and abs(ix - sx) <= 4.0 and abs(iy - sy) <= 4.0 and abs(iw - sw) <= 4.0 and abs(ih - sh) <= 4.0
+            for ok, sx, sy, sw, sh in seen_boxes
+        )
+        if dup_box:
+            continue
+        seen_exact.add(exact_k)
+        seen_boxes.append((owner_k, ix, iy, iw, ih))
+        merged.append(item)
+    return merged
 
 
 def render_live_figure(
@@ -228,6 +271,7 @@ def render_live_figure(
     auto_panels: bool = True,
     crop_config_path: Optional[pathlib.Path] = None,
     scale: float = 2.0,
+    venue_spec: str = "",
 ) -> Dict[str, Any]:
     """Load the live SciFigureStudio page in headless Chromium, extract true SVG + DOM geometry,
     sync real bboxes back into scene.json, and export PNG (+ optional side-by-side comparison)."""
@@ -387,15 +431,28 @@ def render_live_figure(
                                         }
                                     }
                                 }
-                                // Top-level bare text colliding with raw_svg internal stroked paths/shapes
+                                // Top-level bare text + raw_svg internal <text> colliding with raw_svg stroked paths/shapes
                                 const topBareTexts = texts.filter((t) => !t.hasBg);
                                 const rawPathHitSeen = new Set();
                                 for (const g of Array.from(svgEl.querySelectorAll("#contentLayer g.svg-atom"))) {
                                     const vid = g.getAttribute("data-bid") || "";
-                                    if (!vid.startsWith("add_vec_") || g.getAttribute("data-hidden") === "1" || !topBareTexts.length) continue;
+                                    if (!vid.startsWith("add_vec_") || g.getAttribute("data-hidden") === "1") continue;
                                     let gb = null;
                                     try { gb = mapBox(g); } catch (e) {}
-                                    const candTexts = gb ? topBareTexts.filter((t) => !(gb.x + gb.width < t.b.x - 2 || gb.x > t.b.x + t.b.width + 2 || gb.y + gb.height < t.b.y - 2 || gb.y > t.b.y + t.b.height + 2)) : topBareTexts;
+                                    const topCands = gb ? topBareTexts.filter((t) => !(gb.x + gb.width < t.b.x - 2 || gb.x > t.b.x + t.b.width + 2 || gb.y + gb.height < t.b.y - 2 || gb.y > t.b.y + t.b.height + 2)) : topBareTexts;
+                                    const internalCands = [];
+                                    Array.from(g.querySelectorAll("text")).forEach((tEl, ti) => {
+                                        const csT = getComputedStyle(tEl);
+                                        if (csT.display === "none" || csT.visibility === "hidden" || parseFloat(csT.opacity || "1") < 0.02) return;
+                                        if (tEl.getAttribute("data-halo") === "true" || (tEl.getAttribute("paint-order") || "").startsWith("stroke")) return;
+                                        const txt = (tEl.textContent || "").trim();
+                                        if (!txt) return;
+                                        try {
+                                            const tb = mapBox(tEl);
+                                            if (tb && tb.width > 1.5 && tb.height > 1.5) internalCands.push({ bid: `${vid}#t${ti}`, b: tb, txt: txt.slice(0, 24), isInternal: true });
+                                        } catch (e) {}
+                                    });
+                                    const candTexts = topCands.concat(internalCands);
                                     if (!candTexts.length) continue;
                                     for (const sEl of Array.from(g.querySelectorAll("path, line, polyline, polygon, rect, circle, ellipse"))) {
                                         if (sEl.getAttribute("data-hit-pad") === "1") continue;
@@ -412,17 +469,19 @@ def render_live_figure(
                                         const ctm = sEl.getCTM();
                                         if (!sb || !ctm || !rctm) continue;
                                         const m = rctm.inverse().multiply(ctm);
+                                        const tag = sEl.tagName.toLowerCase();
                                         const steps = Math.max(12, Math.min(72, Math.ceil((len * (Math.hypot(m.a, m.b) || 1)) / 6)));
                                         for (const t of candTexts) {
                                             const pk = `${t.bid}|${vid}`;
                                             if (rawPathHitSeen.has(pk)) continue;
                                             if (sb.x + sb.width < t.b.x || sb.x > t.b.x + t.b.width || sb.y + sb.height < t.b.y || sb.y > t.b.y + t.b.height) continue;
+                                            if ((tag === "rect" || tag === "polygon") && t.b.x >= sb.x + 1.5 && t.b.x + t.b.width <= sb.x + sb.width - 1.5 && t.b.y >= sb.y + 1.5 && t.b.y + t.b.height <= sb.y + sb.height - 1.5) continue;
                                             for (let k = 0; k <= steps; k++) {
                                                 const lp = sEl.getPointAtLength((len * k) / steps);
                                                 const wx = m.a * lp.x + m.c * lp.y + m.e, wy = m.b * lp.x + m.d * lp.y + m.f;
                                                 if (wx > t.b.x + 1 && wx < t.b.x + t.b.width - 1 && wy > t.b.y + 1 && wy < t.b.y + t.b.height - 1) {
                                                     rawPathHitSeen.add(pk);
-                                                    rawSvgPathHits.push({ textId: t.bid, text: t.txt, connId: vid, rawSvgId: vid, shapeTag: sEl.tagName.toLowerCase(), kind: "raw_svg_path_hit" });
+                                                    rawSvgPathHits.push({ textId: t.bid, text: t.txt, connId: vid, rawSvgId: vid, shapeTag: tag, kind: t.isInternal ? "raw_svg_internal_path_hit" : "raw_svg_path_hit" });
                                                     break;
                                                 }
                                             }
@@ -603,7 +662,7 @@ def render_live_figure(
                 sc["geometry"] = clean_geo
                 store.save_scene(fig_id, sc, bump_version=False)
 
-        overlaps = list(geo.get("overlapPairs") or []) + raw_svg_text_overlaps
+        overlaps = _dedupe_overlaps(geo.get("overlapPairs") or [], raw_svg_text_overlaps)
         text_line_hits = text_line_hits + raw_svg_path_hits
         raw_svg_collisions = raw_svg_text_overlaps + raw_svg_path_hits
         oob_count = 0
@@ -617,8 +676,12 @@ def render_live_figure(
 
         gate_cfg = load_gate_config()
         sc_for_audit = store.get_scene(fig_id)
-        injected_profile = str((sc_for_audit.get("meta") or {}).get("styleProfileInjected") or "")
-        structural_audit = compute_structural_audit(structural_raw, vw, vh, gate_cfg=gate_cfg, style_profile=injected_profile)
+        sc_meta_read = sc_for_audit.get("meta") if isinstance(sc_for_audit.get("meta"), dict) else {}
+        injected_profile = str(sc_meta_read.get("styleProfileInjected") or "")
+        eff_venue = str(venue_spec or sc_meta_read.get("venueSpec") or "").strip()
+        structural_audit = compute_structural_audit(
+            structural_raw, vw, vh, gate_cfg=gate_cfg, style_profile=injected_profile, venue_spec=eff_venue,
+        )
         crop_cal = resolve_compare_crop(compare_ref, compare_crop, fig_key=fig_id, config_path=crop_config_path) if compare_ref else {"crop": None, "source": "no_compare", "fixed": True, "label": "无参考图"}
         eff_crop = crop_cal.get("crop")
         is_wm_ref = is_watermarked_reference(compare_ref, fig_key=fig_id, config_path=crop_config_path) if compare_ref else False
@@ -637,7 +700,8 @@ def render_live_figure(
 
         cmp_path_str = ""
         diff_diag: Dict[str, Any] = {}
-        if compare_ref and compare_ref.exists():
+        has_live_compare = bool(compare_ref and compare_ref.exists())
+        if has_live_compare:
             cmp_target = compare_out or (preview_dir / f"{safe}_compare.png")
             if _make_side_by_side(compare_ref, png_bytes, cmp_target, compare_crop=eff_crop):
                 cmp_path_str = str(cmp_target)
@@ -648,39 +712,48 @@ def render_live_figure(
                 watermarked_ref=is_wm_ref,
             )
 
+        last_render_summary = {
+            "renderedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "width": vw,
+            "height": vh,
+            "elementCount": len(bbox_map),
+            "overlapCount": len(overlaps),
+            "textLineHitCount": len(text_line_hits),
+            "textCrossingLineCount": len(text_line_hits),
+            "rawSvgCollisionCount": len(raw_svg_collisions),
+            "textBorderHitCount": len(text_border_hits),
+            "stickFigureCount": len(stick_warnings),
+            "placeholderDotCount": len(dot_warnings),
+            "oobCount": oob_count,
+            "cropCalibration": crop_cal,
+            "structuralAudit": structural_audit,
+            "mae": diff_diag.get("mae"),
+            "grayCorr": diff_diag.get("grayCorr"),
+            "colorHistCorr": diff_diag.get("colorHistCorr"),
+            "textureRatio": diff_diag.get("textureRatio"),
+            "watermarkDetected": diff_diag.get("watermarkDetected"),
+            "watermarkVeilRatio": diff_diag.get("watermarkVeilRatio"),
+            "wmRobustGrayCorr": diff_diag.get("wmRobustGrayCorr"),
+            "wmRobustEdgeCorr": diff_diag.get("wmRobustEdgeCorr"),
+            "wmRobustTextureRatio": diff_diag.get("wmRobustTextureRatio"),
+            "visualFidelityWarnings": diff_diag.get("visualFidelityWarnings") or [],
+            "visualSoftWarnings": diff_diag.get("visualSoftWarnings") or [],
+            "panelMetrics": diff_diag.get("panelMetrics") or [],
+            "localPanelWarnings": diff_diag.get("localPanelWarnings") or [],
+            "localPanelSoftWarnings": diff_diag.get("localPanelSoftWarnings") or [],
+        }
+        gate_eval = evaluate_acceptance_gate(
+            last_render_summary,
+            gate_cfg=gate_cfg,
+            enforcement_override=effective_gate_enforcement(builtin=has_live_compare),
+        )
+        last_render_summary["gateEvaluation"] = gate_eval
+
         with store._lock:
             sc_m = store.get_scene(fig_id)
             meta_obj = sc_m.setdefault("meta", {})
             prov = normalize_provenance(meta_obj.get("provenance"))
             meta_obj["provenance"] = prov
-            last_render_summary = {
-                "renderedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "width": vw,
-                "height": vh,
-                "elementCount": len(bbox_map),
-                "overlapCount": len(overlaps),
-                "textLineHitCount": len(text_line_hits),
-                "textCrossingLineCount": len(text_line_hits),
-                "rawSvgCollisionCount": len(raw_svg_collisions),
-                "textBorderHitCount": len(text_border_hits),
-                "stickFigureCount": len(stick_warnings),
-                "placeholderDotCount": len(dot_warnings),
-                "oobCount": oob_count,
-                "cropCalibration": crop_cal,
-                "structuralAudit": structural_audit,
-                "mae": diff_diag.get("mae"),
-                "grayCorr": diff_diag.get("grayCorr"),
-                "colorHistCorr": diff_diag.get("colorHistCorr"),
-                "textureRatio": diff_diag.get("textureRatio"),
-                "watermarkDetected": diff_diag.get("watermarkDetected"),
-                "watermarkVeilRatio": diff_diag.get("watermarkVeilRatio"),
-                "wmRobustGrayCorr": diff_diag.get("wmRobustGrayCorr"),
-                "wmRobustEdgeCorr": diff_diag.get("wmRobustEdgeCorr"),
-                "wmRobustTextureRatio": diff_diag.get("wmRobustTextureRatio"),
-                "visualFidelityWarnings": diff_diag.get("visualFidelityWarnings") or [],
-                "panelMetrics": diff_diag.get("panelMetrics") or [],
-                "localPanelWarnings": diff_diag.get("localPanelWarnings") or [],
-            }
             meta_obj["lastRender"] = last_render_summary
             store.save_scene(fig_id, sc_m, bump_version=False)
 
@@ -712,8 +785,8 @@ def render_live_figure(
             "placeholderDotCount": len(dot_warnings),
             "placeholderDotWarnings": dot_warnings[:8],
             "oobCount": oob_count,
+            "gateEvaluation": gate_eval,
         }
-        result["gateEvaluation"] = evaluate_acceptance_gate(result, gate_cfg=gate_cfg)
         return result
     except Exception as exc:  # noqa: BLE001 - catches Playwright TimeoutError and OS/render faults cleanly
         LOGGER.error("Live canvas render failed (%s): %s", fig_id, exc)

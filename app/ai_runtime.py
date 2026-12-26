@@ -293,7 +293,8 @@ def resolve_ref_image_file(project_dir: pathlib.Path, raw_path: str) -> Tuple[Op
     clean = str(raw_path or "").strip()
     if not clean:
         return None, ""
-    ok_p, _, resolved = validate_safe_path(clean, must_exist=True, expect_dir=False, allow_extensions=ALLOWED_REF_EXTS)
+    preview_exts = ALLOWED_REF_EXTS | {".svg"}
+    ok_p, _, resolved = validate_safe_path(clean, must_exist=True, expect_dir=False, allow_extensions=preview_exts)
     if not ok_p or resolved is None:
         return None, ""
     drafts_root = (project_dir / "drafts").resolve()
@@ -301,7 +302,7 @@ def resolve_ref_image_file(project_dir: pathlib.Path, raw_path: str) -> Tuple[Op
         resolved.resolve().relative_to(drafts_root)
     except ValueError:
         return None, ""
-    mime_map = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+    mime_map = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml"}
     return resolved, mime_map.get(resolved.suffix.lower(), "application/octet-stream")
 
 

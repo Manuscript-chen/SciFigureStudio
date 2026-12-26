@@ -50,9 +50,9 @@ from server_helpers import EventHub, launch_desktop_window, open_local_folder, p
 from server_routes_extra import (
     handle_asset_preview_file, handle_bioicons_fetch, handle_bioicons_index, handle_bioicons_preview,
     handle_figure_delete, handle_figure_duplicate, handle_figure_import, handle_figure_rename,
-    handle_figure_restore, handle_figure_trash_list, handle_import_shortlist, handle_project_asset_file,
-    handle_project_assets_delete, handle_project_assets_list, handle_project_assets_save,
-    handle_save_asset_to_project, handle_studio_asset_file,
+    handle_figure_restore, handle_figure_trash_list, handle_guards_config_get, handle_guards_config_post,
+    handle_import_shortlist, handle_project_asset_file, handle_project_assets_delete, handle_project_assets_list,
+    handle_project_assets_save, handle_save_asset_to_project, handle_save_template, handle_studio_asset_file,
 )
 from storage_guard import APP_VERSION, SAFE_ASSET_NAME_RE, SAFE_CSS_NAME_RE, SAFE_JS_NAME_RE, is_loopback_address, is_valid_host_header, is_valid_origin_header, validate_safe_path
 from templates_store import TemplatesStore
@@ -502,6 +502,7 @@ def make_handler(rt: AppRuntime):
                 if (qs.get("warmup") or [""])[0] == "1":
                     rt.agy_pool.warmup(rt.store.project_dir, fid)
                 return self._send_json(rt.agy_cfg.snapshot(rt.store.project_dir, fid, force_refresh=(qs.get("refresh") or [""])[0] == "1"))
+            if path == "/api/guards/config": st_gc, res_gc = handle_guards_config_get(rt); return self._send_json(res_gc, st_gc)
             if path == "/api/ai/status":
                 rid = (qs.get("runId") or [""])[0]
                 return self._send_json(rt.jobs.get(rid))
@@ -662,11 +663,8 @@ def make_handler(rt: AppRuntime):
                 fid = body.get("figId") or rt.active_fig_id
                 res = rt.store.save_back_original_svg(fid, str(body.get("svg", "")))
                 return self._send_json(res, 200 if res.get("ok") else 400)
-            if path == "/api/templates":
-                res = rt.templates.save_template(body)
-                if res.get("ok"):
-                    rt.hub.broadcast("templates_updated", {"id": (res.get("template") or {}).get("id", ""), "updatedAt": (res.get("template") or {}).get("updatedAt", 0)})
-                return self._send_json(res, 200 if res.get("ok") else 400)
+            if path == "/api/templates": st_st, res_st = handle_save_template(rt, body); return self._send_json(res_st, st_st)
+            if path == "/api/guards/config": st_gp2, res_gp2 = handle_guards_config_post(rt, body); return self._send_json(res_gp2, st_gp2)
             if path == "/api/templates/delete":
                 res = rt.templates.delete_template(str(body.get("id") or ""))
                 if res.get("ok"):

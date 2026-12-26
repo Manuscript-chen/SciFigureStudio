@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from acceptance_gate import evaluate_acceptance_gate, load_gate_config
 from ai_prompts import PROMPT_VERSION
+from guard_prefs import effective_gate_enforcement
 from storage_guard import APP_VERSION, atomic_write_json, atomic_write_text
 
 LOGGER = logging.getLogger("scifigure.state")
@@ -69,7 +70,10 @@ def _scan_run_metas(results_dir: pathlib.Path, tpl_by_id: Optional[Dict[str, str
             continue
         ren = raw.get("render") if isinstance(raw.get("render"), dict) else raw
         exc_rec = raw.get("exception") if isinstance(raw.get("exception"), dict) else None
-        gate = evaluate_acceptance_gate(ren, exception=exc_rec, allow_draft=False, require_fixed_crop=False)
+        gate = evaluate_acceptance_gate(
+            ren, exception=exc_rec, allow_draft=False, require_fixed_crop=True,
+            enforcement_override=effective_gate_enforcement(builtin=True),
+        )
         fid = str(raw.get("figureId") or raw.get("stem") or raw.get("id") or meta_path.stem.replace("_run_meta", ""))
         tid = str(raw.get("templateId") or "")
         claimed = str(raw.get("status") or raw.get("templateStatus") or tmap.get(tid) or prog_status.get(fid) or ("verified" if raw.get("aiOk") and not gate["mechanicalFailures"] else ""))
@@ -105,7 +109,15 @@ def _scan_builtin_templates() -> List[Dict[str, Any]]:
             continue
         metrics = t.get("renderMetrics") or t.get("metrics") or {}
         if isinstance(metrics, dict) and metrics:
-            gate = evaluate_acceptance_gate(metrics, exception=t.get("exception"), allow_draft=False, require_fixed_crop=False)
+            merged_m = dict(metrics)
+            if "cropCalibration" not in merged_m and isinstance(t.get("cropCalibration"), dict):
+                merged_m["cropCalibration"] = t["cropCalibration"]
+            if "structuralAudit" not in merged_m and isinstance(t.get("structuralAudit"), dict):
+                merged_m["structuralAudit"] = t["structuralAudit"]
+            gate = evaluate_acceptance_gate(
+                merged_m, exception=t.get("exception"), allow_draft=False, require_fixed_crop=True,
+                enforcement_override=effective_gate_enforcement(builtin=True),
+            )
             auth_status = gate["status"]
         else:
             auth_status = str(t.get("status") or "verified")

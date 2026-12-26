@@ -1,29 +1,33 @@
 /* Multi-Panel Composer Modal & Panel Container Inspector UI — Crafted Operate-Mode Redesign */
 
 import {
-  PANEL_PRESETS, applyCustomGridLayout, equalizePanels, fitItemsIntoPanel,
-  formatPanelKey, importFigureIntoPanel, reindexPanels,
+  PANEL_PRESETS, applyCustomGridLayout, clearPanelContents, equalizePanels, figItemCount, fitItemsIntoPanel,
+  formatPanelKey, importFigureIntoPanel, quickStitchExistingFigures, reindexPanels, setPanelsBorderHidden,
 } from "/js/panel-layout-ops.js";
 import { APP, apiPost, bindImeGuard, commitChange, escAttr, getCurFig, getScene, pushHistory, showToast } from "/js/state.js";
 import { mountCustomDropdown } from "/js/ui-dropdown.js";
 
 let _cb = { createBlankFigure: null, fitViewport: () => {}, openChartModal: null };
 let _panelDrops = [];
+let _inspPanelDrop = null;
 const _builder = {
-  presetId: "grid_2x2",
-  rows: 2,
-  cols: 2,
-  width: 1080,
-  height: 760,
-  margin: 24,
-  gutter: 18,
-  labelStyle: "lower",
+  presetId: "grid_2x2", rows: 2, cols: 2, width: 1080, height: 760, margin: 24, gutter: 18,
+  labelStyle: "lower", hideBorders: false,
+  caption: { enabled: false, text: "", height: 68, includeInExport: true, fontSize: 12 },
   cells: [
     { r: 0, c: 0, rs: 1, cs: 1 }, { r: 0, c: 1, rs: 1, cs: 1 },
     { r: 1, c: 0, rs: 1, cs: 1 }, { r: 1, c: 1, rs: 1, cs: 1 },
   ],
   selCell: 0,
 };
+
+function _buildFigOptions(excludeFigId) {
+  const opts = [{ value: "", label: "放入已有图稿…" }];
+  (APP.payload?.figures || []).forEach((f, idx) => {
+    if (f.id !== excludeFigId) opts.push({ value: f.id, label: `#${idx + 1} ${f.name || f.id} (${figItemCount(f)}项)` });
+  });
+  return opts;
+}
 
 function _clearPanelDrops() {
   for (const d of _panelDrops) d?.destroy?.();
@@ -142,6 +146,7 @@ export function triggerUploadImageIntoPanel(panelId) {
         const panNow = (scNow.addedItems || []).find((a) => a.id === panelId);
         if (panNow) {
           fitItemsIntoPanel(panNow, [r.itemId], scNow, { fitMode: "contain" });
+          panNow.panelSourceName = f.name.replace(/\.[^.]+$/, "").slice(0, 20);
           reindexPanels(scNow);
         }
         APP.selectedIds = [r.itemId];
@@ -162,6 +167,7 @@ export function triggerUploadImageIntoPanel(panelId) {
           clipShape: "none", rx: 0, frameBorder: false, opacity: 1, rotate: 0, zOffset: 12, locked: false,
         });
         fitItemsIntoPanel(panel, [nid], sc, { fitMode: "contain" });
+        panel.panelSourceName = f.name.replace(/\.[^.]+$/, "").slice(0, 20);
         reindexPanels(sc);
         APP.selectedIds = [nid];
         commitChange();
@@ -252,13 +258,20 @@ export function openLayoutModal() {
     _builder.margin = sc.panelMeta.margin ?? _builder.margin;
     _builder.gutter = sc.panelMeta.gutter ?? _builder.gutter;
     _builder.labelStyle = sc.panelMeta.labelStyle || _builder.labelStyle;
+    _builder.hideBorders = Boolean(sc.panelMeta.hideBorders);
   }
+  if (sc?.captionArea) _builder.caption = { ..._builder.caption, ...sc.captionArea };
   if (fig) {
     _builder.width = Math.round(fig.width || 1080);
     _builder.height = Math.round(fig.height || 720);
   }
   m.classList.add("open");
   m.setAttribute("aria-hidden", "false");
+  renderLayoutModalBody();
+}
+
+async function _quickStitchExistingFigures() {
+  await quickStitchExistingFigures(_builder, { createBlankFigure: _cb.createBlankFigure, fitViewport: _cb.fitViewport });
   renderLayoutModalBody();
 }
 
@@ -271,7 +284,9 @@ export function renderLayoutModalBody() {
   const sc = getScene(fig.id);
   const panels = reindexPanels(sc);
   const otherFigs = (APP.payload?.figures || []).filter((f) => f.id !== fig.id);
-  const cap = sc.captionArea || { enabled: false, text: "", height: 68, includeInExport: true, fontSize: 12 };
+  const cap = sc.captionArea || _builder.caption;
+  const hideBorders = Boolean(sc.panelMeta?.hideBorders ?? _builder.hideBorders);
+  const figOpts = _buildFigOptions(fig.id);
   const selNonPanel = APP.selectedIds.filter((id) => {
     const it = (sc.addedItems || []).find((a) => a.id === id);
     return it && !it.isPanelContainer && !it.isPanelLabel;
@@ -294,14 +309,16 @@ export function renderLayoutModalBody() {
   const panelRows = panels.length ? panels.map((p, idx) => {
     const keyLbl = formatPanelKey(idx, p.panelLabelStyle);
     const cnt = (p.panelContentIds || []).length;
+    const filledLbl = cnt ? (p.panelSourceName ? `已放：${p.panelSourceName}` : `已放 ${cnt} 项`) : "空面板";
     return `<div class="ly-prow">
       <div class="ly-prow-top">
         <div class="ly-prow-id">
           <span class="ly-pbadge">${escAttr(keyLbl)}</span>
           <span class="ly-pdim">${Math.round(p.w)} × ${Math.round(p.h)} px</span>
-          <span class="ly-pstat ${cnt ? "is-filled" : ""}">${cnt ? `已放 ${cnt} 项` : "空面板"}</span>
+          <span class="ly-pstat ${cnt ? "is-filled" : ""}">${escAttr(filledLbl)}</span>
         </div>
         <div class="ly-prow-nav">
+          ${cnt ? `<button type="button" class="btn-sm btn-xs" data-ly-clear="${escAttr(p.id)}">清空</button>` : ""}
           <button type="button" class="layer-mini" data-ly-swap="${escAttr(p.id)}" data-dir="-1" aria-label="前移面板" ${idx === 0 ? "disabled" : ""}>↑</button>
           <button type="button" class="layer-mini" data-ly-swap="${escAttr(p.id)}" data-dir="1" aria-label="后移面板" ${idx === panels.length - 1 ? "disabled" : ""}>↓</button>
           <button type="button" class="layer-mini danger" data-ly-del="${escAttr(p.id)}" aria-label="删除面板">×</button>
@@ -316,7 +333,8 @@ export function renderLayoutModalBody() {
   }).join("") : `<div class="ly-empty-card">
     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
     <strong>当前画布尚无拼版面板</strong>
-    <span>在左侧选好预设或自定义跨行跨列结构，点击右下角「应用到当前画布」即可生成可承载内容的面板容器。</span>
+    <span>在左侧选好预设，点击下方按钮即可快速生成并拼入已有图稿。</span>
+    ${otherFigs.length >= 1 ? `<button type="button" class="tb-btn ai-submit" data-ly-quick-stitch="1" style="margin-top:4px;">一键把已有图稿拼入面板</button>` : ""}
   </div>`;
 
   host.innerHTML = `
@@ -370,6 +388,10 @@ export function renderLayoutModalBody() {
           </div>
         </div>
         <div class="ly-panel-list">${panelRows}</div>
+        ${panels.length ? `<div class="ly-switch-row" style="margin-top:4px;">
+          <div class="set-item-txt"><strong>隐藏面板虚线框</strong><span>仅保留子图角标与内容，出版级清爽呈现</span></div>
+          <label class="sfs-switch"><input type="checkbox" id="chkLyHideBorders" ${hideBorders ? "checked" : ""}/><span class="sfs-switch-track"></span></label>
+        </div>` : ""}
       </div>
 
       <div class="ly-block ly-caption-block">
@@ -392,8 +414,10 @@ export function renderLayoutModalBody() {
     </div>`;
 
   if (foot) {
+    const showQuick = panels.length === 0 && otherFigs.length >= 1;
     foot.innerHTML = `<span class="sec-sub ly-foot-meta">${_builder.rows}×${_builder.cols} · ${_builder.cells.length} 个面板 · ${_builder.width} × ${_builder.height} px</span>
       <div class="row" style="gap:8px;">
+        ${showQuick ? `<button type="button" class="btn-sm ai" data-ly-quick-stitch="1">一键把已有图稿拼入面板</button>` : ""}
         <button type="button" class="btn-sm" id="btnLyApplyNew">新建拼版画布</button>
         <button type="button" class="tb-btn primary" id="btnLyApplyCur">应用到当前画布</button>
       </div>`;
@@ -430,13 +454,18 @@ export function renderLayoutModalBody() {
 
   const runApply = async (preferNew) => {
     await applyCustomGridLayout(
-      { ..._builder, title: `复合图 ${_builder.rows}×${_builder.cols}` },
+      { ..._builder, title: `复合图 ${_builder.rows}×${_builder.cols}`, captionArea: { ..._builder.caption }, hideBorders: _builder.hideBorders },
       { preferNewCanvas: preferNew, createBlankFigure: _cb.createBlankFigure, fitViewport: _cb.fitViewport },
     );
     renderLayoutModalBody();
   };
   document.getElementById("btnLyApplyCur")?.addEventListener("click", () => runApply(false));
   document.getElementById("btnLyApplyNew")?.addEventListener("click", () => runApply(true));
+  document.querySelectorAll("[data-ly-quick-stitch]").forEach((b) => { b.onclick = _quickStitchExistingFigures; });
+  document.getElementById("chkLyHideBorders")?.addEventListener("change", (e) => {
+    _builder.hideBorders = e.target.checked;
+    pushHistory(); setPanelsBorderHidden(sc, _builder.hideBorders); commitChange();
+  });
 
   // Panel container actions + custom figure picker dropdown for EVERY panel
   document.getElementById("btnLyAddPanel")?.addEventListener("click", addOnePanelAndReindex);
@@ -458,9 +487,8 @@ export function renderLayoutModalBody() {
   host.querySelectorAll("[data-ly-putimg]").forEach((b) => { b.onclick = () => triggerUploadImageIntoPanel(b.dataset.lyPutimg); });
   host.querySelectorAll("[data-ly-figdrop]").forEach((el) => {
     const pid = el.dataset.lyFigdrop;
-    const opts = [{ value: "", label: "放入已有图稿…" }, ...otherFigs.map((of) => ({ value: of.id, label: of.name || of.id }))];
     const drop = mountCustomDropdown(el, {
-      ariaLabel: "选择已有图稿放入面板", options: opts, value: "",
+      ariaLabel: "选择已有图稿放入面板", options: figOpts, value: "",
       onChange: async (srcFid) => {
         if (!srcFid) return;
         await importFigureIntoPanel(pid, srcFid);
@@ -469,44 +497,59 @@ export function renderLayoutModalBody() {
     });
     if (drop) _panelDrops.push(drop);
   });
+  host.querySelectorAll("[data-ly-clear]").forEach((b) => {
+    b.onclick = () => { if (clearPanelContents(b.dataset.lyClear)) renderLayoutModalBody(); };
+  });
   host.querySelectorAll("[data-ly-swap]").forEach((b) => { b.onclick = () => swapPanelOrder(b.dataset.lySwap, Number(b.dataset.dir)); });
   host.querySelectorAll("[data-ly-del]").forEach((b) => { b.onclick = () => deletePanelById(b.dataset.lyDel); });
 
   const ensureCap = () => {
-    if (!sc.captionArea) sc.captionArea = { enabled: false, text: "", height: 68, includeInExport: true, fontSize: 12 };
+    if (!sc.captionArea) sc.captionArea = { ..._builder.caption };
     return sc.captionArea;
   };
   document.getElementById("chkLyCapEnable")?.addEventListener("change", (e) => {
     pushHistory();
-    ensureCap().enabled = e.target.checked;
-    commitChange();
-    _cb.fitViewport();
-    renderLayoutModalBody();
+    const c = ensureCap(); c.enabled = e.target.checked; _builder.caption = { ...c };
+    commitChange(); _cb.fitViewport(); renderLayoutModalBody();
   });
   document.getElementById("chkLyCapExport")?.addEventListener("change", (e) => {
     pushHistory();
-    ensureCap().includeInExport = e.target.checked;
+    const c = ensureCap(); c.includeInExport = e.target.checked; _builder.caption = { ...c };
     commitChange();
     showToast(e.target.checked ? "导出将包含底部图注" : "导出将仅保留主图（不含图注）");
   });
   const capTa = document.getElementById("lyCapText");
   if (capTa) {
     bindImeGuard(capTa);
-    capTa.addEventListener("input", () => { ensureCap().text = capTa.value; commitChange(true); });
+    capTa.addEventListener("input", () => { const c = ensureCap(); c.text = capTa.value; _builder.caption = { ...c }; commitChange(true); });
     capTa.addEventListener("change", () => commitChange(false));
   }
-  document.getElementById("lyCapFs")?.addEventListener("change", (e) => { pushHistory(); ensureCap().fontSize = Math.max(9, Math.min(22, Number(e.target.value) || 12)); commitChange(); });
-  document.getElementById("lyCapH")?.addEventListener("change", (e) => { pushHistory(); ensureCap().height = Math.max(44, Math.min(220, Number(e.target.value) || 68)); commitChange(); });
+  document.getElementById("lyCapFs")?.addEventListener("change", (e) => {
+    pushHistory(); const c = ensureCap(); c.fontSize = Math.max(9, Math.min(22, Number(e.target.value) || 12)); _builder.caption = { ...c }; commitChange();
+  });
+  document.getElementById("lyCapH")?.addEventListener("change", (e) => {
+    pushHistory(); const c = ensureCap(); c.height = Math.max(44, Math.min(220, Number(e.target.value) || 68)); _builder.caption = { ...c }; commitChange();
+  });
 }
 
 export function renderPanelInspectorBlock(it, fig) {
   if (!it?.isPanelContainer) return "";
+  const sc = getScene(fig.id);
   const cnt = (it.panelContentIds || []).length;
+  const statLbl = cnt ? (it.panelSourceName ? `已放：${it.panelSourceName}` : `已放 ${cnt} 项`) : "空面板";
+  const otherCnt = (APP.payload?.figures || []).filter((f) => f.id !== fig.id).length;
+  const hideBd = Boolean(sc?.panelMeta?.hideBorders);
   return `<div class="sec">
-    <div class="sec-hd"><span>拼版面板 (${escAttr(formatPanelKey(it.panelOrder || 0, it.panelLabelStyle))})</span><span class="sec-sub">${cnt ? `已放 ${cnt} 项` : "空面板"}</span></div>
+    <div class="sec-hd"><span>拼版面板 (${escAttr(formatPanelKey(it.panelOrder || 0, it.panelLabelStyle))})</span><span class="sec-sub">${escAttr(statLbl)}</span></div>
+    ${otherCnt ? `<div id="inspPanFigDropHost"></div>` : ""}
     <div class="row">
       <button type="button" class="btn-sm" id="btnPanPutImg" style="flex:1;">导入图片 / SVG</button>
-      <button type="button" class="btn-sm" id="btnPanOpenComposer" style="flex:1;">拼版设置</button>
+      ${cnt ? `<button type="button" class="btn-sm" id="btnPanClear">清空</button>` : ""}
+      <button type="button" class="btn-sm" id="btnPanOpenComposer">拼版设置</button>
+    </div>
+    <div class="ly-switch-row">
+      <span class="sec-sub">隐藏面板虚线框</span>
+      <label class="sfs-switch"><input type="checkbox" id="chkInspHideBorders" ${hideBd ? "checked" : ""}/><span class="sfs-switch-track"></span></label>
     </div>
     <div class="grid-4">
       <button type="button" class="btn-sm btn-xs" id="btnPanPrev">前移</button>
@@ -518,10 +561,23 @@ export function renderPanelInspectorBlock(it, fig) {
 }
 
 export function bindPanelInspectorBlock(body, it, fig) {
+  _inspPanelDrop?.destroy?.();
+  _inspPanelDrop = null;
   if (!it?.isPanelContainer) return;
   const sc = getScene(fig.id);
+  const dropHost = document.getElementById("inspPanFigDropHost");
+  if (dropHost) {
+    _inspPanelDrop = mountCustomDropdown(dropHost, {
+      id: "inspPanFigDropBtn", ariaLabel: "选择已有图稿放入面板", options: _buildFigOptions(fig.id), value: "",
+      onChange: async (srcFid) => { if (srcFid) await importFigureIntoPanel(it.id, srcFid); },
+    });
+  }
   document.getElementById("btnPanPutImg")?.addEventListener("click", () => triggerUploadImageIntoPanel(it.id));
+  document.getElementById("btnPanClear")?.addEventListener("click", () => clearPanelContents(it.id));
   document.getElementById("btnPanOpenComposer")?.addEventListener("click", openLayoutModal);
+  document.getElementById("chkInspHideBorders")?.addEventListener("change", (e) => {
+    pushHistory(); setPanelsBorderHidden(sc, e.target.checked); commitChange();
+  });
   document.getElementById("btnPanPrev")?.addEventListener("click", () => swapPanelOrder(it.id, -1));
   document.getElementById("btnPanNext")?.addEventListener("click", () => swapPanelOrder(it.id, 1));
   document.getElementById("btnPanEqH")?.addEventListener("click", () => equalizePanels("height", sc, fig));

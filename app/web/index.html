@@ -256,6 +256,7 @@
     <div class="ai-hd">
       <strong>AI 共绘</strong>
       <div class="row">
+        <button type="button" class="btn-sm btn-xs" id="btnOpenGuardSwitches" aria-expanded="false">规则开关</button>
         <button type="button" class="btn-sm btn-xs desk-only active" id="btnAiToggleSplitProps" aria-pressed="true">同屏属性</button>
         <button type="button" class="tb-btn tb-icon-only" id="btnAiNewSession" title="新建对话" aria-label="新建对话">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -273,6 +274,9 @@
         </button>
       </div>
     </div>
+
+    <!-- Configurable Guard & Workflow Module Switchboard (Inline Collapsible) -->
+    <div class="ai-guard-panel is-hidden" id="aiGuardSwitchPanel" aria-label="规则与模块开关"></div>
 
     <!-- Pinned Live Miniature Figure Strip (Visible only in Wide Focus Mode) -->
     <div class="ai-wide-preview" id="aiWidePreview">
@@ -307,6 +311,9 @@
 
     <!-- Wide-Screen (>=1440px) Simultaneous Upper Property & Lock Split Dock -->
     <div class="ai-split-props is-hidden" id="aiSplitInspectorDock" aria-label="当前选中元素快捷属性与锁定"></div>
+
+    <!-- Contextual 4-Stage Workflow Workbench Strip -->
+    <div class="ai-stage-bench is-minimal" id="aiStageBench" aria-label="协同阶段工作台"></div>
 
     <div class="ai-chat-feed" id="aiChatFeed"></div>
 
@@ -483,12 +490,13 @@
     </div>
   </div>
   <div class="drop-sep"></div>
+  <button type="button" class="drop-item" id="miSaveToLibrary"><strong>带选项保存（模板 / 可复用素材）</strong><span>自定义命名与分类，可存为整图模板或跨项目复用组件</span></button>
+  <div class="drop-sep"></div>
   <button type="button" class="drop-item" id="miPubPdf"><strong>纯矢量出版 PDF（LaTeX 推荐）</strong><span>无限放大不失真，可直接插入 Overleaf 与期刊稿</span></button>
   <button type="button" class="drop-item" id="miPubPng"><strong>600 DPI 出版彩稿与灰稿</strong><span>自动生成投稿级彩图与黑白打印校验图</span></button>
   <button type="button" class="drop-item" id="miPubPptx"><strong>原生可拆改 PPTX</strong><span>保留原字体斜体与矢量连线，PowerPoint 直接改字改线</span></button>
   <div class="drop-sep"></div>
   <button type="button" class="drop-item" id="miSaveBackSvg"><strong>写回原项目 SVG（自动留备份）</strong><span>更新原项目目录同名 SVG，并保存 .bak 历史备份</span></button>
-  <button type="button" class="drop-item" id="miSaveToLibrary"><strong>保存为我的模板</strong><span>自定义命名与分类，后续画新图一键套用版式</span></button>
   <button type="button" class="drop-item" id="miFastPng"><strong>快速导出高清 PNG</strong><span>3 倍分辨率保存到项目导出目录</span></button>
   <button type="button" class="drop-item" id="miFastSvg"><strong>导出纯净矢量 SVG</strong><span>保存独立矢量文件供 Illustrator 或 Inkscape 使用</span></button>
 </div>
@@ -1061,23 +1069,27 @@
   </div>
 </div>
 
-<!-- Save Good Figure as Template Modal (Whole-Figure / Layout Reuse) -->
+<!-- Save with Options Modal (Whole-Figure Template OR Reusable Component/Asset) -->
 <div class="modal-mask" id="saveLibraryModal" role="dialog" aria-modal="true" aria-labelledby="saveLibModalTitle" aria-hidden="true">
   <div class="modal modal-save-lib">
     <div class="modal-hd">
-      <strong id="saveLibModalTitle">保存为我的模板</strong>
+      <strong id="saveLibModalTitle">带选项保存</strong>
       <button class="tb-btn tb-icon-only" id="btnCloseSaveLib" type="button" title="关闭" aria-label="关闭">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
     <div class="modal-bd save-lib-form">
+      <div class="seg" id="saveLibModeSeg" role="group" aria-label="保存目标">
+        <button type="button" class="active" data-slmode="template">存为整图模板</button>
+        <button type="button" data-slmode="asset">存为可复用素材/组件</button>
+      </div>
       <div class="save-lib-preview-wrap">
         <div class="save-lib-preview" id="saveLibPreviewBox"></div>
         <span class="sec-sub" id="saveLibPreviewMeta">预览加载中...</span>
       </div>
       <div class="save-lib-field">
-        <label class="save-lib-lbl" for="saveLibNameInp">模板名称</label>
-        <input type="text" class="in-text" id="saveLibNameInp" maxlength="48" placeholder="例如：双面板对比架构 / 技术路线模板" />
+        <label class="save-lib-lbl" id="saveLibNameLbl" for="saveLibNameInp">模板名称</label>
+        <input type="text" class="in-text" id="saveLibNameInp" maxlength="48" placeholder="例如：双面板对比架构 / 可复用细胞器组件" />
       </div>
       <div class="save-lib-grid-2" id="saveLibTplCats">
         <div class="save-lib-field">
@@ -1089,13 +1101,29 @@
           <div id="saveLibLayoutDrop"></div>
         </div>
       </div>
+      <div class="save-lib-grid-2 is-hidden" id="saveLibAssetOpts">
+        <div class="save-lib-field">
+          <span class="save-lib-lbl">保存范围</span>
+          <div class="seg" id="saveLibRangeSeg" role="group" aria-label="素材保存范围">
+            <button type="button" data-slrange="selected">仅选中元素 (0)</button>
+            <button type="button" class="active" data-slrange="whole">整张图稿</button>
+          </div>
+        </div>
+        <div class="save-lib-field">
+          <span class="save-lib-lbl">存放位置</span>
+          <div class="seg" id="saveLibScopeSeg" role="group" aria-label="素材存放位置">
+            <button type="button" class="active" data-slscope="project">仅本项目</button>
+            <button type="button" data-slscope="personal">个人跨项目库</button>
+          </div>
+        </div>
+      </div>
       <div class="save-lib-field">
         <label class="save-lib-lbl" for="saveLibTagsInp">标签 / 备注（可选）</label>
         <input type="text" class="in-text" id="saveLibTagsInp" maxlength="100" placeholder="可选：如 顶刊双栏、机制示意、深海蓝（逗号分隔）" />
       </div>
     </div>
     <div class="modal-ft">
-      <span class="sec-sub">保存后可在模板库中按分类一键套用到新图</span>
+      <span class="sec-sub" id="saveLibFootHint">保存后可在模板库中按分类一键套用到新图</span>
       <div class="tb-zone">
         <button type="button" class="btn-sm" id="btnSaveLibCancel">取消</button>
         <button type="button" class="tb-btn primary" id="btnSaveLibConfirm">保存到我的模板</button>

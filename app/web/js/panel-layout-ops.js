@@ -22,6 +22,90 @@ export function formatPanelKey(index, style = "lower") {
   return ch;
 }
 
+export function applyPanelBorderAppearance(panel, hideBorders = false) {
+  if (!panel) return;
+  const filled = (panel.panelContentIds || []).length > 0;
+  if (hideBorders) {
+    panel.strokeMode = "none";
+    panel.strokeWidth = 0;
+    panel.fillMode = "none";
+    panel.fillOpacity = 0;
+  } else if (filled) {
+    panel.strokeMode = "solid";
+    panel.strokeHex = "#e2e8f0";
+    panel.strokeWidth = 0.65;
+    panel.strokeDash = "4,4";
+    panel.fillMode = "solid";
+    panel.fillHex = "#ffffff";
+    panel.fillOpacity = 0.01;
+  } else {
+    panel.strokeMode = "solid";
+    panel.strokeHex = "#cbd5e1";
+    panel.strokeWidth = 1.2;
+    panel.strokeDash = "6,4";
+    panel.fillMode = "solid";
+    panel.fillHex = "#f8fafc";
+    panel.fillOpacity = 0.28;
+  }
+}
+
+export function setPanelsBorderHidden(sc, hide) {
+  if (!sc) return;
+  sc.panelMeta = { ...(sc.panelMeta || {}), hideBorders: Boolean(hide) };
+  for (const p of getActivePanels(sc)) applyPanelBorderAppearance(p, Boolean(hide));
+}
+
+export function clearPanelContents(panelId) {
+  const fig = getCurFig();
+  if (!fig || !panelId) return false;
+  const sc = getScene(fig.id);
+  const panel = (sc.addedItems || []).find((a) => a.id === panelId);
+  if (!panel) return false;
+  const rmSet = new Set(panel.panelContentIds || []);
+  pushHistory();
+  sc.addedItems = (sc.addedItems || []).filter((a) => !rmSet.has(a.id));
+  panel.panelContentIds = [];
+  panel.panelSourceName = "";
+  applyPanelBorderAppearance(panel, Boolean(sc.panelMeta?.hideBorders));
+  reindexPanels(sc);
+  APP.selectedIds = APP.selectedIds.filter((id) => !rmSet.has(id));
+  commitChange();
+  showToast(`已清空面板 ${panel.panelKey}`);
+  return true;
+}
+
+export function figItemCount(f) {
+  const fsc = APP.scenes?.[f?.id];
+  const blkCnt = (f?.blocks || []).filter((b) => !(fsc?.blocks?.[b.id]?.hidden)).length;
+  const addCnt = (fsc?.addedItems || []).filter((a) => !a.hidden && !a.isPanelContainer && !a.isPanelLabel).length;
+  return blkCnt + addCnt;
+}
+
+export async function quickStitchExistingFigures(builder, { createBlankFigure, fitViewport } = {}) {
+  const curFig = getCurFig();
+  if (!curFig) return 0;
+  const allFigs = APP.payload?.figures || [];
+  const otherFigs = allFigs.filter((f) => f.id !== curFig.id);
+  const curHas = figItemCount(curFig) > 0;
+  const srcFigs = (curHas ? allFigs : otherFigs).filter((f) => figItemCount(f) > 0);
+  const pickFigs = (srcFigs.length ? srcFigs : otherFigs).slice(0, 6);
+  if (!pickFigs.length) { showToast("暂无可拼入的已有图稿"); return 0; }
+  const preId = pickFigs.length <= 2 ? "grid_1x2" : (pickFigs.length === 3 ? "grid_1x3" : (pickFigs.length <= 4 ? "grid_2x2" : "grid_2x3"));
+  const p = PANEL_PRESETS.find((x) => x.id === preId) || PANEL_PRESETS[0];
+  Object.assign(builder, { presetId: p.id, rows: p.rows, cols: p.cols, width: p.w, height: p.h, cells: p.cells.map((c) => ({ ...c })), selCell: 0 });
+  const ordered = await applyCustomGridLayout(
+    { ...builder, title: `复合图 ${p.rows}×${p.cols}`, captionArea: { ...builder.caption }, hideBorders: builder.hideBorders },
+    { preferNewCanvas: curHas, createBlankFigure, fitViewport },
+  );
+  if (!ordered?.length) return 0;
+  let placed = 0;
+  for (let i = 0; i < Math.min(ordered.length, pickFigs.length); i++) {
+    if (await importFigureIntoPanel(ordered[i].id, pickFigs[i].id, { silent: true })) placed += 1;
+  }
+  showToast(placed ? `已一键将 ${placed} 张图稿拼入面板（可继续微调或编辑图注）` : "已生成面板，可手动放入内容");
+  return placed;
+}
+
 export function getActivePanels(sc) {
   return (sc?.addedItems || []).filter((a) => !a.hidden && (a.isPanelContainer || String(a.id || "").startsWith("add_panel_box_")));
 }
@@ -257,10 +341,11 @@ export function fitItemsIntoPanel(panel, itemIds, sc, { fitMode = "contain", pad
 
   const merged = new Set([...(panel.panelContentIds || []), ...targets.map((t) => t.id)]);
   panel.panelContentIds = [...merged];
+  applyPanelBorderAppearance(panel, Boolean(sc.panelMeta?.hideBorders));
   return true;
 }
 
-export async function importFigureIntoPanel(panelId, sourceFigId) {
+export async function importFigureIntoPanel(panelId, sourceFigId, { silent = false } = {}) {
   const curFig = getCurFig();
   if (!curFig || !panelId || !sourceFigId) return false;
   const sc = getScene(curFig.id);
@@ -317,6 +402,7 @@ export async function importFigureIntoPanel(panelId, sourceFigId) {
   }
 
   fitItemsIntoPanel(panel, newIds, sc, { fitMode: "contain" });
+  panel.panelSourceName = srcFig.name || srcFig.id;
   if (newIds.length >= 2) {
     sc.groups = sc.groups || [];
     sc.groups.push({ id: `grp_pan_${stamp}`, name: `面板 ${panel.panelKey} 内容`, memberIds: [...newIds] });
@@ -324,7 +410,7 @@ export async function importFigureIntoPanel(panelId, sourceFigId) {
   reindexPanels(sc);
   APP.selectedIds = [...newIds];
   commitChange();
-  showToast(`已将“${srcFig.name}”等比放入面板 ${panel.panelKey}（可继续拆改）`);
+  if (!silent) showToast(`已将“${srcFig.name}”等比放入面板 ${panel.panelKey}（可继续拆改）`);
   return true;
 }
 
@@ -337,7 +423,12 @@ export async function applyCustomGridLayout(cfg, { preferNewCanvas = false, crea
     || (sc.addedItems || []).some((a) => !a.hidden && !a.isPanelContainer && !a.isPanelLabel && !String(a.id || "").startsWith("add_panel_"))
   );
   if (preferNewCanvas && hasContent && typeof createBlankFigure === "function") {
-    fig = await createBlankFigure(cfg.title || `复合拼版 ${cfg.rows}×${cfg.cols}`, cfg.width, cfg.height);
+    const baseTitle = String(cfg.title || `复合拼版 ${cfg.rows}×${cfg.cols}`).trim();
+    const usedNames = new Set((APP.payload?.figures || []).map((f) => String(f.name || "").trim()));
+    let uniqTitle = baseTitle;
+    let seq = 2;
+    while (usedNames.has(uniqTitle)) { uniqTitle = `${baseTitle} (${seq++})`; }
+    fig = await createBlankFigure(uniqTitle, cfg.width, cfg.height);
     if (!fig) return null;
     sc = getScene(fig.id);
     createdFresh = true;
@@ -384,10 +475,15 @@ export async function applyCustomGridLayout(cfg, { preferNewCanvas = false, crea
     newPanels.push(panel);
   });
 
-  sc.panelMeta = { rows: cfg.rows, cols: cfg.cols, margin: cfg.margin, gutter: cfg.gutter, labelStyle: cfg.labelStyle || "lower" };
+  const hideBorders = Boolean(cfg.hideBorders ?? sc.panelMeta?.hideBorders);
+  sc.panelMeta = { rows: cfg.rows, cols: cfg.cols, margin: cfg.margin, gutter: cfg.gutter, labelStyle: cfg.labelStyle || "lower", hideBorders };
+  if (cfg.captionArea && (createdFresh || cfg.captionArea.enabled)) {
+    sc.captionArea = { ...cfg.captionArea };
+  }
   const ordered = reindexPanels(sc, cfg.labelStyle || "lower");
   ordered.forEach((p, idx) => {
     if (oldContents[idx]?.length) fitItemsIntoPanel(p, oldContents[idx], sc, { fitMode: "contain" });
+    applyPanelBorderAppearance(p, hideBorders);
   });
 
   APP.selectedIds = [];

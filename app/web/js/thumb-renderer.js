@@ -16,9 +16,96 @@ import { applySemanticPaletteToGroup } from "/js/theme-engine.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const _thumbCache = new Map(); // figId -> { sig, url }
+const _inlineImgCache = new Map(); // relative /api/... url -> data: URI
+const _inliningUrls = new Set();
 const _hydrating = new Set();
 let _offHost = null;
 let _offSvg = null;
+
+function _decodeXmlUrl(raw) {
+  return String(raw || "").replace(/&amp;/g, "&");
+}
+
+function _blobToDataUrl(blob) {
+  return new Promise((resolve) => {
+    const rd = new FileReader();
+    rd.onload = () => resolve(String(rd.result || ""));
+    rd.onerror = () => resolve("");
+    rd.readAsDataURL(blob);
+  });
+}
+
+async function _fetchInlineDataUrl(rawUrl) {
+  const url = _decodeXmlUrl(rawUrl);
+  if (!url || url.startsWith("data:")) return url;
+  if (_inlineImgCache.has(url)) return _inlineImgCache.get(url);
+  try {
+    const resp = await fetch(url, { cache: "force-cache" });
+    if (!resp.ok) return "";
+    const dataUrl = await _blobToDataUrl(await resp.blob());
+    if (dataUrl) {
+      if (_inlineImgCache.size >= 64) {
+        const oldest = _inlineImgCache.keys().next().value;
+        _inlineImgCache.delete(oldest);
+      }
+      _inlineImgCache.set(url, dataUrl);
+    }
+    return dataUrl;
+  } catch (err) {
+    void err;
+    return "";
+  }
+}
+
+export async function inlineSvgImagesAsync(svgStr) {
+  const src = String(svgStr || "");
+  if (!src) return src;
+  const re = /\b(?:xlink:)?href="(\/api\/[^"]+)"/g;
+  const rawUrls = new Set();
+  let m;
+  while ((m = re.exec(src)) !== null) rawUrls.add(m[1]);
+  if (!rawUrls.size) return src;
+  await Promise.all(Array.from(rawUrls).map((u) => _fetchInlineDataUrl(u)));
+  return src.replace(re, (full, rawUrl) => {
+    const dataUrl = _inlineImgCache.get(_decodeXmlUrl(rawUrl));
+    if (!dataUrl) return full;
+    const prefix = full.startsWith("xlink:") ? "xlink:href" : "href";
+    return `${prefix}="${dataUrl}"`;
+  });
+}
+
+function _applyCachedInlineImages(svgStr, figId) {
+  const src = String(svgStr || "");
+  const re = /\b(?:xlink:)?href="(\/api\/[^"]+)"/g;
+  const missing = [];
+  const replaced = src.replace(re, (full, rawUrl) => {
+    const dec = _decodeXmlUrl(rawUrl);
+    const dataUrl = _inlineImgCache.get(dec);
+    if (dataUrl) {
+      const prefix = full.startsWith("xlink:") ? "xlink:href" : "href";
+      return `${prefix}="${dataUrl}"`;
+    }
+    if (!missing.includes(dec)) missing.push(dec);
+    return full;
+  });
+  if (missing.length && figId) {
+    const toFetch = missing.filter((u) => !_inliningUrls.has(u));
+    if (toFetch.length) {
+      toFetch.forEach((u) => _inliningUrls.add(u));
+      Promise.all(toFetch.map((u) => _fetchInlineDataUrl(u))).finally(() => {
+        toFetch.forEach((u) => _inliningUrls.delete(u));
+        invalidateFigureThumb(figId);
+        const fig = (APP.payload?.figures || []).find((f) => f.id === figId);
+        if (!fig) return;
+        const freshUrl = buildFigureThumbUrl(fig, fig.id === APP.figId);
+        document.querySelectorAll(`.slide-item[data-slide-id="${CSS.escape(figId)}"] img.slide-img`).forEach((img) => {
+          img.src = freshUrl;
+        });
+      });
+    }
+  }
+  return replaced;
+}
 
 function _ensureOffscreenSvg() {
   if (_offSvg && _offSvg.isConnected) return _offSvg;
@@ -59,7 +146,8 @@ function _sceneSig(fig, sc) {
     for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
   }
   for (const it of added) {
-    const s = `${it.id}:${it.hidden ? 1 : 0}:${it.x || 0}:${it.y || 0}:${it.w || 0}:${it.h || 0}:${it.rotate || 0}:${it.colorHex || ""}:${it.fillHex || ""}:${it.text || ""}`;
+    const imgSig = it.addType === "image" ? `${it.cutoutActive ? 1 : 0}:${String(it.dataUri || "").slice(0, 40)}` : "";
+    const s = `${it.id}:${it.hidden ? 1 : 0}:${it.x || 0}:${it.y || 0}:${it.w || 0}:${it.h || 0}:${it.rotate || 0}:${it.colorHex || ""}:${it.fillHex || ""}:${it.text || ""}:${imgSig}`;
     for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
   }
   return [
@@ -289,6 +377,7 @@ export function buildFigureThumbUrl(fig, isActive) {
   } else {
     svgStr = renderFigureOffscreenSvg(fig, sc);
   }
+  svgStr = _applyCachedInlineImages(svgStr, fig.id);
   const url = URL.createObjectURL(new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" }));
   if (cached?.url) setTimeout(() => URL.revokeObjectURL(cached.url), 4000);
   _thumbCache.set(fig.id, { sig, url });
