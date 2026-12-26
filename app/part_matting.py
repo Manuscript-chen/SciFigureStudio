@@ -18,10 +18,24 @@ import pathlib
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
-from scipy import ndimage as ndi
+
+from part_matting_ops import (
+    binary_dilate,
+    binary_erode,
+    binary_fill_holes,
+    binary_open_3x3,
+    distance_transform_with_indices,
+    gaussian_blur_2d,
+    label_components,
+    label_max_bool,
+    label_sum_int,
+    maximum_filter_2d,
+    minimum_filter_2d,
+    morph_close_ellipse_11,
+    sobel_magnitude,
+)
 
 LOGGER = logging.getLogger("scifigure.part_matting")
 
@@ -76,18 +90,12 @@ def _extract_solid_core(
     interior white highlights (padlocks, pillboxes, glass speculars) stay alpha=255.
     """
     h, w = lum.shape
-    gl = np.hypot(
-        cv2.Sobel(lum, cv2.CV_32F, 1, 0, ksize=3),
-        cv2.Sobel(lum, cv2.CV_32F, 0, 1, ksize=3),
-    )
-    g_rgb = np.sqrt(
-        cv2.Sobel(rgb, cv2.CV_32F, 1, 0, ksize=3) ** 2
-        + cv2.Sobel(rgb, cv2.CV_32F, 0, 1, ksize=3) ** 2
-    ).max(axis=2)
+    gl = sobel_magnitude(lum)
+    g_rgb = sobel_magnitude(rgb).max(axis=2)
     edge_g = np.maximum(gl, g_rgb)
     # 3x3 max captures sharp step edges whose Sobel peak sits 1px onto the white side.
-    edge_g3 = ndi.maximum_filter(edge_g, size=3)
-    lum_min5 = ndi.minimum_filter(lum, size=5)
+    edge_g3 = maximum_filter_2d(edge_g, size=3)
+    lum_min5 = minimum_filter_2d(lum, size=5)
 
     # High-confidence object rim seeds ignore smooth studio drop shadows & pre-keyed cuts.
     edge_high = (edge_g3 >= 44.0) & (lum_min5 <= 243.5) & (~ext_bg)
@@ -96,14 +104,10 @@ def _extract_solid_core(
         | ((edge_g3 >= 28.0) & (lum_min5 <= 238.0))
     ) & (~ext_bg)
 
-    edge_low_link = ndi.binary_dilation(edge_low, iterations=1)
-    lbl_e, n_e = ndi.label(edge_low_link, structure=np.ones((3, 3), dtype=int))
+    edge_low_link = binary_dilate(edge_low, iterations=1)
+    lbl_e, n_e = label_components(edge_low_link, conn8=True)
     if n_e > 0:
-        has_high = ndi.maximum(
-            edge_high.astype(np.uint8), lbl_e, index=np.arange(1, n_e + 1)
-        ) > 0
-        keep_ids = np.zeros(n_e + 1, dtype=bool)
-        keep_ids[1:] = has_high
+        keep_ids = label_max_bool(edge_high, lbl_e, n_e)
         crisp_edge = edge_low & keep_ids[lbl_e]
     else:
         crisp_edge = np.zeros((h, w), dtype=bool)
@@ -114,30 +118,23 @@ def _extract_solid_core(
     barrier = pigment_or_dark | crisp_edge
 
     # Close narrow bright specular gaps along rims so enclosed bright faces seal cleanly.
-    struct11 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
-    barrier_closed = cv2.morphologyEx(
-        barrier.astype(np.uint8), cv2.MORPH_CLOSE, struct11
-    ).astype(bool)
-    filled = ndi.binary_fill_holes(barrier_closed)
+    barrier_closed = morph_close_ellipse_11(barrier)
+    filled = binary_fill_holes(barrier_closed)
 
     strict_interior = filled & (~barrier_closed)
     solid_core = (
-        barrier | (ndi.binary_dilation(strict_interior, iterations=5) & filled)
+        barrier | (binary_dilate(strict_interior, iterations=5) & filled)
     ) & (~ext_bg)
 
     # Drop 1px floating hairline noise along old naive shadow cutouts.
-    eroded1 = ndi.binary_erosion(solid_core, iterations=1)
-    lbl_s, n_s = ndi.label(solid_core)
+    eroded1 = binary_erode(solid_core, iterations=1)
+    lbl_s, n_s = label_components(solid_core, conn8=False)
     if n_s > 0:
-        sizes = np.bincount(lbl_s.ravel())
-        has_body = ndi.maximum(
-            pigment_or_dark.astype(np.uint8), lbl_s, index=np.arange(1, n_s + 1)
-        ) > 0
-        eroded_area = ndi.sum(
-            eroded1.astype(np.int32), lbl_s, index=np.arange(1, n_s + 1)
-        )
+        sizes = np.bincount(lbl_s.ravel(), minlength=n_s + 1)
+        has_body = label_max_bool(pigment_or_dark, lbl_s, n_s)
+        eroded_area = label_sum_int(eroded1, lbl_s, n_s)
         keep_s = np.zeros(n_s + 1, dtype=bool)
-        keep_s[1:] = (sizes[1:] >= 24) & (has_body | (eroded_area >= 25))
+        keep_s[1:] = (sizes[1:] >= 24) & (has_body[1:] | (eroded_area[1:] >= 25))
         solid_core = keep_s[lbl_s]
 
     # Trim 1px hanging near-white shadow spurs without affecting body or enclosed interior.
@@ -149,11 +146,11 @@ def _extract_solid_core(
         & (chroma <= 12.0)
     )
     if spur_cand.any():
-        core_thick = ndi.binary_opening(solid_core, structure=np.ones((3, 3), dtype=bool))
-        hanging_scratch = spur_cand & (~ndi.binary_dilation(core_thick, iterations=1))
+        core_thick = binary_open_3x3(solid_core)
+        hanging_scratch = spur_cand & (~binary_dilate(core_thick, iterations=1))
         solid_core = solid_core & (~hanging_scratch)
 
-    solid_core = ndi.binary_fill_holes(solid_core)
+    solid_core = binary_fill_holes(solid_core)
     return solid_core, edge_g
 
 
@@ -200,11 +197,11 @@ def audit_matting_quality(rgba_arr: Union[np.ndarray, Image.Image]) -> Dict[str,
     # Edge smoothness: 1 - normalized high-frequency alpha staircase residual on edge band.
     fg_loose = alpha_u8 > 15.0
     fg_tight = alpha_u8 >= 235.0
-    edge_band = ndi.binary_dilation(fg_loose, iterations=2) & (
-        ~ndi.binary_erosion(fg_tight, iterations=2)
+    edge_band = binary_dilate(fg_loose, iterations=2) & (
+        ~binary_erode(fg_tight, iterations=2)
     )
     if edge_band.any():
-        alpha_blur = cv2.GaussianBlur(alpha_norm.astype(np.float32), (0, 0), 1.15)
+        alpha_blur = gaussian_blur_2d(alpha_norm.astype(np.float32), 1.15)
         hf_resid = np.abs(alpha_norm - alpha_blur)
         staircase_norm = float(np.clip(hf_resid[edge_band].mean() / 0.22, 0.0, 1.0))
         edge_smoothness = 1.0 - staircase_norm
@@ -268,7 +265,7 @@ def matte_white_background(
     if not recomposite_white:
         near_white = near_white | (arr[..., 3] <= 1.0)
     padded = np.pad(near_white, 1, mode="constant", constant_values=True)
-    labeled, _ = ndi.label(padded)
+    labeled, _ = label_components(padded, conn8=False)
     ext_bg = labeled[1:-1, 1:-1] == labeled[0, 0]
 
     # 2. Hole-free solid foreground core.
@@ -276,14 +273,10 @@ def matte_white_background(
 
     # 3. Distance from solid core + nearest clean interior solid RGB for spill removal.
     if solid_core.any():
-        dist_from_core, (iy, ix) = ndi.distance_transform_edt(
-            ~solid_core, return_indices=True
-        )
-        inner_core = ndi.binary_erosion(solid_core, iterations=2)
+        dist_from_core, (iy, ix) = distance_transform_with_indices(~solid_core)
+        inner_core = binary_erode(solid_core, iterations=2)
         if inner_core.any():
-            _, (iy_c, ix_c) = ndi.distance_transform_edt(
-                ~inner_core, return_indices=True
-            )
+            _, (iy_c, ix_c) = distance_transform_with_indices(~inner_core)
             fg_near = rgb[iy_c, ix_c]
         else:
             fg_near = rgb[iy, ix]
@@ -328,7 +321,7 @@ def matte_white_background(
     # 4b. Neutral exterior cast shadow alpha.
     if mode == "preserve_soft":
         ext_lum = np.where(solid_core, np.maximum(lum, 208.0), lum)
-        lum_soft = cv2.GaussianBlur(ext_lum, (0, 0), max(3.2, feather_val * 3.2))
+        lum_soft = gaussian_blur_2d(ext_lum, max(3.2, feather_val * 3.2))
         alpha_sh = _smoothstep(0.0, 1.0, (251.5 - lum_soft) / 215.0)
         alpha_sh *= _smoothstep(240.0, 80.0, dist_from_core)
         alpha_sh = np.where(alpha_sh < 0.015, 0.0, alpha_sh)
@@ -343,8 +336,8 @@ def matte_white_background(
 
     if feather_val > 0.0:
         sigma = max(0.5, feather_val)
-        alpha_sm = cv2.GaussianBlur(alpha, (0, 0), sigma)
-        inner_lock = ndi.binary_erosion(
+        alpha_sm = gaussian_blur_2d(alpha, sigma)
+        inner_lock = binary_erode(
             solid_core, iterations=max(1, int(round(sigma + 1.0)))
         )
         alpha = np.where(inner_lock, 1.0, alpha_sm)

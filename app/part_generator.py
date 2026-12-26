@@ -25,14 +25,9 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from PIL import Image, ImageDraw, ImageFilter
 
-try:
-    from learning_memory import get_memory_dir
-    from part_matting import matte_white_background
-    from storage_guard import load_json_checked
-except ImportError:
-    from app.learning_memory import get_memory_dir
-    from app.part_matting import matte_white_background
-    from app.storage_guard import load_json_checked
+from learning_memory import get_memory_dir
+from part_matting import matte_white_background
+from storage_guard import load_json_checked
 
 LOGGER = logging.getLogger("scifigure.part_generator")
 APP_DIR = pathlib.Path(__file__).resolve().parent
@@ -501,13 +496,7 @@ def _rank_catalog_candidates(prompt: str) -> List[Dict[str, Any]]:
 def _render_svg_item_on_white(
     item: Dict[str, Any], variant: int = 0, canvas_px: int = 768
 ) -> Optional[bytes]:
-    """Rasterize a catalog SVG onto a clean #FFFFFF studio canvas via PyMuPDF."""
-    try:
-        import pymupdf  # type: ignore
-    except ImportError as exc:
-        LOGGER.debug("pymupdf unavailable for SVG rasterization: %s", exc)
-        return None
-
+    """Rasterize a catalog SVG onto a clean #FFFFFF studio canvas (PyMuPDF or Playwright)."""
     vb_parts = str(item.get("vb") or "0 0 120 100").split()
     try:
         vb_w = max(10.0, float(vb_parts[2])) if len(vb_parts) >= 4 else 120.0
@@ -529,13 +518,35 @@ def _render_svg_item_on_white(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{item.get("vb", "0 0 120 100")}" '
         f'width="{render_w}" height="{render_h}">{body}</svg>'
     )
+    fg: Optional[Image.Image] = None
     try:
+        import pymupdf  # type: ignore
+
         doc = pymupdf.open(stream=svg_doc.encode("utf-8"), filetype="svg")
         pix = doc[0].get_pixmap(matrix=pymupdf.Matrix(2.0, 2.0), alpha=True)
         fg = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
     except Exception as exc:
-        LOGGER.debug("PyMuPDF SVG render failed for %s: %s", item.get("id"), exc)
-        return None
+        LOGGER.debug("PyMuPDF SVG render unavailable for %s: %s", item.get("id"), exc)
+
+    if fg is None:
+        try:
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch()
+                try:
+                    page = browser.new_page(viewport={"width": render_w + 16, "height": render_h + 16}, device_scale_factor=2)
+                    page.set_content(
+                        f'<html><body style="margin:8px;background:transparent;">{svg_doc}</body></html>',
+                        wait_until="load",
+                    )
+                    png_b = page.locator("svg").first.screenshot(type="png", omit_background=True)
+                finally:
+                    browser.close()
+            fg = Image.open(io.BytesIO(png_b)).convert("RGBA")
+        except Exception as exc:
+            LOGGER.debug("Playwright SVG render failed for %s: %s", item.get("id"), exc)
+            return None
 
     fg.thumbnail((int(canvas_px * 0.78), int(canvas_px * 0.78)), Image.Resampling.LANCZOS)
     fw, fh = fg.size

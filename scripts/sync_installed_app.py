@@ -143,14 +143,31 @@ def sync_app_tree(target_root: pathlib.Path, *, port: int = 8788, stop_stale: bo
         if existing and existing.get("buildCommit") != commit:
             stopped_stale = _shutdown_port(port)
 
+    runtime_py = target_root / "runtime" / "python.exe"
+    runtime_ok = True
+    runtime_err = ""
+    if runtime_py.exists():
+        chk = subprocess.run(
+            [str(runtime_py), "-c", f"import sys; sys.path.insert(0, {str(dst_app)!r}); import server"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        runtime_ok = chk.returncode == 0
+        if not runtime_ok:
+            runtime_err = (chk.stderr or chk.stdout or "").strip()[-600:]
+
     return {
-        "ok": True,
+        "ok": runtime_ok,
         "targetAppDir": str(dst_app),
         "commit": commit,
         "buildTime": build_time,
         "copiedFiles": copied,
         "removedStaleFiles": removed,
         "stoppedStaleServer": stopped_stale,
+        "embeddedRuntimeVerified": runtime_ok,
+        **({"embeddedRuntimeError": runtime_err} if runtime_err else {}),
     }
 
 
@@ -162,7 +179,7 @@ def main() -> int:
     args = ap.parse_args()
     res = sync_app_tree(pathlib.Path(args.target), port=args.port, stop_stale=not args.no_stop)
     print(json.dumps(res, ensure_ascii=False, indent=2))
-    return 0
+    return 0 if res.get("ok") else 1
 
 
 if __name__ == "__main__":
