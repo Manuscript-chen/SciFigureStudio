@@ -1,9 +1,9 @@
-"""Versioned, domain-agnostic built-in AI prompt registry for SciFigureStudio (v5.4).
+"""Versioned, domain-agnostic built-in AI prompt registry for SciFigureStudio (v5.5).
 
-Built on real-paper-anchored layout discovery (Nature/Science originals first -> adapt),
-luminous editorial color harmony (>=92% charcoal-black text, airy pastel-to-midtone gradients,
-zero murky dark palettes), visual-dominance grammar (>=65% shaded geometry/real charts,
->=55% crisp white space), 4-track micro-scale craft + 200%+ zoom audit, and 4-step co-creation.
+Built on topology-matched real-paper layout discovery (Nature/Science originals first -> adapt),
+pure-2D editorial unity (zero glossy 3D plastic renders; 2D line-and-wash only for real scenes
+with independent aesthetic integration; abstract mechanisms hand-crafted as crisp pure-2D vectors),
+luminous palette (>=92% charcoal-black text), per-module 300% zoom craft, and 4-step co-creation.
 """
 from __future__ import annotations
 
@@ -22,25 +22,24 @@ from prompt_orchestrator import (
 )
 from style_profile_loader import format_style_profile_block, resolve_style_profile
 
-PROMPT_VERSION = "v5.4"
+PROMPT_VERSION = "v5.5"
 
-_POSITIVE_GRAMMAR_CORE = """【正向视觉设计文法（v5.4 真刊审美与色彩质感底座）】
-1. 真刊版式、明快色彩与视觉主导 5 原则（远离暗沉配色与 PPT 文本墙）：
-   ① 先寻真刊骨架再动笔：原创/重构前先 `search --mode paper` 查 2~3 张同域真实发表的 *Nature/Science/顶刊* 原图并目视拆解其真实几何拓扑与留白节奏，锁定 1 套优雅真刊骨架后适配改造；
-   ② 纯白留白与视觉主导：纯白画布占比 ≥ 55%，**具象视觉几何占比 ≥ 65%**（实拍/物理场景/柔光渐变结构/真 `add_chart` 曲线与热图/Venn/对话气泡直接承载信息），文字仅作 2~6 字短标贴附图元，淘汰浅底矩形+左侧粗色条的 PPT 文本墙；
-   ③ Nature 级清雅配色与纯黑字铁律：**≥ 92% 标题与正文用纯炭黑 `#1A202C`（不把大段文字染成暗棕/墨绿/深蓝）**；色系采用高明度清雅低饱和色（如清澄天蓝/薄荷青绿/柔和珊瑚杏/淡薰衣草）配柔和微渐变与 `0.75–1.0 px` 同色柔细轮廓，告别暗沉泥浊棕绿配色与粗黑硬边；
+_POSITIVE_GRAMMAR_CORE = """【正向视觉设计文法（v5.5 纯 2D 真刊审美与逐模块精抠底座）】
+1. 真刊版式、明快色彩与纯 2D 媒介统一 5 原则：
+   ① 拓扑匹配真刊骨架：先 `search --mode paper` 查 2~3 张同域且逻辑拓扑同构的真实 *Nature/Science/顶刊* 原图目视拆解，锁定 1 套优雅真刊骨架按课题因果改造，不按表面词硬套跨类模板；
+   ② 纯白留白与视觉主导：纯白画布占比 ≥ 55%，**具象视觉几何占比 ≥ 65%**（洁净 2D 场景/精细纯 2D 机理矢量/高密真 `add_chart` 曲线与散点直接承载信息），文字仅作 2~6 字短标贴附图元，淘汰浅底色条 PPT 文本墙；
+   ③ Nature 级清雅配色与纯黑字铁律：**≥ 92% 标题与正文用纯炭黑 `#1A202C`**；采用高明度清雅低饱和色（清澄天蓝/薄荷青绿/柔和珊瑚杏/淡薰衣草）配极浅平涂或轻柔微渐变与 `0.75–1.0 px` 同色细轮廓，远离暗沉泥浊棕绿与粗黑硬边；
    ④ 包含/层级 5 法：横/纵向分区、留白对齐无框分组、0.5–0.75 pt 浅灰细线、主副面板并列、外置放大；视觉封闭面 ≤ 1 层，浅底带仅用于极少数物理/规程泳道且内部零子卡；
-   ⑤ 因果拓扑保真与真质感媒介：并行因子直连上下游（零孤岛）；定量微图一律用 `add_chart` 真绘（不手画粗糙锯齿假图），引入实拍照片须明亮洁净无暗沉杂影或无关外文，无优质实拍时精绘柔光渐变 *Nature Reviews* 级矢量插画。
-2. 微尺度精绘与四轨分流 4 法：
+   ⑤ 因果保真与纯 2D 顶刊统一：并行因子直连上下游；定量微图用 `add_chart` 真绘真实高密机理曲线；实景/人物可用明亮洁净实拍或纯 2D 线稿淡彩插画（并作自主审美修饰融入）；抽象系统/算法/硬件机理一律精绘纯 2D 科研矢量，彻底摒弃塑料反光 3D 渲染与廉价雕塑隐喻。
+2. 微尺度逐模块精抠与四轨分流 4 法：
    ① 印幅与微标尺：`px=ceil(pt×W_canvas/W_print_pt)`（89/154/183 mm 对 252/437/519 pt），锁 ≤ 3 档现代无衬线字号（W=860–960 用 `17/13/11`，W≥1100 用 `20/15/13`，正文 ≥ 6 pt/刻度 ≥ 5 pt）及 3 档线宽（≥ 0.25 pt）；精细矢量用 `<path>`/`<polygon>` 避内部叠 `<rect>`；
-   ② 实体四轨分流与真值核对：轨 1 真实 3D/空间数据（真实坐标与单坐标系共绘）；轨 2 单家族素材（锁同家族并目视核实身份与明亮度）；轨 3 三层柔光结构解剖（物理边界+内部微结构+活性界面，配柔和立体渐变质感，拒绝 MS Paint 火柴人简笔）；轨 4 辅标（<25 mm 简绘）；
-   ③ 先骨架后分区精修：先落盘真刊骨架与真数据图，再按面板/`--ids` 分批精雕微区；
-   ④ 双门审美闭环：先 25% 远观与真实 *Nature/Science* 原图并排比对配色清雅度、留白与版式级别（暗沉泥浊、像 PPT 文本墙或简笔火柴人直接重做），再对 2~3 核心微区做 200%–350% 放大查真值/质感/净空，定向 `--ids` 修正。"""
+   ② 实体四轨分流与纯 2D 精雕：轨 1 真实 3D 分子/空间坐标数据；轨 2 单家族素材或洁净 2D 线稿淡彩（仅限真实人物/物景，须核身份明度并自主修饰融入）；轨 3 抽象算法/系统/机理三层纯 2D 矢量解剖（外廓+内部状态/数据流+关键闸口，0.75–1.0 px 细线与微刻度，告别廉价 3D 玻璃块与火柴人）；轨 4 辅标简绘；
+   ③ 先骨架后逐模块精抠：先落盘真刊骨架与高密真数据图，再按单模块 `--ids` 分配独立迭代逐一精雕小细节，避免一次潦草堆完；
+   ④ 自主审美与 300% 抠细节闭环：先 25% 远观对标真实 *Nature/Science* 原图审色、留白与版式（暗沉、像 PPT 文本墙或现丑陋 3D 块即刻推翻），再对每个关键微区做 250%–350% 放大逐像素抠真值、线宽层次、对齐与净空，自主定向 `--ids` 精修。"""
 
 _COMPACT_GRAMMAR_REMINDER = (
-    "【真刊审美核心】① ≥92% 纯炭黑无衬线字 + Nature 级高明度清雅色柔渐变（忌暗沉棕绿与彩色标题），≥65% 具象几何 + ≥55% 纯白留白，封闭面 ≤ 1 层；"
-    "② 锁 ≤ 3 档字号（W=1080 用 20/15/13）与 0.75–1.0 px 同色柔轮廓；"
-    "③ 定量用 `add_chart` 真绘、实拍须明亮洁净、机理用柔光三层解剖，先 25% 验色与版式再 200% 放大精修。"
+    "【纯2D真刊审美】① ≥92% 纯炭黑无衬线字 + Nature 高明度清雅平涂与 0.75–1.0 px 细轮廓，≥65% 具象几何 + ≥55% 纯白留白，封闭面 ≤ 1 层；"
+    "② 锁 ≤ 3 档字号；③ 定量用 `add_chart` 高密真绘、真实人物/物景限洁净 2D 线稿淡彩、抽象机理逐模块精抠纯 2D 矢量（彻底弃用 3D 反光塑料图），先 25% 验版式再 300% 抠细节。"
 )
 
 _CANVAS_OPS_CHEATSHEET = """【原生画布工具（均经 studio_tools.py 执行，100% 可拆改）】
@@ -60,10 +59,10 @@ _COMPACT_OPS_GUIDE = (
 )
 
 _STAGE_PLAN_EXTRA = (
-    "【第一步：真刊版式寻锚与框架先行（Real-Paper Layout First）】\n"
-    "先调 `search --mode paper` 检索 2~3 张同域真实发表的 *Nature/Science/顶刊* 原图（或 `match-prototypes` 真刊验证布局）并目视拆解，再输出 1~3 套候选架构（≤ 1,800 字），每套写明：① 借鉴的真刊原图/成熟版式拓扑（几何占比 ≥ 65%、纯白 ≥ 55%，拒绝浅底色条文本墙）及本课题适配改造点；"
-    "② 逻辑画布宽（860~960 或 1080 px）与 3 档字号/线宽标尺；③ 因果拓扑（零孤岛）与包含表达（封闭面 ≤ 1 层）；"
-    "④ 语义色板、单一语域与核心实体四轨分工。\n"
+    "【第一步：拓扑匹配真刊与框架先行（Topology-First Layout）】\n"
+    "先调 `search --mode paper` 查 2~3 张同域且逻辑拓扑同构的真实 *Nature/Science/顶刊* 原图目视拆解，输出 1~3 套候选架构（≤ 1,800 字），写明：① 借鉴的真刊拓扑（纯白 ≥ 55%、视觉几何 ≥ 65%，不套跨类模板与 PPT 文本墙）及改造点；"
+    "② 画布宽（860~960 或 1080~1140 px）与 3 档字号/线宽标尺；③ 因果拓扑与封闭面 ≤ 1 层方案；"
+    "④ 纯 2D 媒介分工（真实人物/物景限洁净 2D 线稿淡彩，抽象机理一律纯 2D 逐模块精绘，弃用 3D 反光塑料图）。\n"
 )
 
 _STAGE_RETRIEVE_EXTRA = (
@@ -74,10 +73,10 @@ _STAGE_RETRIEVE_EXTRA = (
 )
 
 _STAGE_REVIEW_EXTRA = (
-    "【独立审稿核验清单（色彩质感 + 真刊版式 + 200%+ 微尺度三门复核）】\n"
-    "1. 色彩清雅与真刊版式门禁（首要）：① ≥92% 文字是否为纯炭黑无衬线体（无暗棕/墨绿彩色标题墙）？色系是否高明度清雅柔渐变（无暗沉泥浊配色与粗黑硬边）？② 25% 远观纯白留白是否 ≥55%、具象视觉几何 ≥65%？若像 PPT 文本墙、简笔火柴人或贴了暗沉带杂字脏照片，直接判退重构！\n"
-    "2. 200%–350% 局部放大微尺度审验（`overlap=0` 无法替代）：查 2~3 核心微区——① 实体身份/3D 姿态/二级结构符合学科真值；② 机理与解剖区具柔光立体三层质感（定量图用 `add_chart` 真绘）；③ 同级线宽/光影统一；④ 矢量内零压线且标题为纯学科词。\n"
-    "3. 物理印幅与构图：正文 ≥ 6 pt、刻度 ≥ 5 pt、线宽 ≥ 0.25 pt、字号 ≤ 3 档、封闭面 ≤ 1 层、零孤岛因果拓扑全达标。\n"
+    "【独立审稿核验清单（纯 2D 审美 + 拓扑版式 + 300% 抠细节三门复核）】\n"
+    "1. 纯 2D 顶刊统一与色彩门禁（首要）：① ≥92% 文字是否为纯炭黑无衬线体？色系是否高明度清雅（无暗沉泥浊与粗黑硬边）？② 25% 远观纯白留白 ≥55%、具象几何 ≥65%？若出现反光 3D 塑料/玻璃雕塑、PPT 文本墙、简笔火柴人或脏照片，直接判退重构！\n"
+    "2. 250%–350% 局部放大逐模块抠细节（`overlap=0` 无法替代）：逐区审视核心微区——① 实体真值与结构语义清晰可读（非装饰摆设）；② 抽象机理区用纯 2D 细线/平涂/微刻度雕琢出三层深度；③ 定量图用 `add_chart` 高密真绘无伪造正弦/稀疏折线；④ 线宽对齐统一、矢量内零压线。\n"
+    "3. 物理印幅与构图：正文 ≥ 6 pt、刻度 ≥ 5 pt、线宽 ≥ 0.25 pt、字号 ≤ 3 档、封闭面 ≤ 1 层、零孤岛拓扑全达标。\n"
     "4. 门禁：6 项机械指标清零、visualFidelityWarnings 与 structuralAudit 零告警。\n"
 )
 
