@@ -3,7 +3,7 @@
   "label": "Nature · Science 顶刊",
   "shortLabel": "顶刊 N/S",
   "language": "en",
-  "description": "Nature/Science/Cell/npj: achromatic white-and-charcoal base, bold a/b/c only, high-contrast semantic inks.",
+  "description": "Nature/Science/Cell: achromatic ink base, tangible visual hero, source-first humans/photos, semantic inks.",
   "preferredFonts": {
     "heading": "Arial",
     "body": "Arial",
@@ -25,13 +25,13 @@
   },
   "searchJournalHints": ["Nature", "Nature Methods", "Nature Machine Intelligence", "Science Advances", "Cell Reports"],
   "rules": [
-    "Arial Regular Sentence case; bold ONLY bare lowercase a, b, c markers (13-15pt, #111827) top-left.",
-    "Keep explanatory prose bare on white grouped by alignment/leaders; modules use #FFFFFF/#F5F7FA with 0.75px charcoal strokes.",
-    "Reserve 2-3 high-contrast NPG/Okabe-Ito inks strictly for data, flows, and state transitions — no pastel box fills.",
-    "Combine real 3D/PDB, crisp photos, single-family vectors, and dense plots with >= 30% open whitespace."
+    "Arial Regular Sentence case; bold ONLY bare a, b, c markers (13-15pt, #111827) top-left.",
+    "Keep labels bare on perimeter; build a tangible visual hero with #FFFFFF/#F5F7FA modules and 3 stroke tiers.",
+    "Use 2-3 NPG/Okabe-Ito inks strictly for data, flows, and state transitions (no pastel box fills).",
+    "Source humans, hands, anatomy, and photos via asset search/specimens (fallback: faceless silhouette), skipping hand-drawn cartoon faces."
   ],
   "pitfalls": [
-    "Keep text and plots free of pastel rounded-card fills.",
-    "Audit visual contrast and micro-detail fidelity by eye first."
+    "Avoid text-heavy 1px spiderwebs or pastel rounded cards.",
+    "Audit contrast, domain conservation, and arrow routing by eye first."
   ]
 }

@@ -1,11 +1,13 @@
-"""Versioned, domain-agnostic built-in AI prompt registry for SciFigureStudio (v5.6).
+"""Versioned, domain-agnostic built-in AI prompt registry for SciFigureStudio (v5.7).
 
 Built on four transferable first principles across all scientific disciplines:
-1. Achromatic ink-first canvas (pure white + charcoal ink; bare text grouped by alignment/leaders;
-   neutral #FFFFFF/#F5F7FA blocks only when needed; zero pastel web-UI cards or checkmark buttons).
+1. Achromatic ink-first canvas (pure white + charcoal ink; bare perimeter labels; neutral #FFFFFF/#F5F7FA
+   blocks only when needed; zero pastel web-UI cards or checkmark buttons).
 2. Color earns its keep (>=80% monochrome/white; 2-3 high-contrast semantic inks only on data/flows).
-3. Single hero anchor, concrete artifacts (zero dummy === wireframes), Regular type (only a/b/c bold).
-4. Human-eye aesthetic critique against real top-journal originals before mechanical green lights.
+3. Hero visual object & word-diet (translate abstract CS/system prose into tangible spatial/matrix/signal
+   geometry instead of 1px text spiderwebs; bold a/b/c only, Regular body).
+4. Source-first for humans/photos/anatomy (search real photos/specimen libs directly — never hand-code
+   cartoon faces/hands in raw SVG) + human-eye & domain-logic verification before mechanical checks.
 """
 from __future__ import annotations
 
@@ -24,25 +26,24 @@ from prompt_orchestrator import (
 )
 from style_profile_loader import format_style_profile_block, resolve_style_profile
 
-PROMPT_VERSION = "v5.6"
+PROMPT_VERSION = "v5.7"
 
-_POSITIVE_GRAMMAR_CORE = """【正向视觉设计文法（v5.6 消色差墨线优先与高语义点色底座）】
-1. 消色差墨线默认（远离网页 UI 粉彩卡片味）：
-   ① 默认白底炭墨：画布纯白（≥ 55%），线条与文字用纯炭墨 `#111827` / `#334155`；解释文字、参数与注释**直接裸排于白底**，靠对齐、组距（组内为组间 1/2~1/3）、`0.5–0.75 pt` 细引导线或分隔线分组；
-   ② 中性结构块：仅真正代表算法/硬件/工序模块时用纯白或极淡中性灰 `#F5F7FA` 配 `0.75 px` 炭灰细线，封闭容器 `≤ 1` 层；不给文本框铺粉蓝/薄荷绿/淡杏底色，也不用打勾按钮包裹说明文字；
-   ③ 轻盈印刷字重：**全图仅面板标 `a/b/c` 加粗**，其余标题、标注与刻度一律用 Regular 常规细体；对照印幅（89/154/183 mm）锁 `≤ 3` 档字号（正文 ≥ 6 pt、刻度 ≥ 5 pt）与 `3` 档线宽（≥ 0.25 pt）。
+_POSITIVE_GRAMMAR_CORE = """【正向视觉设计文法（v5.7 消色差墨线、实体主角与“直接找、不硬画”底座）】
+1. 消色差墨线默认（远离网页粉彩卡片味）：
+   ① 默认白底炭墨：画布纯白（≥ 55%），线条与文字用纯炭墨 `#111827` / `#334155`；说明标注**裸排于图形外围白底**，靠对齐、组距、`0.5–0.75 pt` 细引导线或分隔线分组；
+   ② 中性结构块与三档线宽：实体计算块用纯白或极淡中性灰 `#F5F7FA` 配 `0.75 px` 炭灰线（封闭容器 `≤ 1` 层，不铺粉蓝/薄荷/淡杏底色与打勾按钮）；拉开主数据流（`1.6–1.8 px`）、关键闸门（`1.2–1.4 px`）与辅助细线（`0.6 px`）对比；
+   ③ 轻盈字重：**全图仅面板标 `a/b/c` 加粗**，其余标题、标注与刻度一律用 Regular 常规细体；锁 `≤ 3` 档字号（正文 ≥ 6 pt、刻度 ≥ 5 pt）与规范数学上下标。
 2. 颜色仅做高语义编码（Color Earns Its Keep）：
-   全图 ≥ 80% 保持黑白灰与纯白留白；只选 `2–3` 支沉静高对比油墨色（如深钴蓝/松青/砖朱/赭金），仅涂在真正承载语义区分的对象上——数据曲线与场图、不同流向箭头、状态跃迁或真实科学实体，拉出清晰对比度与唯一视觉主焦点。
-3. 单一视觉主焦点与真实对象（跨学科通用）：
-   ① 先按逻辑拓扑查 2~3 张同域真刊原图并立 1 个核心视觉主焦点（不把十几个碎片塞成邮票）；
-   ② 展示真实物理/分子/工程结构、高密真实 `add_chart` 数据或具体微实例（真实记录/对话/数值），告别空洞 `===` 占位线框与反光 3D 塑料雕塑；
-   ③ 按媒介取真源：分子/3D 构件用 `render-pdb`/`render-3d`，洁净物理实景用实拍或 `matting`/`generate-part`（限真实物景），生物符号用单家族素材，定量用 `add_chart`，复现先用 `crop-ref` 3× 拆微区。
-4. 人眼美学先于机械绿灯：
-   出图后先 25% 远观 + 250% 局部放大对照同类真刊原图，先用人眼排查：是否有网页粉彩卡片/AI 味、对比度与主焦点是否立住、微尺度细节与真值是否吻合、有无错别字与贴边，再核对 `overlap=0` 等机械指标并做定向 `--ids` 精修。"""
+   全图 ≥ 80% 保持黑白灰与纯白留白；只选 `2–3` 支沉静高对比油墨色（深钴蓝/松青/砖朱/赭金），仅涂在数据曲线、不同流向箭头、状态跃迁或真实科学实体上。
+3. 实体主角优先 + 文字减负（根治抽象系统图“细线挂汉字提纲”）：
+   ① 先查同域真刊骨架并立 1 个有体量感的**核心视觉主体**，避免左/中方法区退化成满屏 1px 细线挂几百字、反而被右侧图表抢戏；抽象 CS/系统题主动用轻量 2.5D 分层平面、时空切片、真实双极性示波轨、热图/掩码/压缩阵列等图形本体讲机理，大幅砍减冗余解释文字并退居外围；
+   ② **人像、手部、生物解剖与实物照片一律“直接找、不硬画”**：优先调 `search --mode asset --kind photo|sci_vector` 或 `list-specimens` 直取高质量真实摄影（按需 `tone:"grayscale"` 统一色调）或专业单家族素材；3D 分子/工程件用 `render-pdb`/`render-3d`，定制洁净物景用 `matting`/`generate-part`；无真源时仅用极简无五官单色剪影，避免手敲僵硬五官、香肠手指或廉价卡通人。
+4. 人眼美学 + 学科守恒核验先于机械绿灯：
+   出图后先 25% 远观 + 250% 放大对照真刊原图，先用人眼逐条排查：① AI 卡片味/文字过碎/丑卡通人像；② 每根箭头走向、物理流路守恒、矩阵/映射索引与编号口径是否自洽无穿墙错行；③ 错别字、贴边与数学上下标，再验 `overlap=0` 并定向 `--ids` 精修。"""
 
 _COMPACT_GRAMMAR_REMINDER = (
-    "【v5.6 核心】① 纯白底+炭墨，解释文字裸排白底（仅中性 `#FFFFFF/#F5F7FA` 模块，不铺粉蓝薄荷杏色卡片与打勾按钮），封闭层 ≤ 1；"
-    "② 仅 `a/b/c` 加粗，其余 Regular 细体 ≤ 3 档字号；③ ≥80% 黑白灰留白，2–3 支高对比语义油墨只涂数据/流向/实景；④ 先人眼对标真刊审 AI 味与细节，再验零碰撞。"
+    "【v5.7 核心】① 白底炭墨，标注退居外围裸排（不铺粉彩卡片与打勾按钮），封闭层 ≤ 1；② 仅 `a/b/c` 加粗，其余 Regular 细体；"
+    "③ 抽象系统用空间/矩阵/波形等有体量图形本体替代满屏细线汉字；④ 人像/手部/实拍直接搜真图或用无五官剪影（不手敲卡通人）；⑤ 先人眼查箭头逻辑守恒与美感，再验零碰撞。"
 )
 
 _CANVAS_OPS_CHEATSHEET = """【原生画布与微尺度工具（经 studio_tools.py 执行，100% 可拆改）】
@@ -68,16 +69,16 @@ _STAGE_PLAN_EXTRA = (
 )
 
 _STAGE_RETRIEVE_EXTRA = (
-    "【第二步与第三步：候选素材梳理与直接导入协议】\n"
-    "按已定框架检索 Bioicons、离线标本、实景或底图，目视核真值与风格统一，输出结构化清单（≤ 1,500 字）：\n"
+    "【第二步与第三步：直接找真源（人像/手部/实拍/标本不手画）与导入协议】\n"
+    "对人像、手部、实物照片、器官与生物标本，优先 `search --mode asset --kind photo|sci_vector` 与 `list-specimens` 直取高质量真图（无真源时用无五官极简剪影，不手敲卡通人），目视核真值后输出清单（≤ 1,500 字）：\n"
     '[{"asset_id":"id","source_lib":"bioicons|specimen|photo|map_tile","target_panel":"a","recommended_size":[w,h],'
     '"color_semantic":"primary|secondary|neutral","local_path":"<路径或ID>","style_consistency":"...","reason":"..."}]\n'
 )
 
 _STAGE_REVIEW_EXTRA = (
-    "【独立人眼美学审稿清单（先人眼后机械）】\n"
-    "1. 去 AI 味与对比度门禁（首要）：是否存在粉蓝/薄荷绿/淡杏大面积铺文本框、圆角打勾按钮或 PPT 卡片墙？解释文字是否裸排白底、仅 `a/b/c` 加粗？全图 ≥80% 是否黑白灰留白，只用 2–3 支高对比油墨编码数据/流向？\n"
-    "2. 250% 局部微尺度与真值核查：对照同类真刊原图逐区查微尺度偏差——结构是否真实精细（零空洞 `===` 线框与反光 3D 塑料块）、对齐与留白是否舒展、有无错别字/贴边/文字过挤？\n"
+    "【独立人眼美学与逻辑守恒审稿清单（先人眼后机械）】\n"
+    "1. 去 AI 味与主角体量（首要）：有无粉彩卡片墙、打勾按钮、满屏 1px 细线挂数百汉字、或手敲僵硬五官/香肠手指卡通人像？方法区是否有清晰体量感（不被右侧图表抢戏）？\n"
+    "2. 250% 逻辑守恒与微尺度核查：逐条追踪箭头（零穿墙/错行/悬空/反向）、核对物理质量守恒与矩阵/页表索引、排查错别字/贴边/原始下划线与非真上下标。\n"
     "3. 机械兜底：6 项机械碰撞清零、印幅最小字号 ≥ 5 pt、封闭容器 ≤ 1 层、structuralAudit 零告警。\n"
 )
 
