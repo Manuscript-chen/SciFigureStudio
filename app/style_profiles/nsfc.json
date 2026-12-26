@@ -3,35 +3,35 @@
   "label": "基金 · 大创 NSFC",
   "shortLabel": "基金/大创",
   "language": "zh",
-  "description": "顶刊化国自然/大创申报书风格：纯白通透、Nature 级高明度清雅色系、现代无衬线纯黑字体与精炼视觉主导。",
+  "description": "顶刊化国自然/大创申报书风格：纯白消色差墨线优先、解释文字裸排白底、2-3支高语义油墨克制点色。",
   "preferredFonts": {
     "heading": "Microsoft YaHei",
     "body": "Microsoft YaHei",
     "math": "Times New Roman"
   },
   "palette": {
-    "primary": "#4a89c8",
-    "secondary": "#4ba898",
-    "accent": "#e07a5f",
-    "neutral": "#1a202c",
-    "bgTint": "#f7f9fc",
-    "ratio": "70% 纯白与极清透浅色面，24% 高明度清雅主辅色（柔渐变），6% 暖珊瑚重点高亮"
+    "primary": "#1d4e89",
+    "secondary": "#157a6e",
+    "accent": "#c84b31",
+    "neutral": "#111827",
+    "bgTint": "#f5f7fa",
+    "ratio": "80% 纯白与炭灰墨线（解释文字裸排白底），14% 高语义主辅油墨，6% 关键跃迁高亮"
   },
   "preferredAspect": "1.50:1 ~ 1.85:1",
   "densityLimit": {
     "maxWordsPerBox": 8,
-    "minWhitespacePct": 26,
+    "minWhitespacePct": 30,
     "maxBorderedBoxes": 4
   },
-  "searchJournalHints": ["Nature Methods", "Nature Medicine", "Nature Communications", "Science Advances"],
+  "searchJournalHints": ["Nature", "Nature Methods", "Nature Medicine", "Nature Communications", "Science Advances"],
   "rules": [
-    "采用横版宽幅（1.50~1.85:1）与纯白高呼吸底面；正文已有图题时省略图内顶栏总标题，面板标用加粗无衬线小写 a/b/c。",
-    "中文用现代无衬线 Microsoft YaHei/Noto Sans SC 配 Arial 英文数字，≥92% 正文与标题用纯炭黑 #1A202C，避免深棕/暗绿彩色文字墙。",
-    "采用 Nature 级高明度清雅色系（清澄天蓝/薄荷青绿/柔和珊瑚杏/淡薰衣草）配柔和微渐变与 0.75–1.0px 同色细轮廓，拒绝暗沉泥浊配色与粗硬深框。",
-    "高密数据图用 add_chart 真绘；人物/实景可用洁净 2D 线稿淡彩插画并作自主审美修饰，抽象系统与算法机理一律用纯 2D 精细科研矢量逐模块精抠，远离反光 3D 塑料雕塑与脏杂实拍。"
+    "横版宽幅（1.50~1.85:1）纯白底面；省略重复顶栏总标题，仅面板标 a/b/c 加粗，其余中文用轻盈 Regular 常规细体配 Arial 与数学斜体。",
+    "消色差墨线优先：解释文字、参数与注释直接裸排于纯白画布，用对齐、组距与细引导线分组；计算/系统块仅用白底或极淡中性灰 #F5F7FA 配 0.75px 炭灰细线。",
+    "颜色仅做高语义编码：只用深钴蓝 #1D4E89、松青 #157A6E、砖朱 #C84B31 区分数据流向、关键跃迁与定量曲线，形成清晰对比与单一视觉焦点。",
+    "定量图用 add_chart 高密真绘，物理/机理区呈现真实结构、明亮实拍或具体微实例，远离粉彩卡片、打勾按钮、空洞 === 线框与反光 3D 雕塑。"
   ],
   "pitfalls": [
-    "忌暗沉泥浊配色、粗糙简笔火柴人及塑料反光 3D 渲染雕塑（全图保持纯 2D 顶刊编辑插画统一语域）。",
-    "忌浅底色条多行文字卡片墙，保持视觉几何主导与纯白呼吸感。"
+    "避免给大面积文本框铺粉蓝/薄荷绿/淡杏底色或圆角打勾按钮（网页 UI 味）。",
+    "避免把十几个零碎面板挤成邮票或仅凭 overlap=0 放过审美与错别字。"
   ]
 }

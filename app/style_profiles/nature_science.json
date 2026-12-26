@@ -3,35 +3,35 @@
   "label": "Nature · Science 顶刊",
   "shortLabel": "顶刊 N/S",
   "language": "en",
-  "description": "Nature/Science/Cell/npj style: Arial Sentence case, bold a/b/c markers, borderless soft lanes.",
+  "description": "Nature/Science/Cell/npj: achromatic white-and-charcoal base, bold a/b/c only, high-contrast semantic inks.",
   "preferredFonts": {
     "heading": "Arial",
     "body": "Arial",
     "math": "Times New Roman"
   },
   "palette": {
-    "primary": "#3c5488",
-    "secondary": "#00a087",
-    "accent": "#e64b35",
-    "neutral": "#1f2937",
-    "bgTint": "#f4f6f9",
-    "ratio": "78% white & soft bands, 16% muted inks, 6% accent"
+    "primary": "#2b5b9e",
+    "secondary": "#157a6e",
+    "accent": "#c84b31",
+    "neutral": "#111827",
+    "bgTint": "#f5f7fa",
+    "ratio": "82% white/charcoal ink, 12% semantic inks, 6% accent"
   },
   "preferredAspect": "1.30:1 ~ 2.10:1",
   "densityLimit": {
     "maxWordsPerBox": 10,
-    "minWhitespacePct": 26,
+    "minWhitespacePct": 30,
     "maxBorderedBoxes": 4
   },
   "searchJournalHints": ["Nature", "Nature Methods", "Nature Machine Intelligence", "Science Advances", "Cell Reports"],
   "rules": [
-    "Use Arial Sentence case; place bold lowercase a, b, c markers (13-15pt, #111827, bare) top-left.",
-    "Group zones via borderless soft bands (stroke_mode: none, fill_opacity 0.12-0.20) or hairlines and 0.9-1.2px arrows.",
-    "Use colorblind-safe NPG/Okabe-Ito inks bound consistently across panels with >= 26% whitespace.",
-    "Combine real microscopy/photos (tone:grayscale if monochrome), Bioicons sci_vector, and dense data panels."
+    "Arial Regular Sentence case; bold ONLY bare lowercase a, b, c markers (13-15pt, #111827) top-left.",
+    "Keep explanatory prose bare on white grouped by alignment/leaders; modules use #FFFFFF/#F5F7FA with 0.75px charcoal strokes.",
+    "Reserve 2-3 high-contrast NPG/Okabe-Ito inks strictly for data, flows, and state transitions — no pastel box fills.",
+    "Combine real 3D/PDB, crisp photos, single-family vectors, and dense plots with >= 30% open whitespace."
   ],
   "pitfalls": [
-    "Place minimal legends inside open quadrants.",
-    "Keep text phrases and plots borderless."
+    "Keep text and plots free of pastel rounded-card fills.",
+    "Audit visual contrast and micro-detail fidelity by eye first."
   ]
 }

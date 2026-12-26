@@ -1,9 +1,11 @@
-"""Versioned, domain-agnostic built-in AI prompt registry for SciFigureStudio (v5.5).
+"""Versioned, domain-agnostic built-in AI prompt registry for SciFigureStudio (v5.6).
 
-Built on topology-matched real-paper layout discovery (Nature/Science originals first -> adapt),
-pure-2D editorial unity (zero glossy 3D plastic renders; 2D line-and-wash only for real scenes
-with independent aesthetic integration; abstract mechanisms hand-crafted as crisp pure-2D vectors),
-luminous palette (>=92% charcoal-black text), per-module 300% zoom craft, and 4-step co-creation.
+Built on four transferable first principles across all scientific disciplines:
+1. Achromatic ink-first canvas (pure white + charcoal ink; bare text grouped by alignment/leaders;
+   neutral #FFFFFF/#F5F7FA blocks only when needed; zero pastel web-UI cards or checkmark buttons).
+2. Color earns its keep (>=80% monochrome/white; 2-3 high-contrast semantic inks only on data/flows).
+3. Single hero anchor, concrete artifacts (zero dummy === wireframes), Regular type (only a/b/c bold).
+4. Human-eye aesthetic critique against real top-journal originals before mechanical green lights.
 """
 from __future__ import annotations
 
@@ -22,36 +24,36 @@ from prompt_orchestrator import (
 )
 from style_profile_loader import format_style_profile_block, resolve_style_profile
 
-PROMPT_VERSION = "v5.5"
+PROMPT_VERSION = "v5.6"
 
-_POSITIVE_GRAMMAR_CORE = """【正向视觉设计文法（v5.5 纯 2D 真刊审美与逐模块精抠底座）】
-1. 真刊版式、明快色彩与纯 2D 媒介统一 5 原则：
-   ① 拓扑匹配真刊骨架：先 `search --mode paper` 查 2~3 张同域且逻辑拓扑同构的真实 *Nature/Science/顶刊* 原图目视拆解，锁定 1 套优雅真刊骨架按课题因果改造，不按表面词硬套跨类模板；
-   ② 纯白留白与视觉主导：纯白画布占比 ≥ 55%，**具象视觉几何占比 ≥ 65%**（洁净 2D 场景/精细纯 2D 机理矢量/高密真 `add_chart` 曲线与散点直接承载信息），文字仅作 2~6 字短标贴附图元，淘汰浅底色条 PPT 文本墙；
-   ③ Nature 级清雅配色与纯黑字铁律：**≥ 92% 标题与正文用纯炭黑 `#1A202C`**；采用高明度清雅低饱和色（清澄天蓝/薄荷青绿/柔和珊瑚杏/淡薰衣草）配极浅平涂或轻柔微渐变与 `0.75–1.0 px` 同色细轮廓，远离暗沉泥浊棕绿与粗黑硬边；
-   ④ 包含/层级 5 法：横/纵向分区、留白对齐无框分组、0.5–0.75 pt 浅灰细线、主副面板并列、外置放大；视觉封闭面 ≤ 1 层，浅底带仅用于极少数物理/规程泳道且内部零子卡；
-   ⑤ 因果保真与纯 2D 顶刊统一：并行因子直连上下游；定量微图用 `add_chart` 真绘真实高密机理曲线；实景/人物可用明亮洁净实拍或纯 2D 线稿淡彩插画（并作自主审美修饰融入）；抽象系统/算法/硬件机理一律精绘纯 2D 科研矢量，彻底摒弃塑料反光 3D 渲染与廉价雕塑隐喻。
-2. 微尺度逐模块精抠与四轨分流 4 法：
-   ① 印幅与微标尺：`px=ceil(pt×W_canvas/W_print_pt)`（89/154/183 mm 对 252/437/519 pt），锁 ≤ 3 档现代无衬线字号（W=860–960 用 `17/13/11`，W≥1100 用 `20/15/13`，正文 ≥ 6 pt/刻度 ≥ 5 pt）及 3 档线宽（≥ 0.25 pt）；精细矢量用 `<path>`/`<polygon>` 避内部叠 `<rect>`；
-   ② 实体四轨分流与纯 2D 精雕：轨 1 真实 3D 分子/空间坐标数据；轨 2 单家族素材或洁净 2D 线稿淡彩（仅限真实人物/物景，须核身份明度并自主修饰融入）；轨 3 抽象算法/系统/机理三层纯 2D 矢量解剖（外廓+内部状态/数据流+关键闸口，0.75–1.0 px 细线与微刻度，告别廉价 3D 玻璃块与火柴人）；轨 4 辅标简绘；
-   ③ 先骨架后逐模块精抠：先落盘真刊骨架与高密真数据图，再按单模块 `--ids` 分配独立迭代逐一精雕小细节，避免一次潦草堆完；
-   ④ 自主审美与 300% 抠细节闭环：先 25% 远观对标真实 *Nature/Science* 原图审色、留白与版式（暗沉、像 PPT 文本墙或现丑陋 3D 块即刻推翻），再对每个关键微区做 250%–350% 放大逐像素抠真值、线宽层次、对齐与净空，自主定向 `--ids` 精修。"""
+_POSITIVE_GRAMMAR_CORE = """【正向视觉设计文法（v5.6 消色差墨线优先与高语义点色底座）】
+1. 消色差墨线默认（远离网页 UI 粉彩卡片味）：
+   ① 默认白底炭墨：画布纯白（≥ 55%），线条与文字用纯炭墨 `#111827` / `#334155`；解释文字、参数与注释**直接裸排于白底**，靠对齐、组距（组内为组间 1/2~1/3）、`0.5–0.75 pt` 细引导线或分隔线分组；
+   ② 中性结构块：仅真正代表算法/硬件/工序模块时用纯白或极淡中性灰 `#F5F7FA` 配 `0.75 px` 炭灰细线，封闭容器 `≤ 1` 层；不给文本框铺粉蓝/薄荷绿/淡杏底色，也不用打勾按钮包裹说明文字；
+   ③ 轻盈印刷字重：**全图仅面板标 `a/b/c` 加粗**，其余标题、标注与刻度一律用 Regular 常规细体；对照印幅（89/154/183 mm）锁 `≤ 3` 档字号（正文 ≥ 6 pt、刻度 ≥ 5 pt）与 `3` 档线宽（≥ 0.25 pt）。
+2. 颜色仅做高语义编码（Color Earns Its Keep）：
+   全图 ≥ 80% 保持黑白灰与纯白留白；只选 `2–3` 支沉静高对比油墨色（如深钴蓝/松青/砖朱/赭金），仅涂在真正承载语义区分的对象上——数据曲线与场图、不同流向箭头、状态跃迁或真实科学实体，拉出清晰对比度与唯一视觉主焦点。
+3. 单一视觉主焦点与真实对象（跨学科通用）：
+   ① 先按逻辑拓扑查 2~3 张同域真刊原图并立 1 个核心视觉主焦点（不把十几个碎片塞成邮票）；
+   ② 展示真实物理/分子/工程结构、高密真实 `add_chart` 数据或具体微实例（真实记录/对话/数值），告别空洞 `===` 占位线框与反光 3D 塑料雕塑；
+   ③ 按媒介取真源：分子/3D 构件用 `render-pdb`/`render-3d`，洁净物理实景用实拍或 `matting`/`generate-part`（限真实物景），生物符号用单家族素材，定量用 `add_chart`，复现先用 `crop-ref` 3× 拆微区。
+4. 人眼美学先于机械绿灯：
+   出图后先 25% 远观 + 250% 局部放大对照同类真刊原图，先用人眼排查：是否有网页粉彩卡片/AI 味、对比度与主焦点是否立住、微尺度细节与真值是否吻合、有无错别字与贴边，再核对 `overlap=0` 等机械指标并做定向 `--ids` 精修。"""
 
 _COMPACT_GRAMMAR_REMINDER = (
-    "【纯2D真刊审美】① ≥92% 纯炭黑无衬线字 + Nature 高明度清雅平涂与 0.75–1.0 px 细轮廓，≥65% 具象几何 + ≥55% 纯白留白，封闭面 ≤ 1 层；"
-    "② 锁 ≤ 3 档字号；③ 定量用 `add_chart` 高密真绘、真实人物/物景限洁净 2D 线稿淡彩、抽象机理逐模块精抠纯 2D 矢量（彻底弃用 3D 反光塑料图），先 25% 验版式再 300% 抠细节。"
+    "【v5.6 核心】① 纯白底+炭墨，解释文字裸排白底（仅中性 `#FFFFFF/#F5F7FA` 模块，不铺粉蓝薄荷杏色卡片与打勾按钮），封闭层 ≤ 1；"
+    "② 仅 `a/b/c` 加粗，其余 Regular 细体 ≤ 3 档字号；③ ≥80% 黑白灰留白，2–3 支高对比语义油墨只涂数据/流向/实景；④ 先人眼对标真刊审 AI 味与细节，再验零碰撞。"
 )
 
-_CANVAS_OPS_CHEATSHEET = """【原生画布工具（均经 studio_tools.py 执行，100% 可拆改）】
-1. 画布：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`（优先逻辑宽 860~960 px，复杂宽图 ≤ 1140 px，匹配目标宽高比）。
-2. 形状/底板：`{"op":"add_shape","shape":"roundrect|rect|dashed_frame|circle|ellipse|diamond|hexagon|slab25d|fade_slab_25d|brace_left|brace_right|chevron","x":...,"y":...,"w":...,"h":...,"fill":"#hex","fill_opacity":0.9,"fill_mode":"solid|gradient|none","fill_hex2":"#hex","stroke":"#hex","stroke_mode":"solid|none","stroke_width":1.2,"dash":"none|6,4","rx":6,"z_offset":0}`（柔底分区设 `stroke_mode:"none"`、`fill_opacity:0.12~0.24`）。
+_CANVAS_OPS_CHEATSHEET = """【原生画布与微尺度工具（经 studio_tools.py 执行，100% 可拆改）】
+1. 画布：`{"op":"set_canvas","width":W,"height":H,"clear_added":true,"hide_orig_blocks":true,"bg_hex":"#ffffff"}`（常规宽 860~1060 px，复杂宽图 ≤ 1140 px）。
+2. 形状/中性块：`{"op":"add_shape","shape":"roundrect|rect|dashed_frame|circle|ellipse|diamond|hexagon|slab25d|brace_left|brace_right|chevron","x":...,"y":...,"w":...,"h":...,"fill":"#ffffff","fill_opacity":1,"stroke":"#334155","stroke_mode":"solid|none","stroke_width":0.8,"dash":"none|5,3","rx":4,"z_offset":0}`。
 3. 文本/公式：`add_text`（`text,x,y,w,h,font_family,font_size,bold,font_weight,italic,align,color,white_halo,rotate,line_height,z_offset:32`）；`add_formula`（`latex,x,y,color,font_size,white_bg,z_offset:34`）。
-4. 连线：`{"op":"add_connector","x1":...,"y1":...,"x2":...,"y2":...,"from_id":"","from_port":"top|bottom|left|right","to_id":"","to_port":"...","style":"straight|elbow|curved|spline|curved_block|solid_block_arrow","waypoints":[[x,y],...],"curve_arch":"up|down|left|right","ctrl_x":null,"ctrl_y":null,"color":"#334155","width":1.2,"dash":"none|5,3","end_marker":"arrow|stealth|open_arrow|dot|none","z_offset":20}`。
-5. 参数化光学/几何：`{"op":"add_optics"|"add_geometry"|"add_editable_path","kind":"opt_reflection|opt_mirror|opt_optical_axis|opt_ray_beam|opt_lens|geo_angle_arc|geo_normal_line|geo_dimension|geo_constraint|geo_editable_path","x":...,"y":...,"w":...,"h":...,"tiltDeg":...,"incidentDeg":...,"points":[[x,y],...],"smooth":true,"z_offset":22}`。
-6. 科研图表：`{"op":"add_chart","chart_type":"...","x":...,"y":...,"w":...,"h":...,"title":"","xlabel":"","ylabel":"","palette":"npg|ieee|science|okabe_ito|viridis","custom_colors":[],"csv_data":"","borderless":false,"card_border":false,"transparent":false,"font_family":"Arial","font_size":12,"style_spec":{},"z_offset":12}`。
-   类型：`bar3d|area3d_stacked|surface3d_custom|contour_annotated|scatter_field_2d|dual_axis_line|line_gradient|bar_split|area_layered|grid_map|field_panel|step_timeseries|multi_series_custom|scatter|bar_err|line_band|box_jitter|violin|heatmap|radar|roc|hist_kde|sankey_flow|chord_ring`。紧凑微图设 `card_border:false`（缩略微图加 `borderless:true`、`style_spec.colorbar:false`）；MATLAB 场图用 `cmap:"parula"`。
-7. 素材库：`list-specimens --query "<词>"` + `add_specimen`；`search --mode asset --kind sci_vector|photo --query "q1|q2" --max-results 2`（Bioicons 2829 / 公开实景）；`search --mode map_tile --bbox lon0,lat0,lon1,lat1 --style street_nolabels|ocean_bathymetry|satellite`。置入用 `add_image`（`path,clip_shape,fit,key_white,tone:"none|grayscale",soft_edge,opacity,z_offset:10`）或 `add_raw_svg`（`svg_file`）。
-8. 增量编辑：`update_item`/`move`/`resize`/`edit_text`/`restyle`/`align_distribute`/`z_order`/`delete`。批量 ops 写入 `drafts/tmp_ops_<fig>.json` 再用 `apply --ops-file` 提交。"""
+4. 连线/引导线：`{"op":"add_connector","x1":...,"y1":...,"x2":...,"y2":...,"from_id":"","from_port":"top|bottom|left|right","to_id":"","to_port":"...","style":"straight|elbow|curved|spline","waypoints":[[x,y],...],"color":"#1e293b","width":1.0,"dash":"none|5,3","end_marker":"arrow|stealth|open_arrow|dot|none","z_offset":20}`。
+5. 光学/几何/路径：`add_optics|add_geometry|add_editable_path`（`opt_reflection|opt_lens|opt_ray_beam|geo_angle_arc|geo_dimension|geo_editable_path`，`points,smooth`）。
+6. 科研图表：`{"op":"add_chart","chart_type":"...","x":...,"y":...,"w":...,"h":...,"title":"","xlabel":"","ylabel":"","palette":"npg|ieee|science|okabe_ito|viridis","custom_colors":[],"csv_data":"","borderless":false,"card_border":false,"transparent":false,"font_family":"Arial","font_size":11,"style_spec":{},"z_offset":12}`（支持 `line_band|multi_series_custom|bar_err|bar_split|scatter_field_2d|heatmap|contour_annotated|surface3d_custom|box_jitter|violin|roc|hist_kde|step_timeseries|dual_axis_line|sankey_flow` 等）。
+7. 真源素材与微尺度子命令：`crop-ref`（3× 拆原图微区）、`render-pdb` / `render-3d`（离线真 3D 分子/工程件）、`matting` / `generate-part`（白底物理抠底/单件洁净实景）、`list-specimens` + `add_specimen`、`search --mode paper|asset|map_tile`，置入用 `add_image`（`path,clip_shape,fit,key_white,tone,z_offset:10`）或纯几何无 `<text>` 的 `add_raw_svg`（`svg_file`）。
+8. 增量编辑：`update_item|move|resize|edit_text|restyle|align_distribute|z_order|delete`，批量写入 `drafts/tmp_ops_<fig>.json` 后调 `apply --ops-file`。"""
 
 _COMPACT_OPS_GUIDE = (
     "【原语】add_shape/add_text/add_formula/add_connector/add_optics/add_chart/add_specimen/add_image/add_raw_svg/"
@@ -59,25 +61,24 @@ _COMPACT_OPS_GUIDE = (
 )
 
 _STAGE_PLAN_EXTRA = (
-    "【第一步：拓扑匹配真刊与框架先行（Topology-First Layout）】\n"
-    "先调 `search --mode paper` 查 2~3 张同域且逻辑拓扑同构的真实 *Nature/Science/顶刊* 原图目视拆解，输出 1~3 套候选架构（≤ 1,800 字），写明：① 借鉴的真刊拓扑（纯白 ≥ 55%、视觉几何 ≥ 65%，不套跨类模板与 PPT 文本墙）及改造点；"
-    "② 画布宽（860~960 或 1080~1140 px）与 3 档字号/线宽标尺；③ 因果拓扑与封闭面 ≤ 1 层方案；"
-    "④ 纯 2D 媒介分工（真实人物/物景限洁净 2D 线稿淡彩，抽象机理一律纯 2D 逐模块精绘，弃用 3D 反光塑料图）。\n"
+    "【第一步：拓扑匹配真刊与消色差框架先行（Framework First）】\n"
+    "先 `search --mode paper` 查 2~3 张同域同拓扑真刊原图并目视拆解，输出 1~3 套候选骨架（≤ 1,500 字）："
+    "① 主视觉锚点与真刊借鉴拓扑（纯白 ≥ 55%，解释文字裸排白底，拒绝粉彩圆角卡片墙）；"
+    "② 画布宽与 3 档字号（仅 `a/b/c` 加粗，其余 Regular）；③ 2–3 支高对比油墨色的唯一语义分工；④ 核心实体真源路径（PDB/3D/实拍/矢量/高密图表）。\n"
 )
 
 _STAGE_RETRIEVE_EXTRA = (
-    "【第二步与第三步：候选素材梳理与直接导入协议（Curated Asset Shortlist -> Direct Import）】\n"
-    "按已定框架检索 Bioicons 2829、离线标本、CC0 实景或底图，锁单家族画风并目视核对实体真值与朝向（非仅凭文件名），输出精炼清单与 JSON（≤ 1,800 字）：\n"
+    "【第二步与第三步：候选素材梳理与直接导入协议】\n"
+    "按已定框架检索 Bioicons、离线标本、实景或底图，目视核真值与风格统一，输出结构化清单（≤ 1,500 字）：\n"
     '[{"asset_id":"id","source_lib":"bioicons|specimen|photo|map_tile","target_panel":"a","recommended_size":[w,h],'
-    '"color_semantic":"primary|secondary|neutral","local_path":"<缓存路径或ID>","style_consistency":"...","reason":"..."}]\n'
+    '"color_semantic":"primary|secondary|neutral","local_path":"<路径或ID>","style_consistency":"...","reason":"..."}]\n'
 )
 
 _STAGE_REVIEW_EXTRA = (
-    "【独立审稿核验清单（纯 2D 审美 + 拓扑版式 + 300% 抠细节三门复核）】\n"
-    "1. 纯 2D 顶刊统一与色彩门禁（首要）：① ≥92% 文字是否为纯炭黑无衬线体？色系是否高明度清雅（无暗沉泥浊与粗黑硬边）？② 25% 远观纯白留白 ≥55%、具象几何 ≥65%？若出现反光 3D 塑料/玻璃雕塑、PPT 文本墙、简笔火柴人或脏照片，直接判退重构！\n"
-    "2. 250%–350% 局部放大逐模块抠细节（`overlap=0` 无法替代）：逐区审视核心微区——① 实体真值与结构语义清晰可读（非装饰摆设）；② 抽象机理区用纯 2D 细线/平涂/微刻度雕琢出三层深度；③ 定量图用 `add_chart` 高密真绘无伪造正弦/稀疏折线；④ 线宽对齐统一、矢量内零压线。\n"
-    "3. 物理印幅与构图：正文 ≥ 6 pt、刻度 ≥ 5 pt、线宽 ≥ 0.25 pt、字号 ≤ 3 档、封闭面 ≤ 1 层、零孤岛拓扑全达标。\n"
-    "4. 门禁：6 项机械指标清零、visualFidelityWarnings 与 structuralAudit 零告警。\n"
+    "【独立人眼美学审稿清单（先人眼后机械）】\n"
+    "1. 去 AI 味与对比度门禁（首要）：是否存在粉蓝/薄荷绿/淡杏大面积铺文本框、圆角打勾按钮或 PPT 卡片墙？解释文字是否裸排白底、仅 `a/b/c` 加粗？全图 ≥80% 是否黑白灰留白，只用 2–3 支高对比油墨编码数据/流向？\n"
+    "2. 250% 局部微尺度与真值核查：对照同类真刊原图逐区查微尺度偏差——结构是否真实精细（零空洞 `===` 线框与反光 3D 塑料块）、对齐与留白是否舒展、有无错别字/贴边/文字过挤？\n"
+    "3. 机械兜底：6 项机械碰撞清零、印幅最小字号 ≥ 5 pt、封闭容器 ≤ 1 层、structuralAudit 零告警。\n"
 )
 
 
@@ -198,12 +199,12 @@ def build_canvas_ai_prompt(
         prompt = "\n".join(s["text"] for s in sections if s.get("text"))
     elif local_refine:
         snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids, max_rows=8)
-        step1 = f"1. 对照参考图 `{ref_image_path}` 核对选中项细节；\n" if ref_image_path else "1. 按下方快照与需求精修选中项，保持未选中项不变；\n"
+        step1 = f"1. 对照参考图 `{ref_image_path}` 核对选中项微尺度细节；\n" if ref_image_path else "1. 按快照与需求精修选中项，保持未选中项不变；\n"
         main_txt = (
-            f"你是 SciFigureStudio（{PROMPT_VERSION}）局部精修助手，仅针对 `selected_ids={selected_ids}` 做外科增量微调（以结构/解剖/净空升级替代空壳加阴影润色）。\n"
+            f"你是 SciFigureStudio（{PROMPT_VERSION}）局部精修助手，仅针对 `selected_ids={selected_ids}` 做外科增量微调。\n"
             f"{step1}"
-            f"2. 如需细属性，调 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id} --ids {','.join(selected_ids[:10])}`（跳过读 `*_scene.json`）；\n"
-            f"3. 修改写入 `drafts/tmp_ops_{fig_id}.json` 调 1 次 `apply --ops-file`，必要时 `zoom --region` 200% 复核后 2 句中文汇报。\n"
+            f"2. 如需细属性，调 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} inspect --fig {fig_id} --ids {','.join(selected_ids[:10])}`；\n"
+            f"3. 修改写入 `drafts/tmp_ops_{fig_id}.json` 调 1 次 `apply --ops-file`，必要时 `zoom --region` 250% 复核后 2 句中文汇报。\n"
             f"{_COMPACT_GRAMMAR_REMINDER}\n"
             f"【选区快照】\n{snap}"
         )
@@ -216,16 +217,12 @@ def build_canvas_ai_prompt(
         prompt = "\n".join(s["text"] for s in sections if s.get("text"))
     elif ref_image_path:
         main_txt = (
-            f"你是 SciFigureStudio（{PROMPT_VERSION}）科研配图视觉复现专家，请在画布内完成 1:1 高保真、100% 原生可拆改复现。\n\n"
-            "【底线与原则】\n"
-            "- 全元素通过 `studio_tools.py` 写入原生分层画布；严禁贴参考原图、严禁软件外脚本代画，严禁用单个巨型 `add_raw_svg` 打包整图。\n"
-            "- 仅复现图件本体（保留子图标号 a/b/c、图内标题与图例，忽略页底双栏长图注与水印）；对比裁切自动遵循固定口径配置。\n\n"
-            "【四步复现闭环】\n"
-            f"1. 读图测绘：高分辨率查看参考图 `{ref_image_path}`，量化宽高比、主/次/辅骨架、精确色板（含浅色分区底板 RGB）、字族字号、连线曲率与数据图类型。\n"
-            f"2. 分层构建：先调 1 次 `inspect`（细查用 `inspect --ids`，严禁直读 `*_scene.json`），将完整 ops 写入 `drafts/tmp_ops_{fig_id}.json` 并用 `apply --ops-file` 提交。按 Z 序带构建：底板/实景 `z=1~8` → 图表/底图 `10~15` → 容器 `16~19` → 连线 `20~24` → 标本/图标/光学件 `25~30` → 文本/公式 `32~40`；替换旧层时同步 `delete`。\n"
-            "   - 四轨取材：3D 分子/晶格取真实实验坐标与单坐标系渲染；实景/显微查 `photo`（灰度用 `tone:\"grayscale\"`）；生物/器官从单家族 `list-specimens`/`sci_vector` 取材并目视核真值；机理/无实拍仪器按三层解剖用 `<path>`/`<polygon>` 精绘；底图用 `map_tile`；定量用 `add_chart`；光学/几何用原生原语。\n"
-            f"3. 渲染与 200%+ 放大诊断：调 `\"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"` 查热区与告警，对高残差或核心微区调 `zoom --region x,y,w,h` 做 200%+ 核验（真值/三层深度/微标尺/净空）。\n"
-            "4. 分批外科精修：按 ID 用 `update_item/move/resize` 分批修真实结构病灶，直至 6 项机械指标、视觉保真与结构审计全绿且 200% 局部经得起推敲，用 3~5 句中文汇报。\n\n"
+            f"你是 SciFigureStudio（{PROMPT_VERSION}）科研配图高保真复现专家，请在原生分层画布内完成 1:1 可拆改复现（不贴原图、不走外部脚本、不用巨型单 `add_raw_svg` 包整图；仅画图件本体，保留固定裁切口径）。\n\n"
+            "【四步微尺度复现闭环】\n"
+            f"1. 读图与 3× 拆微区：查看参考图 `{ref_image_path}` 量化宽高比、骨架、精确 RGB 色板与字号，并对复杂微尺度区域调 `crop-ref` 做 3× 放大读清真实几何、朝向与数据密度。\n"
+            f"2. 真源分层构建：调 1 次 `inspect`，按 Z 序（底面 `1~8` → 图表/实景 `10~15` → 中性模块 `16~19` → 连线 `20~24` → 精细零件 `25~30` → 文本/公式 `32~40`）将完整 ops 写入 `drafts/tmp_ops_{fig_id}.json` 并 `apply --ops-file`（3D 分子/工程用 `render-pdb`/`render-3d`，定量用 `add_chart`，精细矢量保持 `add_raw_svg` 零 `<text>`）。\n"
+            f"3. 渲染与 3× 偏差对照：调 `\"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id} --compare \"{ref_image_path}\"` 并对高残差微区调 `zoom --region x,y,w,h`，逐处记录与原图的微尺度几何/材质/密度偏差。\n"
+            "4. 外科精修：按 ID 分批修平真实视觉偏差与机械指标，直至人眼对照原图经得起推敲且门禁全绿，3~5 句中文汇报。\n\n"
             f"{_POSITIVE_GRAMMAR_CORE}"
         )
         sections = [
@@ -240,13 +237,13 @@ def build_canvas_ai_prompt(
         prompt = "\n".join(s["text"] for s in sections if s.get("text"))
     elif wants_new_fig:
         main_txt = (
-            f"你是 SciFigureStudio（{PROMPT_VERSION}）出版级原创科研配图设计师。当前无参考原图，请基于论文上下文与正向设计文法，通过原生画布完成高审美原创可编辑科研图（严禁软件外脚本代画与 AI 生图伪造实拍）。\n\n"
+            f"你是 SciFigureStudio（{PROMPT_VERSION}）出版级科研配图设计师。当前无参考原图，请基于论文语境与消色差正向设计文法，通过原生画布独立完成顶刊级原创可编辑科研图（不走软件外脚本代画）。\n\n"
             f"{_POSITIVE_GRAMMAR_CORE}\n\n"
             "【无原图四步原创闭环】\n"
-            f"1. 真刊版式寻锚与标尺：先调 `search --mode paper` 查 2~3 张同域真实发表的 *Nature/Science/顶刊* 原图并目视拆解（辅以 `match-prototypes --intent \"<10~20字>\" --profile {prof_id}`），锁定 1 套优雅真刊几何骨架（纯白 ≥ 55%、视觉几何 ≥ 65%，以图元+2~6 字短标替代浅底文字卡片墙），同步锁 3 档字号/线宽标尺与四轨实体分工。\n"
-            "2. 四轨寻源与三层解剖：单家族检索 `list-specimens`/`sci_vector` 并目视核真值与朝向；3D 结构用真实坐标与单坐标系渲染；实景/底图用 `photo`/`map_tile`；机理/微界面/无实拍仪器按三层解剖以 `<path>`/`<polygon>` 精绘；定量用 `add_chart` 构造非理想机理纹理。\n"
-            f"3. 按真刊骨架分层落盘：完整 ops 写入 `drafts/tmp_ops_{fig_id}.json` 调 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"原创构图\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"`（Z 序：底板 `1~8` → 图表/底图 `10~15` → 连线 `16~20` → 标本/实景/光学件 `22~28` → 文字/公式 `32~40`）。\n"
-            f"4. 25% 版式审美 + 200%+ 放大外科闭环：调 `\"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id}` 先 25% 远观自审是否像真刊原图（若退化成浅底色条文本墙即重做几何布局），再对 2~3 个核心微区调 `zoom --region x,y,w,h` 做 200%+ 放大审视，揪出空壳简笔、克隆贴纸、画风割裂、内部压线或回声标题，用 1 轮聚焦 `--ids` 增量 `apply` 修平并复验，简报所参考真刊版式与自检结论。"
+            f"1. 拓扑寻锚与标尺：先 `search --mode paper` 查 2~3 张同域同拓扑真实顶刊原图（辅以 `match-prototypes --intent \"<10~20字>\" --profile {prof_id}`），锁定 1 个主视觉锚点、纯白高留白骨架（解释文字裸排白底、仅 `a/b/c` 加粗）与 `2–3` 支高对比语义油墨色。\n"
+            "2. 真源筹备：按题材选用真实 3D (`render-pdb`/`render-3d`)、洁净实拍/`matting`、单家族矢量或高密真实 `add_chart`，所有机制区放具体微实例或真实解剖层，避免空洞 `===` 线框与粉彩卡片墙。\n"
+            f"3. 分层落盘：完整 ops 写入 `drafts/tmp_ops_{fig_id}.json` 并调 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"原创构图\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"`。\n"
+            f"4. 人眼审美 + 250% 放大精修：调 `\"{py_exe}\" \"{tools_py}\" --server {server_url} render --fig {fig_id}` 与 `zoom --region`，先以人眼对照真刊原图揪出 AI 粉彩卡片味、弱对比、粗糙细节、错别字或贴边，做 1 轮聚焦 `--ids` 精修并简报自检结论。"
         )
         sections = [
             {"id": "blind_main_rules", "label": "盲画主分支规则", "category": "main_rules", "text": main_txt},
@@ -265,7 +262,7 @@ def build_canvas_ai_prompt(
             f"【画布快照 fig={fig_id}】\n{snap}\n"
             f"{dec_block}"
             f"{_COMPACT_GRAMMAR_REMINDER}\n"
-            f"纯咨询直接中文答复；局部修改写 `drafts/tmp_ops_{fig_id}.json` 调 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"局部迭代\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"`（跳过读 `*_scene.json`），大改后再调 `render` 复核。"
+            f"纯咨询直接中文答复；局部修改写 `drafts/tmp_ops_{fig_id}.json` 调 1 次 `\"{py_exe}\" \"{tools_py}\" --server {server_url} apply --fig {fig_id} --note \"局部迭代\" --ops-file \"drafts/tmp_ops_{fig_id}.json\"`，大改后再 `render` 复核。"
         )
         sections = [{"id": "followup_main", "label": "追问增量指令", "category": "main_rules", "text": main_txt}]
         if prof_short:
@@ -278,7 +275,7 @@ def build_canvas_ai_prompt(
         snap = _build_compact_canvas_snapshot(fig_meta, sc, selected_ids, max_rows=16)
         main_txt = (
             f"你是 SciFigureStudio（{PROMPT_VERSION}）科研配图协同助手（保留 locked=true 对象）。\n"
-            "纯问答直接回复；局部修改直接基于快照写 `drafts/tmp_ops_" + fig_id + ".json` 调 1 次 `apply --ops-file`（跳过直读 `*_scene.json`）；大重构后调 `render` 核验。\n"
+            "纯问答直接回复；局部修改写 `drafts/tmp_ops_" + fig_id + ".json` 调 1 次 `apply --ops-file`；大重构后调 `render` 核验。\n"
             f"{_COMPACT_GRAMMAR_REMINDER}\n"
             f"命令：`\"{py_exe}\" \"{tools_py}\" --server {server_url} apply|inspect|render --fig {fig_id}`\n"
             f"{_COMPACT_OPS_GUIDE}\n"
